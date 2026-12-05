@@ -38,10 +38,11 @@ stay in it until a second tool exists and shows what they must share.
 
 Skills, agents and gates are named for what they do, not with a bare word a
 sibling could also claim: `tech-lead` not `lead`, `software-engineer` not
-`engineer` beside `security-engineer`, `init-project` not `init`, and the
-`hygiene` gate not `code` in a tool where every gate checks code. Every
-reviewer of a change is `<topic>-reviewer` with a `<topic>-review` skill;
-`security-engineer` is the exception because it does more than review.
+`engineer`, `init-project` not `init`, and the `hygiene` gate not `code` in
+a tool where every gate checks code. Every reviewer of a change is
+`<topic>-reviewer` with a `<topic>-review` skill; the agents that do other
+work are named for it (`threat-modeler`, `security-researcher`, which with
+`security-reviewer` replaced `security-engineer`).
 
 ## Principles
 
@@ -65,7 +66,8 @@ reviewer of a change is `<topic>-reviewer` with a `<topic>-review` skill;
    definitions and hook wiring are a thin per-harness adapter.
 7. **Independent verification.** The author of a change never certifies it alone:
    fresh-context reviewers see the spec and the diff, not the author's reasoning,
-   and a significant rewrite gets a fresh review.
+   and a fix of a medium or higher finding, or a significant rewrite, gets a
+   fresh review.
 
 ## Scope of v1
 
@@ -88,10 +90,12 @@ reviewer of a change is `<topic>-reviewer` with a `<topic>-review` skill;
 | tech-lead | `tech-lead` | Full | All |
 | software-engineer (one or more, in parallel) | `engineering-standards` + active packs; `solution-design` for research briefs | Its work package or research brief + standards | Edit/Write/Bash, web, own git worktree |
 | correctness-reviewer | `correctness-review` | Spec + diff (incl. tests) | Read-only on the change, own worktree for proof-of-bug tests |
-| qa-tester | `smoke`, `acceptance`, `exploratory` | Spec + run recipe; no implementation source | Bash (run the app, HTTP), browser for web |
-| security-engineer | `threat-model`, `security-review`, `security-research` | Spec + diff (+ codebase for research) | Read-only |
+| qa-tester | `qa-testing`: `acceptance`, `exploratory` (`smoke` for direct use; the lead runs its own) | Spec + run recipe; no implementation source | Bash (run the app, HTTP), browser for web, own git worktree |
+| threat-modeler | `threat-model` | Spec + codebase | Read-only, web |
+| security-reviewer | `review-protocol`, `security-review` | Spec + diff | Read-only |
+| security-researcher | `review-protocol`, `security-research` | Spec + codebase | Read-only, web |
 | maintainability-reviewer | `maintainability-review` + pack checklists | Spec + diff + conventions | Read-only |
-| performance-reviewer | `performance-review` | Spec + diff | Read-only |
+| performance-reviewer | `performance-review` | Spec + diff | Read, Bash; no Edit or Write; own git worktree for benchmarks, never merged |
 
 Notes:
 
@@ -100,11 +104,17 @@ Notes:
   triage decision. The same skill can be preloaded by a `tech-lead` agent for
   background runs. Sessions that do not invoke it work normally; the gates
   still apply.
-- **Agents are split by tools and permissions, persona is a mode.** An agent
-  definition is a template that can run as many parallel instances, so one
-  `security-engineer` with three modes avoids a bottleneck without a separate
-  researcher persona. qa-tester is separate from correctness-reviewer because it runs the
-  software and must stay black-box.
+- **Agents are split by tools and permissions, and by what they preload.**
+  An agent definition is a template that can run as many parallel instances.
+  Every run pays for its preloaded skills, so the three security agents
+  replaced `security-engineer`, which preloaded all of their skills for any
+  one job (user decision U-2, 2026-12-05). qa-tester is separate from
+  correctness-reviewer because it runs the software and must stay black-box.
+  The performance-reviewer measures in its own worktree through Bash, with
+  no Edit or Write tool (U-7); the lead never merges its branch.
+- **Every role may run on a smaller model.** The skills give explicit steps
+  and conditions, since the user's ~100B model may run every role, the lead
+  included (U-4).
 - **correctness-reviewer owns test quality.** The engineer writes its own unit tests, so
   `correctness-review` checks them: do the assertions prove the spec, which
   requirements and edge cases have no test, would a test pass whatever the code
@@ -143,34 +153,60 @@ Notes:
 ## Workflow
 
 ```
-understand and design (lead, with the user; solution-design): reference
-  behaviour, approaches others use, spikes, options with trade-offs
+preflight: gates on, clean tree, default branch fetched (behind: ask the user),
+  worktrees ignored and branching from HEAD
+  -> understand and design (lead, with the user; solution-design): reference
+     behaviour, approaches others use, the protocols a consumer already
+     supports, spikes, options with trade-offs
   -> the user decides
-  -> spec + acceptance criteria + the chosen approach (lead, with the user)
-  -> [threat-model when the change touches auth, input, secrets, crypto, permissions]
+  -> spec (lead, with the user): acceptance criteria, runtime, risk tier,
+     the chosen approach, re-checks; decisions and evidence in
+     <slug>.decisions.md beside it, never given to reviewers
+  -> [threat-modeler when Risk names a trust boundary, in both tiers]
   -> lead splits the work into packages (see Parallel work)
-  -> engineers, in parallel: implement with unit tests, each in its own worktree
-  -> lead merges the branches
-  -> gates: tests required, format/lint/types, architecture, complexity,
-            changed-line coverage, dependencies, secrets
-  -> qa-tester smoke            (fail: straight back to the engineer)
-  -> in parallel:
-       qa-tester acceptance + exploratory
-       correctness-reviewer correctness-review   (always)
+  -> engineers, in parallel: implement with unit tests, each in its own
+     worktree; qa-tester writes the acceptance tests from the spec meanwhile
+  -> lead checks each package (scope, full gate, re-checks, the diff, the
+     report's tests) and merges the branches
+  -> gates on the integrated branch: tests required, format/lint/types,
+     architecture, complexity, changed-line coverage, dependencies, secrets
+  -> lead's smoke check: the acceptance tests, then start the software and
+     run each changed feature's main path (fail: back to the engineer)
+  -> in parallel, the review panel:
+       qa-tester: runs the acceptance tests; explores in `standard` only
+       correctness-reviewer             (always)
        maintainability-reviewer         (always)
-       security-engineer review         (by risk)
-       performance-reviewer             (by risk)
+       security-reviewer                (trust boundary, input, auth, crypto,
+                                         file or network access)
+       performance-reviewer             (a performance trigger holds)
+  -> lead checks its checkout and HEAD are unchanged
   -> lead triage: every finding gets a disposition (fix / defer + reason /
-     reject + reason) in the decision log
-  -> fix loop, bounded rounds: every bug fix comes with a regression test;
-     a significant rewrite gets a fresh review and a re-test; a component
+     reject + reason) in the decision log, in the decisions file
+  -> fix loop, bounded rounds: fix findings batched, one engineer per owning
+     area; every bug fix comes with a regression test; a fix of a medium or
+     higher finding, or a significant rewrite, gets a fresh reviewer, and
+     the lead checks the rest against the gates, tests and diff; a component
      with medium-or-higher findings to fix in two consecutive fix rounds
      gets a design note with options and the user's decision; after 3
      rounds with findings open, the user decides
   -> final gates: the CI-equivalent run (every check, against the target
-     branch, config required) plus the full test suite and supply chain
-  -> summary with the decision log
+     branch, config required) plus the acceptance tests
+  -> summary: criteria mapped to tests, the decision log, a checklist of
+     what could not be run, commands for worktrees the lead could not remove
 ```
+
+**The risk tier** (user decision U-1, 2026-12-05) is the spec's `Tier: low`
+or `Tier: standard` line, proposed by the lead and confirmed by the user. A
+change is `low` only when only trusted users reach it (one user, a LAN or
+the local machine), it handles no secrets but its own credentials, no money
+and no other people's data, it cannot lose data the user cannot recreate,
+and its constraints name no scale beyond one client; otherwise it is
+`standard`, the default. `low` drops the exploratory QA pass, and engineers'
+and qa-tester's tests cover the criteria, the security requirements and the
+error paths a trusted client can reach, testing input only an attacker would
+send where a security requirement asks for it. Unit tests, coverage, the
+threat model, the security review and the performance triggers are the same
+in both tiers.
 
 Reviewer output is structured JSON (severity, origin, `file:line`, evidence,
 failure scenario, suggested fix) so findings can be triaged and logged
@@ -206,6 +242,15 @@ are independent, so development is not limited to one engineer.
 - **Judgement, with a cap.** Tightly coupled work stays with one engineer, and
   a concurrency limit keeps cost and machine load (parallel test suites) in
   check.
+- **Exclusive resources run in sequence.** A package names any outside
+  service, device or port only one package may use at a time; packages that
+  share one run one after another. When the session's own model serves one
+  request at a time, the lead starts one agent at a time.
+- **Re-checks.** The spec lists the project's own verifications that a kind
+  of change triggers ("changed model-facing text in `prompts/` -> run probe
+  X"); each package, fix packages included, carries the ones its paths
+  trigger, and the lead runs them before merging. One that needs a host this
+  session cannot reach goes on the summary's checklist.
 
 ## Enforcement model
 

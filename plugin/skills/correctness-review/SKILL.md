@@ -44,7 +44,14 @@ The engineer wrote their own tests, so judge them hard:
   that merely restate the implementation.
 - Mocks that make the test pass whatever the code does, or that encode the
   same misunderstanding as the code.
-- Edge cases from section 2 with no test.
+- Edge cases from section 2 with no test, at the spec's tier: the
+  `Tier:` line in its Risk section (`standard` when there is none). In
+  both tiers unit tests and coverage stay required, and every AC and SR
+  and every edge and error path a trusted client can reach (empty, one,
+  many, boundaries, a missing or mistyped value, a dependency down) needs a
+  test. Input only an attacker would send (oversized, crafted, malformed on
+  purpose) needs one in `standard`; in `low` only where an SR asks for it,
+  so do not report its absence there.
 - Tests that depend on order, time, network or randomness and will flake.
 
 Test readability is the maintainability reviewer's concern, not yours.
