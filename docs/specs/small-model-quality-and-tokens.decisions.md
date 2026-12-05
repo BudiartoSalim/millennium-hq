@@ -29,6 +29,7 @@ file.
 | U-11 | R1-SEC-1: the guard also protects the files that choose which git directory and config git reads: `.git/worktrees/*/commondir`, `gitdir` and `config.worktree`, everything under `.git/modules/`, and any file named `.git`. Not all of `.git/`. | 2026-12-05 |
 | U-12 | Files under a git filter, once the engine blanks the filters, may show as changed with every line new: accepted and documented (fails closed, with noise). Follow-up: keep drivers from the user's global or system config running exactly. | 2026-12-05 |
 | U-13 | Minimum git 2.31, blocking below it; on git older than 2.45, block only repositories that are partial clones; `safe.bareRepository` takes effect from 2.38, documented. | 2026-12-05 |
+| U-14 | The residual race (a filter added to an agent's own `.git/worktrees/<id>/config.worktree`, read when `extensions.worktreeConfig` is set, between the engine's config listing and its diff) is documented as a known limit. Follow-up: the engine reads working-tree files itself and git reads only objects, which closes the filter class by construction. | 2026-12-05 |
 
 ## Evidence
 
@@ -236,3 +237,9 @@ Threats; the SR numbers are those of the revised spec.
 | F1a-2 | software-engineer (F1a) | n/a | GOFLAGS that choose tests or swap tools (`-run`, `-skip`, `-short`, `-vettool`, `-toolexec`, `-exec`, analyzer switches) still apply | defer | the user's own settings; under Claude Code the GOENV file is in the read-only home and hooks do not see an agent's shell variables; under pi an agent can already run code. Follow-up: a policy for test-selecting GOFLAGS | - |
 | F2-1 | software-engineer (F2) | low | SR-19's `'\''` escape can never apply, since `'` is outside the allowed set | fix | spec SR-19 and the tech-lead skill trimmed | - |
 | F2-2 | software-engineer (F2) | n/a | Bounds of 100 package blocks and 1000 paths, and a parse fix in plan.ts beyond the finding | accept | measured: 38 ms / 129 MiB at the cap, from a crash | checks.test.ts, plan.test.ts |
+| F1b-1 | software-engineer (F1b) | n/a | The `clean=` override alone survives mutation: an empty `process` already stops git using `clean` | accept | kept as SR-20 asks (defense in depth if git changes); SR-20's "any one override" holds per driver and for `process` | hardening_unix_test.go |
+| F1b-2 | software-engineer (F1b) | medium | Residual race through `config.worktree` with `extensions.worktreeConfig` | accept | U-14: documented limit, follow-up redesign | - |
+| F1b-3 | software-engineer (F1b) | n/a | Config listed on the first git call after Open, not in Open; a refused bare layout blocks rather than "not a repository"; a key without a driver blocks | accept | SR-21 ("Changes returns the reason"); fail closed | hardening tests |
+| F1c-1 | software-engineer (F1c) | low | 8.3 short names are folded for `.git` only (`CLAUDE~1`, `PI~1` and the rules directory's not) | defer | SR-28 names `.git`; native Windows resolves tool paths to long names; follow-up | - |
+| F1c-2 | software-engineer (F1c) | low | docs/hooks.md says config apply's sandbox rules deny writes to the protected paths; they cover only the rules directory | fix | in F4 | - |
+| F1c-3 | software-engineer (F1c) | low | docs/design.md still lists only `.git/config` and `.git/hooks` as protected; CHANGELOG lacks the guard line | fix | in F4 | - |
