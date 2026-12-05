@@ -25,6 +25,8 @@ file.
 | U-7 | `performance-reviewer`: its own worktree, Bash only, no Edit or Write. | 2026-12-05 |
 | U-8 | Single-turn eval cases for every role, plus an end-to-end pilot: pi on the user's model running `/skill:tech-lead` on a fixture project. | 2026-12-05 |
 | U-9 | `--body-extra` (for example, thinking off) is kept as an optional knob for faster runs and for telling skill quality from the model's reasoning. Thinking on stays the realistic setting. | 2026-12-05 |
+| U-10 | R1-SEC-2: the engine neutralises every configured git filter driver (`-c filter.<name>.clean= ... .smudge= ... .process= ... .required=false`) on its git calls that read the working tree, and blocks when it cannot list them or a name is unusable. Not refusing repo-local filters, which would block nbstripout or `git lfs install --local` users. | 2026-12-05 |
+| U-11 | R1-SEC-1: the guard also protects the files that choose which git directory and config git reads: `.git/worktrees/*/commondir`, `gitdir` and `config.worktree`, everything under `.git/modules/`, and any file named `.git`. Not all of `.git/`. | 2026-12-05 |
 
 ## Evidence
 
@@ -197,3 +199,23 @@ Threats; the SR numbers are those of the revised spec.
 | P3-2 | software-engineer (P3) | n/a | In `low`, empty / one / many / boundaries stay required as edges a trusted client reaches | accept | AC-9 cuts only attacker-only input | - |
 | P3-3 | software-engineer (P3) | n/a | threat-model's Output now sends the threat table to the decisions file, beyond AC-13 | accept | matches tech-lead step 3 and AC-12 | - |
 | L-1 | tech lead | low | `config apply` added `.claude/worktrees/`, `.pi/worktrees/` and `millennium.proposal/` to `.gitignore` although the root-anchored `/.claude/worktrees/` and `/.pi/worktrees/` were already there: it only recognises an exact copy of the line. Harmless duplicates. | defer | pre-existing; follow-up: recognise equivalent anchored patterns | - |
+| R1-PERF-1 | performance-reviewer | medium | The package-plan check builds all n(n-1)/2 block pairs before comparing; a 1 MiB reply exhausts the heap (exit 134, report lost) | fix | AC-23 (exit 0 or 2) | regression test in the fix |
+| R1-MR-1 | maintainability-reviewer | medium | tech-lead skill: "step N" references collide with renumbered items (Dispatch 2 -> "step 4", Preflight 4 -> "step 5") | fix | AC-34: a small model follows references literally | - |
+| R1-MR-2 | maintainability-reviewer | medium | evals/src/prompt.ts copies pi's systemPrompt and frontmatter parser; no test ties them | fix | AC-25 "as pi's systemPrompt builds it" | equality test in the fix |
+| R1-MR-3 | maintainability-reviewer | medium | design.md and AGENTS.md layout omit `evals/` and `goenv`; the typescript@6.0.3 approval does not name evals | fix | AGENTS.md: design.md moves with the decision | - |
+| R1-MR-4 | maintainability-reviewer | low | GoCacheHint says "module cache or GOPATH" when the build cache matched; the zero GoCaches is an implicit wildcard | fix | AC-1: the message names the location | test in the fix |
+| R1-MR-5 | maintainability-reviewer | low | A malformed case's CaseError does not name the case | fix | AC-23 usability | test in the fix |
+| R1-MR-6 | maintainability-reviewer | low | sanitize.ts and its tests hold raw, invisible bidi characters | fix | SR-7 file must be reviewable; verified with grep | - |
+| R1-MR-7 | maintainability-reviewer | low (worsened) | limitedBuffer copied into goenv (third copy); fake-go test helper in two env tests | defer | consolidating touches the pre-existing gitrepo and helperanalyzer copies; follow-up: one bounded-buffer package and a shared fake-go test helper | - |
+| R1-MR-8 | maintainability-reviewer | low | `.gitignore` worktree entries twice, anchored and unanchored | fix | keep the unanchored form `config apply` writes, so it is not re-added; engine side stays L-1 | - |
+| R1-SEC-1 | security-reviewer | high (worsened) | AC-5 bypass: rewriting a worktree's `commondir`, a `.git` gitfile or `.git/modules/*` points git at an attacker's config and hooks; the performance reviewer's new worktree adds one more agent that can do it | fix | U-11; supersedes the gitfile and `config.worktree` parts of P1-3 | guard tests in the fix |
+| R1-SEC-2 | security-reviewer | high (pre-existing) | The engine's working-tree `git diff` runs clean/process filters named by config, as the user, outside the sandbox; reproduced by the lead with the engine's argv | fix | U-10; with R1-SEC-1 it is code execution from an agent's worktree | planted-filter test in the fix |
+| R1-SEC-3 | security-reviewer | low | evals prompt builder follows symlinked plugin directories | fix | SR-5 | test in the fix |
+| R1-SEC-4 | security-reviewer | low | tech-lead removal commands accept a name starting with `-` | fix | AGENTS.md: refuse values starting with `-` | - |
+| R1-QT-1 | qa-tester | medium (pre-existing) | Engine runs clean filters from repository config | fix | duplicate of R1-SEC-2 | - |
+| R1-QT-2 | qa-tester | low | Key redaction is a plain substring removal, so a 1-char key garbles the harness's own text | reject | errs safe and never leaks; real keys are long and random; matching less would risk a leak | - |
+| R1-CR-1 | correctness-reviewer | medium | With the environment passed through (AC-2), `GOFLAGS=-json` makes `go vet` print JSON and exit 0, so the build gate passes vet issues | fix | fail closed on unexpected tool output; proof test confirmed failing by the lead | `goflags_json_test.go` (reviewer's proof) |
+| R1-CR-2 | correctness-reviewer | medium | goSummary drops go's `file:line:col: mkdir <GOMODCACHE>/...: permission denied` line, so the tests finding gives no fix line (AC-1, second clause); TestGoSummary used invented output | fix | AC-1; proof test confirmed failing by the lead | `gocachehint_unix_test.go` (reviewer's proof) |
+| R1-CR-3 | correctness-reviewer | medium | SR-19's tech-lead eval case for the removal commands is missing | fix | SR-19 names the test | the new case |
+| R1-CR-4 | correctness-reviewer | low | Preflight fetches only with an upstream; AC-15 says whenever the default branch has a remote | fix | AC-15 | - |
+| R1-CR-5 | correctness-reviewer | low | qa-testing does not say unit tests and coverage stay required in both tiers | fix | AC-9 | - |
