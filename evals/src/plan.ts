@@ -34,15 +34,20 @@ function labelled(line: string, fieldNames: readonly string[]): { label: string;
   return label === undefined ? undefined : { label, value: line.slice(colon + 1).replace(/^\s*\*\*/, "") };
 }
 
-/** parsePlan splits a reply into package blocks and reads the named fields of each. */
+/**
+ * parsePlan splits a reply into package blocks and reads the named fields of
+ * each. A field's lines are collected and joined once at the end: joining as
+ * they come would copy the value again for every line, quadratic in a field
+ * that runs on over a whole reply.
+ */
 export function parsePlan(content: string, fieldNames: readonly string[]): PackageBlock[] {
-  const blocks: PackageBlock[] = [];
+  const blocks: Array<{ id: string; lines: Map<string, string[]> }> = [];
   let field: string | undefined;
   for (const raw of content.split(/\r?\n/)) {
     const line = undecorate(raw);
     const start = header.exec(line);
     if (start !== null) {
-      blocks.push({ id: (start[1] ?? "").toUpperCase(), fields: new Map() });
+      blocks.push({ id: (start[1] ?? "").toUpperCase(), lines: new Map() });
       field = undefined;
       continue;
     }
@@ -50,10 +55,19 @@ export function parsePlan(content: string, fieldNames: readonly string[]): Packa
     const found = labelled(line, fieldNames);
     field = found?.label ?? field;
     if (block === undefined || field === undefined) continue;
-    const value = found === undefined ? line : found.value;
-    block.fields.set(field, `${block.fields.get(field) ?? ""} ${value}`.trim());
+    const lines = block.lines.get(field) ?? [];
+    lines.push(found === undefined ? line : found.value);
+    block.lines.set(field, lines);
   }
-  return blocks;
+  return blocks.map(({ id, lines }) => ({ id, fields: new Map([...lines].map(([name, values]) => [name, joinLines(values)])) }));
+}
+
+// joinLines joins a field's lines with single spaces, skipping empty ones.
+function joinLines(values: string[]): string {
+  return values
+    .filter((value) => value !== "")
+    .join(" ")
+    .trim();
 }
 
 /**

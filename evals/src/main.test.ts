@@ -168,18 +168,18 @@ test("a malformed case, a bad file or a missing agent exits 2 before any request
   const outside = writeTree(tempDir(), { "secret.md": "outside the case" });
   const spec = (more: Record<string, unknown>) => JSON.stringify({ ...JSON.parse(reviewCase["case.json"] ?? "{}"), ...more });
   const roots: Array<[string, RegExp]> = [
-    [cases({ review: { ...reviewCase, "case.json": spec({ files: ["../secret.md"] }) } }), /\.\.\/secret\.md: a case file must be a relative path/],
-    [cases({ review: { ...reviewCase, "case.json": spec({ files: [join(outside, "secret.md")] }) } }), /a case file must be a relative path/],
-    [cases({ review: { ...reviewCase, "case.json": spec({ files: ["big.md"] }), "big.md": "x".repeat(200 * 1024) } }), /big\.md: larger than/],
-    [cases({ review: { ...reviewCase, "case.json": spec({ endpoint: "http://evil.example" }) } }), /unknown field "endpoint"/],
-    [cases({ review: { ...reviewCase, "case.json": spec({ checks: [{ kind: "matches", name: "m", pattern: "(" }] }) } }), /invalid regular expression/],
-    [cases({ review: { ...reviewCase, "case.json": spec({ agent: "threat-modeler" }) } }), /case review: agent threat-modeler: no file plugin\/agents\/threat-modeler\.md/],
-    [cases({ review: { ...reviewCase, "case.json": spec({ agent: "../agents/reviewer" }) } }), /case review: agent "\.\.\/agents\/reviewer": a name holds only/],
-    [cases({ review: { ...reviewCase, "case.json": spec({ agent: undefined, skill: "../../etc" }) } }), /case review: skill "\.\.\/\.\.\/etc": a name holds only/],
+    [cases({ review: { ...reviewCase, "case.json": spec({ files: ["../secret.md"] }) } }), /^evals: case review: \.\.\/secret\.md: a case file must be a relative path/],
+    [cases({ review: { ...reviewCase, "case.json": spec({ files: [join(outside, "secret.md")] }) } }), /^evals: case review: \/.*secret\.md: a case file must be a relative path/],
+    [cases({ review: { ...reviewCase, "case.json": spec({ files: ["big.md"] }), "big.md": "x".repeat(200 * 1024) } }), /^evals: case review: big\.md: larger than/],
+    [cases({ review: { ...reviewCase, "case.json": spec({ endpoint: "http://evil.example" }) } }), /^evals: case review: case\.json: unknown field "endpoint"/],
+    [cases({ review: { ...reviewCase, "case.json": spec({ checks: [{ kind: "matches", name: "m", pattern: "(" }] }) } }), /^evals: case review: checks\[0\] \(m\): invalid regular expression/],
+    [cases({ review: { ...reviewCase, "case.json": spec({ agent: "threat-modeler" }) } }), /^evals: case review: agent threat-modeler: no file plugin\/agents\/threat-modeler\.md/],
+    [cases({ review: { ...reviewCase, "case.json": spec({ agent: "../agents/reviewer" }) } }), /^evals: case review: agent "\.\.\/agents\/reviewer": a name holds only/],
+    [cases({ review: { ...reviewCase, "case.json": spec({ agent: undefined, skill: "../../etc" }) } }), /^evals: case review: skill "\.\.\/\.\.\/etc": a name holds only/],
   ];
   const symlinkRoot = cases({ review: { ...reviewCase, "case.json": spec({ files: ["link.md"] }) } });
   symlinkSync(join(outside, "secret.md"), join(symlinkRoot, "review", "link.md"));
-  roots.push([symlinkRoot, /link\.md: not a regular file \(symlinks are refused\)/]);
+  roots.push([symlinkRoot, /^evals: case review: link\.md: not a regular file \(symlinks are refused\)/]);
   await withServer(answer("OK"), async (server) => {
     for (const [casesRoot, want] of roots) {
       const result = await harness(run(server), { casesRoot });
@@ -265,7 +265,7 @@ test("a redirect fails the run and the second server gets nothing", async () => 
 });
 
 test("terminal and bidi controls from the network never reach either stream", async () => {
-  const hostile = "OK \u001b[2J\u001b]52;c;ZXZpbA==\u0007 done\rfake \u009b31m ‮evil";
+  const hostile = "OK \u001b[2J\u001b]52;c;ZXZpbA==\u0007 done\rfake \u009b31m \u202eevil";
   for (const format of ["text", "json"]) {
     await withServer(
       (_q, r) => (r.writeHead(200, { "content-type": "application/json" }), r.end(JSON.stringify({ choices: [{ message: { content: hostile }, finish_reason: "\u001b[0m" }] }))),
@@ -273,7 +273,7 @@ test("terminal and bidi controls from the network never reach either stream", as
         const result = await harness(run(server, "--format", format), {
           casesRoot: cases({ review: { ...reviewCase, "case.json": JSON.stringify({ agent: "reviewer", task: "task.md", checks: [{ kind: "matches", name: "never", pattern: "^$" }] }) } }),
         });
-        for (const bad of ["\u001b", "\u0007", "\r", "\u009b", "‮"]) assert.ok(!(result.stdout + result.stderr).includes(bad), `${format}: ${JSON.stringify(bad)}`);
+        for (const bad of ["\u001b", "\u0007", "\r", "\u009b", "\u202e"]) assert.ok(!(result.stdout + result.stderr).includes(bad), `${format}: ${JSON.stringify(bad)}`);
       },
     );
   }

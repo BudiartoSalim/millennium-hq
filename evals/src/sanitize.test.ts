@@ -10,10 +10,10 @@ test("sanitize escapes terminal and bidi controls visibly and keeps newline, tab
     ["\u0000\u0008\u000b\u000c\u001f", "\\u0000\\u0008\\u000b\\u000c\\u001f"],
     ["\u007f", "\\u007f"],
     ["\u0080\u009b2J\u009f", "\\u0080\\u009b2J\\u009f"],
-    ["‪‫‬‭‮", "\\u202a\\u202b\\u202c\\u202d\\u202e"],
-    ["⁦⁧⁨⁩", "\\u2066\\u2067\\u2068\\u2069"],
+    ["\u202a\u202b\u202c\u202d\u202e", "\\u202a\\u202b\\u202c\\u202d\\u202e"],
+    ["\u2066\u2067\u2068\u2069", "\\u2066\\u2067\\u2068\\u2069"],
     ["line\n\tindented", "line\n\tindented"],
-    ["café 😀   ⁥ ⁪  ", "café 😀   ⁥ ⁪  "],
+    ["café 😀 \u00a0 \u2065 \u206a \u2029", "café 😀 \u00a0 \u2065 \u206a \u2029"],
   ];
   for (const [input, want] of cases) assert.equal(sanitize(input), want, JSON.stringify(input));
 });

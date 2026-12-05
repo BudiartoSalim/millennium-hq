@@ -66,10 +66,20 @@ test("the harness imports only node:fs, node:path, node:url and its own modules,
   }
 });
 
+// An invisible bidi control in the source reorders what a reviewer sees; the
+// harness and its tests write them as \u escapes.
+const rawBidi = /[\u202a-\u202e\u2066-\u2069]/u;
+
+test("no source holds a raw bidi control", () => {
+  for (const file of files) assert.doesNotMatch(file.text, rawBidi, file.path);
+});
+
 test("the scan catches what it is meant to", () => {
   const sample = 'import { writeFileSync } from "node:fs";\nimport { spawn } from "node:' + "child" + '_process";\nconst m = await imp' + "ort(name);\n";
   const found = imports(sample);
   assert.deepEqual(found.map((i) => i.module), ["node:fs", "node:" + "child" + "_process"]);
   assert.match(sample, forbiddenCode[2]?.[1] ?? /never/);
   assert.equal(readOnlyFs.includes("writeFileSync"), false);
+  for (const code of [0x202a, 0x202e, 0x2066, 0x2069]) assert.match(`x${String.fromCharCode(code)}y`, rawBidi);
+  assert.doesNotMatch(`x${String.fromCharCode(0x2029)}${String.fromCharCode(0x2065)}y`, rawBidi);
 });

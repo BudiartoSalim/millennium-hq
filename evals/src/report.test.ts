@@ -30,7 +30,7 @@ function results(runs: RunResult[], stopped?: string): Results {
   return { cases: [c], stopped };
 }
 
-const hostile = "OK\u001b[2J\u001b]52;c;ZXZpbA==\u0007 done\rfake \u009b31m ‮evil";
+const hostile = "OK\u001b[2J\u001b]52;c;ZXZpbA==\u0007 done\rfake \u009b31m \u202eevil";
 const leaky = `Unauthorized: got header Bearer example-eval-key-for-tests`;
 
 test("rates counts the passing runs of each check", () => {
@@ -92,10 +92,10 @@ test("both formats escape terminal and bidi controls and redact the key", () => 
     run({ text: hostile, finishReason: "stop\u001b[0m", checks: [{ name: "says-ok", pass: false, reason: `matches ${hostile}` }] }),
     run({ run: 2, outcome: "failed", failure: `status 401 ${leaky}`, text: leaky, checks: [{ name: "says-ok", pass: false, reason: leaky }] }),
   ];
-  const all = results(runs, `stopped ‮ ${leaky}`);
+  const all = results(runs, `stopped \u202e ${leaky}`);
   const nasty = { ...header, model: "m\u009b", bodyExtra: `{"x":"\u001b]52;c;eA==\u0007"}` };
   for (const output of [renderText(nasty, all, "example-eval-key-for-tests"), renderJson(nasty, all, "example-eval-key-for-tests")]) {
-    for (const bad of ["\u001b", "\u0007", "\r", "\u009b", "‮", "example-eval-key-for-tests"]) {
+    for (const bad of ["\u001b", "\u0007", "\r", "\u009b", "\u202e", "example-eval-key-for-tests"]) {
       assert.ok(!output.includes(bad), `${JSON.stringify(bad)} in ${output.slice(0, 80)}`);
     }
     assert.ok(output.includes("[redacted]"));

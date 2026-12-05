@@ -7,7 +7,7 @@
 
 // C0 controls except tab (\u0009) and newline (\u000a), DEL, C1 controls, and
 // the bidi embedding, override and isolate controls.
-const unsafe = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/gu;
+const unsafe = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu;
 
 /** sanitize escapes every unsafe character visibly, as \uXXXX. */
 export function sanitize(text: string): string {
