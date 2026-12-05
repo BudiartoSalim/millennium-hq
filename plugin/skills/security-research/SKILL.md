@@ -1,6 +1,6 @@
 ---
 name: security-research
-description: Security research across a codebase rather than one diff - variant analysis of a known bug, source-to-sink tracing of an input class, and audits of an auth or crypto surface - with local proof only. Use as the security-engineer in security-research mode, for high-risk changes, after a vulnerability is found, or for a periodic audit.
+description: Security research across a codebase rather than one diff - variant analysis of a known bug, source-to-sink tracing of an input class, and audits of an auth or crypto surface - with local proof only. Use as the security-researcher agent, after a vulnerability is found, for a high-risk change, or for a periodic audit.
 user-invocable: false
 ---
 

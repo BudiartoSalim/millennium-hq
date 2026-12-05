@@ -16,6 +16,10 @@ In this skill, `millennium-code-qc` means the engine command
    to update and hot paths to measure. If anything is ambiguous, say so in
    your report rather than guessing; when a guess is unavoidable, make the
    smallest one and list it.
+   A criterion that quotes measured output links its evidence
+   (`[E-3](<slug>.decisions.md)`). Read it; if the criterion does not
+   match it, build neither version: stop and report the criterion, the
+   evidence and how they differ.
 2. Read the code you will change and its neighbours. Match their style,
    naming, error handling and test idiom.
 3. `millennium-code-qc config explain <file>` tells you which component, convention,
@@ -74,7 +78,13 @@ sanitiser, a permission check):
   yours, an earlier package's, or qa-tester's acceptance test.
 - When the spec's Constraints or your package name a hot path or a size,
   measure before and after your change.
-- Cover the edges: empty, one, many, boundaries, invalid input, error paths.
+- Cover the edges at the spec's tier: the `Tier:` line in its Risk section
+  (`standard` when there is none). Both tiers: unit tests for every
+  behaviour, the coverage gate, every AC and SR, and the edges and error
+  paths a trusted client can reach (empty, one, many, boundaries, a missing
+  or mistyped value, a dependency down). Input only an attacker would send
+  (oversized, crafted, malformed on purpose): `standard` tests it, `low`
+  only where an SR asks for it.
 - You do not write or change acceptance tests (`tests/acceptance` by
   default). qa-tester owns them and the hooks deny you.
 

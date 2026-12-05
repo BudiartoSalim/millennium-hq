@@ -36,6 +36,21 @@ queries, about 2 s at 4 ms each".
   lists without virtualisation, heavy dependencies in the main bundle, work in
   render that belongs in a memo or the server.
 
+## Measuring
+
+You run in your own git worktree, with no Edit or Write tool.
+
+- Write benchmarks and measurement scripts through Bash, inside your
+  worktree only: never in the lead's checkout, another worktree or the
+  acceptance tests (`tests/acceptance` by default). They are measurements,
+  never part of the change; do not commit them.
+- Report each number with the command that produced it.
+- The stop hook runs the fast gate on your worktree when you stop, and a
+  script you leave there can block you. Put scripts that need not sit
+  beside the code under `$TMPDIR` or a git-ignored path of your worktree;
+  delete the rest before you stop (`git status --porcelain` then lists
+  none of them).
+
 ## What not to report
 
 Micro-optimisations without a measured or estimated effect at the stated

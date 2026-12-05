@@ -1,6 +1,6 @@
 ---
 name: qa-testing
-description: Black-box QA in three modes - acceptance (write and run acceptance tests from the spec), smoke (start the software and check its main path), exploratory (hunt for bugs through the running software) - without reading the implementation. Use as the qa-tester in the mode the tech lead names.
+description: Black-box QA in three modes - acceptance (write and run acceptance tests from the spec), smoke (start the software and check its main path), exploratory (hunt for bugs through the running software) - without reading the implementation. Use as the qa-tester agent in the mode it is given.
 user-invocable: false
 ---
 
@@ -34,26 +34,35 @@ this directory; the engineer cannot change it.
 - At least one test per acceptance criterion (AC-n) and per security
   requirement marked for acceptance testing (SR-n), named with its id
   (`test_AC3_empty_cart_total_is_zero`, `AC-3: empty cart total is zero`).
+- Depth by the spec's tier, the `Tier:` line in its Risk section
+  (`standard` when there is none). Both tiers also test the error paths a
+  trusted client can reach (a missing or mistyped value, a dependency
+  down). Input only an attacker would send (oversized, crafted, malformed on
+  purpose) gets a test in `low` only where an SR asks for it; in
+  `standard`, the exploratory pass also tries it.
 - Exercise only public interfaces, as a user or client would. No imports of
   the project's internal packages.
 - Use the project's own test tooling where it fits (`go test`, `node:test`,
   `unittest`, or the project's existing framework). Do not add a dependency
   without the lead: a new one needs the user's approval.
-- Keep `tests/acceptance/README.md` current: how to start the software and
-  run the tests, in one or two commands.
+- Keep `tests/acceptance/README.md` current: how to start the software,
+  run the tests, and run the main path of each feature once, each in one or
+  two commands. The lead's smoke check follows it.
 - Write the tests while the engineers build, from the spec alone. When the
   lead asks, run them against the integrated software and report each test's
-  result by criterion.
+  result by criterion. When the lead asks for acceptance only (the `low`
+  tier), that run is all you do: no exploratory testing.
 
 A test that fails because the spec is ambiguous is a question for the lead,
 not a reason to weaken the test.
 
 ## Mode: smoke
 
-A fast check that the integrated software is worth reviewing: it starts, its
-health URL answers, and the main path of each changed feature works once.
+For direct use; the tech lead runs its own smoke check. A fast check that
+the integrated software is worth reviewing: it starts, its health URL
+answers, and the main path of each changed feature works once.
 Report pass or fail with the exact commands and output. Stop at the first
-blocking failure: the lead sends it back to the engineer.
+blocking failure and report it.
 
 ## Mode: exploratory
 
