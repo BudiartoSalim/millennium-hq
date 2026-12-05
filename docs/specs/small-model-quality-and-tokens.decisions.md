@@ -1,0 +1,143 @@
+# Decisions and evidence: small-model quality, token savings and field blockers
+
+The decision log and research evidence for
+`docs/specs/small-model-quality-and-tokens.md`. Reviewers do not read this
+file.
+
+## Sources
+
+- Field report 1, "millennium feedback: Discord polls phase 2 (tech-lead
+  run)", 2026-11-28: 7 work packages, 27 commits, 134 files, 16 low
+  findings.
+- Field report 2, "millennium run retro: translation-api", 2026-12-05:
+  about 14 agent runs, 13 low findings, 3.8 test lines per code line.
+
+## User decisions
+
+| id | decision | date |
+|---|---|---|
+| U-1 | Risk tiers. `low` drops exploratory QA, runs the performance reviewer only on its triggers, and batches low-severity fixes into one engineer, checked by the lead and the gates. `standard` keeps today's panel. The threat model and security review apply in both tiers. | 2026-12-05 |
+| U-2 | Split `security-engineer` into `threat-modeler`, `security-reviewer` and `security-researcher`, each preloading only its own skill (plus review-protocol for the two reviewers). | 2026-12-05 |
+| U-3 | A committed eval harness in `evals/`, so later skill changes can be measured again. | 2026-12-05 |
+| U-4 | No mixing of models per role yet. Revised the same day: the skills must deliver good results when every role, the lead included, runs on the small model alone. The server serves one request at a time, with no limit on the number of requests. | 2026-12-05 |
+| U-5 | Go caches with an unwritable home: a clear message with the export line, no automatic redirect (the threat model's T-1 to T-11 made a redirect cost 7 SRs). | 2026-12-05 |
+| U-6 | Protect `.git/config` and `.git/hooks` in this change (SEC-3). | 2026-12-05 |
+| U-7 | `performance-reviewer`: its own worktree, Bash only, no Edit or Write. | 2026-12-05 |
+| U-8 | Single-turn eval cases for every role, plus an end-to-end pilot: pi on the user's model running `/skill:tech-lead` on a fixture project. | 2026-12-05 |
+| U-9 | `--body-extra` (for example, thinking off) is kept as an optional knob for faster runs and for telling skill quality from the model's reasoning. Thinking on stays the realistic setting. | 2026-12-05 |
+
+## Evidence
+
+### E-1: the shell guard's refusals (engine 0.4.0, 2026-12-05)
+
+Fed to `millennium-code-qc hook` as PreToolUse Bash calls in this
+repository.
+
+Allowed: `ls .millennium`, `ls -la .millennium 2>/dev/null`,
+`ls .millennium | head`, `cat .millennium/config.json | jq .`,
+`git diff main -- .millennium`, `grep -rn foo .millennium 2>/dev/null`,
+`git -C <worktree> add|commit|diff`, a `go test` with a redirect inside a
+`.claude/worktrees/...` path, `git add .millennium/config.json`,
+`git worktree remove <path>`.
+
+Denied ("this command looks like it changes .millennium"):
+`ls .millennium 2>"$TMPDIR/err"`, `ls .millennium > $TMPDIR/list.txt`,
+`ls .millennium; go test ./... > $TMPDIR/out.txt`,
+`ls .millennium 2>/dev/null; echo "exit=$?"`,
+`cat .millennium/config.json > $TMPDIR/copy.json`,
+`cp .millennium/config.json $TMPDIR/cfg.json`,
+`git show HEAD:.millennium/config.json > $TMPDIR/old.json`, a loop over
+`.millennium` with `2>/dev/null` after `done`, a heredoc whose body names
+`.millennium`, a program not on the allowlist given `.millennium` as an
+argument with its output redirected.
+
+Every denial is a command that names a protected path and either can write
+or is not provably read-only (a `$`, a quote holding `$`, a program off the
+allowlist). That is the floor of `docs/design.md` (user decision
+2026-11-19, round 7). The friction is the refusal message, which does not
+say how to split the command, so agents retry variations.
+
+### E-4: refusals while committing an applied proposal (2026-12-05)
+
+Committing the applied `evals/` component in this session hit the guard
+twice:
+
+- A commit message that quoted the apply command was refused as running it
+  ("only the user runs `millennium-code-qc config apply`").
+- `git add .millennium/config.json ... && git commit -m "...` with the
+  `Co-Authored-By: ... <noreply@anthropic.com>` trailer was refused as
+  changing `.millennium`. The `<` and `>` of the trailer read as
+  redirections, so the command was not provably read-only.
+
+Staging alone (`git add .millennium/config.json AGENTS.md .gitignore`) and
+then committing in a separate command passed. Both refusals follow the
+floor, so the tech-lead skill says how to commit instead (AC-14).
+
+### E-2: agent runs that added nothing (field report 2)
+
+| run | produced |
+|---|---|
+| qa-tester, exploratory | QT-1 and QT-2 repeated CR-1 and CR-2; QT-3 rejected |
+| performance-reviewer | nothing: its tests were blocked, the lead measured |
+| qa-tester, smoke | SM-1, an outdated README, which panel QA would also catch |
+| software-engineer F1 and F2 | 7 low fixes that one run could have done |
+| security-engineer, fix round | one wording change in one doc |
+
+### E-3: context sizes (plugin 0.4.0)
+
+- `security-engineer` preloads review-protocol (4,511 bytes),
+  security-review (2,729), threat-model (3,675) and security-research
+  (2,436): 13,351 bytes, of which one mode uses at most 7,240.
+- The tech-lead skill is 16,949 bytes; all agents and skills total 76,526.
+- Field report 1: the evidence and decision log were 25% of the 37 KB spec
+  at review time.
+
+### E-5: threat model (security-engineer, 2026-12-05, on the first draft)
+
+Threats; the SR numbers are those of the revised spec.
+
+| # | threat | after U-5 to U-7 |
+|---|---|---|
+| T-1 to T-11 | A cache redirect to a shared temp directory: poisoning, symlinks, a pre-created name, rename races, sandbox and hook mixing, forged gates, `go env -w` ignored, mode bits that lie, an in-repo `TMPDIR`, disk use | No redirect (U-5); SR-1 and SR-2 cover the check |
+| T-12, T-13 | Case files and agent names reading outside their directory, sent to a remote endpoint | SR-4, SR-5 |
+| T-14, T-23 | The key leaking through echoed headers, redirects, http or userinfo; odd URL schemes | SR-6 |
+| T-15, T-20 | Terminal escapes and bidi controls in model output; prompt injection into the lead through printed replies | SR-7 |
+| T-16, T-17 | Unbounded responses; checks that pass on a truncated reply | SR-9, SR-10 |
+| T-18 | Model output executed or merged into objects | SR-11 |
+| T-19 | Regex backtracking | SR-12; rest accepted (TM-Q7) |
+| T-21 | Absolute local paths in the prompt | SR-8 |
+| T-22 | The key visible to every agent in the session | SR-14 |
+| T-24 | Tests reaching a real endpoint or key | SR-13 |
+| T-25, T-26 | The performance reviewer writing outside its worktree; `.git/hooks` reachable through Edit and Write | U-7, SR-17, SR-18; U-6, SR-3 |
+| T-27 | Falling back to an agent with every tool | SR-16 |
+| T-28 | Tool drift between the agent files and pi | SR-15 |
+| T-29 | A reviewer blocked by the gate on its own benchmark files | note in the performance-review skill |
+| T-30 | Shell injection through names in the printed removal commands | SR-19 |
+
+## Rejected options
+
+| option | reason |
+|---|---|
+| Review per package by default above a diff size | More reviewer instances, each with a cold start, for about the same diff read in total: no token saving. Step 8 already allows it for a large change. |
+| Give reviewers the list of open findings | Panel reviewers run in parallel, so there is no earlier list in round 1. Fix-round reviewers already get the findings they check. |
+| An engine command to remove worktrees | Run by an agent, it hits the same read-only `.git/worktrees` in the sandbox. Printed commands for the user solve it without new engine surface. |
+| Loosen the shell guard for redirects to `/dev/null` or `$TMPDIR` | `$TMPDIR` is a variable the same command can set; rounds 5 and 6 showed narrowing by enumeration leaks. The user chose the floor. |
+
+## Decision log
+
+| id | from | severity | finding | disposition | reason | test |
+|---|---|---|---|---|---|---|
+| TM-Q1, Q2 | threat model | n/a | Cache reuse or fresh per run; Windows fallback | reject | moot: U-5, no redirect | - |
+| TM-Q3 | threat model | n/a | Confine a reviewer's Edit and Write to its own worktree in the guard | defer | U-7 removes the performance reviewer's write tools; SR-18 checks the lead's checkout after the panel. Follow-up: a guard rule confining write-tool reviewers | - |
+| TM-Q4 | threat model | n/a | Allow the key over http to a LAN host | reject | SR-6: https or loopback only; the user's server is on loopback and needs no key | - |
+| TM-Q5 | threat model | n/a | The engine runs no staticcheck | fix | verified (no match under `code-qc/`); staticcheck dropped from AC-1 | - |
+| TM-Q6 | threat model | n/a | The lead cannot stage the applied `.millennium/config.json` | reject | E-4: a plain `git add .millennium/config.json AGENTS.md .gitignore` passed in this session; the refusal needs other syntax in the same command. AC-15 spells out the route | - |
+| TM-Q7 | threat model | n/a | Regex backtracking on an adversarial reply | defer | accepted: a local, harness-only hang on reviewed case files; SR-12 rejects invalid patterns | - |
+| SEC-1 | threat model | low | `stateDir()` falls back to a predictable `os.TempDir()/millennium-state`, accepted when another user owns it (`code-qc/main.go:204`) | defer | pre-existing, not reachable through this change; follow-up | - |
+| SEC-2 | threat model | low | The coverage profile in the shared `TMPDIR` can be rewritten by a same-session agent (`testrunner.go:154`) | defer | pre-existing; follow-up: a private `MkdirTemp` directory | - |
+| SEC-3 | threat model | medium | `.git/config` and `.git/hooks` are not protected, contrary to `docs/design.md` | fix | U-6; AC-5, SR-3 | SR-3 tests |
+| SEC-4 | threat model | medium | Under pi, agents can poison the user's real Go caches | fix (docs) | AC-33: documented among pi's limits | - |
+| SEC-5 | threat model | low | pi's `systemPrompt` does not validate skill names and puts absolute paths in the prompt | defer | pre-existing; the harness does both (SR-5, SR-8); follow-up for pi | - |
+| P-5 | threat model | low | Reviewers without a worktree have sandboxed Bash in the lead's checkout | fix (partly) | SR-18 detects changes after the panel | - |
+| P-6 | threat model | low | Agents with web tools that read untrusted content can leak data through URLs | defer | pre-existing; the split removes web access from the security reviewer; follow-up | - |
+| L-1 | tech lead | low | `config apply` added `.claude/worktrees/`, `.pi/worktrees/` and `millennium.proposal/` to `.gitignore` although the root-anchored `/.claude/worktrees/` and `/.pi/worktrees/` were already there: it only recognises an exact copy of the line. Harmless duplicates. | defer | pre-existing; follow-up: recognise equivalent anchored patterns | - |
