@@ -393,7 +393,7 @@ goes on your removal list.
   `- [ ] <check> | needs: <environment: the deploy host, a real outside
   service> | run: <command or step> | decides: <what depends on the result>`.
 - Last, for each entry on your removal list, with the names recorded in
-  step 5.4, single-quoted (`'` as `'\''`): `git worktree remove '<path>'` and
+  step 5.4, single-quoted: `git worktree remove '<path>'` and
   `git branch -d '<branch>'` (`--force`, `-D` for a reviewer's). A name that
   starts with `-` or has a character outside `[A-Za-z0-9._/-]` gets no
   command: report it for the user to inspect.

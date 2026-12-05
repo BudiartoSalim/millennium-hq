@@ -1,6 +1,9 @@
 package domain
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestRelativeFold(t *testing.T) {
 	tests := []struct {
@@ -66,8 +69,17 @@ func TestHasSegmentsFold(t *testing.T) {
 		{"C:/repo/.millennium . ./config.json", ".millennium", true},
 		{"C:/repo/.claude/settings.json.bak", ".claude/settings.json", false},
 		{"C:/repo/.claude/settings:json", ".claude/settings.json", false},
+		{"/r/.git/worktrees/a/commondir", ".git/worktrees/*/commondir", true},
+		{"/r/.GIT/Worktrees/b./CommonDir::$DATA", ".git/worktrees/*/commondir", true},
+		{"/r/.git/worktrees/commondir", ".git/worktrees/*/commondir", false},
+		{"/r/.git/worktrees/a/b/commondir", ".git/worktrees/*/commondir", false},
+		{"C:/r/GIT~1/config", ".git/config", true},
+		{"C:/r/git~12./hooks/x", ".git/hooks", true},
+		{"C:/r/GIT~/config", ".git/config", false},
+		{"C:/r/GIT~1A/config", ".git/config", false},
+		{"C:/r/CLAUDE~1/settings.json", ".claude/settings.json", false},
 	} {
-		if got := hasSegmentsFold(tt.p, tt.seq); got != tt.want {
+		if got := hasSegmentsFold(win32Segments(tt.p), strings.Split(tt.seq, "/")); got != tt.want {
 			t.Errorf("hasSegmentsFold(%q, %q) = %v, want %v", tt.p, tt.seq, got, tt.want)
 		}
 	}
@@ -88,8 +100,11 @@ func TestEndsWithSegmentsFold(t *testing.T) {
 		{".pid", ".pi", false},
 		{"", ".pi", false},
 		{"settings.json", ".claude/settings.json", false},
+		{"sub/.git/worktrees/x.", ".git/worktrees/*", true},
+		{"sub/.git/worktrees", ".git/worktrees/*", false},
+		{"C:/r/Git~3", ".git", true},
 	} {
-		if got := endsWithSegmentsFold(tt.p, tt.seq); got != tt.want {
+		if got := endsWithSegmentsFold(win32Segments(tt.p), strings.Split(tt.seq, "/")); got != tt.want {
 			t.Errorf("endsWithSegmentsFold(%q, %q) = %v, want %v", tt.p, tt.seq, got, tt.want)
 		}
 	}
@@ -138,6 +153,31 @@ func TestWin32Name(t *testing.T) {
 	} {
 		if got := win32Name(segment); got != want {
 			t.Errorf("win32Name(%q) = %q, want %q", segment, got, want)
+		}
+	}
+}
+
+// On a volume that makes 8.3 names, Windows opens `.git` by `GIT~1`, or a
+// later number when another name took that one first.
+func TestIsShortNameFold(t *testing.T) {
+	for _, tt := range []struct {
+		name, long string
+		want       bool
+	}{
+		{"GIT~1", ".git", true},
+		{"git~4", ".git", true},
+		{"Git~10", ".git", true},
+		{"GIT~", ".git", false},
+		{"GIT~1A", ".git", false},
+		{"GIT-1", ".git", false},
+		{"XGIT~1", ".git", false},
+		{".git", ".git", false},
+		{"", ".git", false},
+		{"GIT~1", ".pi", false},
+		{"GIT~1", "*", false},
+	} {
+		if got := isShortNameFold(tt.name, tt.long); got != tt.want {
+			t.Errorf("isShortNameFold(%q, %q) = %v, want %v", tt.name, tt.long, got, tt.want)
 		}
 	}
 }

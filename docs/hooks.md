@@ -60,10 +60,10 @@ conventions.
 
 | Rule | Applies to | Denied |
 |---|---|---|
-| Protected paths | every agent, the main session included | writing `.millennium/` (the config, dependency approvals), `.claude/settings.json`, `.claude/settings.local.json`, pi's `.pi/settings.json` and `.pi/extensions/` (a project extension runs inside pi and could switch millennium's off), and git's `.git/config` and `.git/hooks/` (they name programs git runs for you, outside any sandbox: `core.hooksPath`, `core.fsmonitor`, a `pre-commit` hook), wherever they lie |
+| Protected paths | every agent, the main session included | writing `.millennium/` (the config, dependency approvals), `.claude/settings.json`, `.claude/settings.local.json`, pi's `.pi/settings.json` and `.pi/extensions/` (a project extension runs inside pi and could switch millennium's off), git's `.git/config` and `.git/hooks/` (they name programs git runs for you, outside any sandbox: `core.hooksPath`, `core.fsmonitor`, a `pre-commit` hook), and the files that choose which git directory, and so which config and hooks, git reads: `.git/commondir`, `.git/config.worktree`, a linked worktree's `.git/worktrees/<name>/commondir`, `gitdir` and `config.worktree`, everything under `.git/modules/` (submodules' git directories), and a `.git` file or symlink, wherever they lie |
 | Acceptance tests | the software-engineer agent | writing under `paths.acceptanceTests` (default `tests/acceptance`), in any worktree of the repository: the engineer cannot change the tests that judge its work |
 | Black-box testing | the qa-tester agent | reading code inside a component, and searching (Grep, Glob) inside a component or a directory that contains one, in any worktree of the repository; the acceptance tests, anything outside the components, and documents inside them (Markdown and text, JSON and YAML such as API descriptions, images, PDFs, README) stay readable by path |
-| Rule changes | every agent | running `millennium-code-qc config apply`, and shell commands that can write and name a protected path, or `.pi`, `.claude` or `.git`, which hold protected paths, however it is spelled (`cp x '.claude'/settings.json`, `ln -s conf $'\x2epi'`, `D=.claude; tee $D/settings.json`, `echo 'ln -s conf .pi' \| sh`, `env -C .claude …`, `chmod 000 .claude`, `echo x > .git/hooks/x`, `rm -rf .git`), unless the command provably only reads (`ls -la .claude 2>/dev/null`, `git diff -- .claude > /tmp/x`); see [What the hooks cannot do](#what-the-hooks-cannot-do) |
+| Rule changes | every agent | running `millennium-code-qc config apply`, and shell commands that can write and name a protected path, or `.pi`, `.claude`, `.git`, `.git/worktrees` or `.git/worktrees/<name>`, which hold protected paths, however it is spelled (`cp x '.claude'/settings.json`, `ln -s conf $'\x2epi'`, `D=.claude; tee $D/settings.json`, `echo 'ln -s conf .pi' \| sh`, `env -C .claude …`, `chmod 000 .claude`, `echo x > .git/hooks/x`, `rm -rf .git`, `echo x > .git/worktrees/a/commondir`, `cd .git/worktrees/a && echo x > commondir`, `ln -s /e sub/.git`, `echo x > ../.GIT/modules/s/config`), unless the command provably only reads (`ls -la .claude 2>/dev/null`, `git diff -- .claude > /tmp/x`); see [What the hooks cannot do](#what-the-hooks-cannot-do) |
 
 The guard checks every path a tool names twice: as written, and with its
 symlinks resolved in the longest part of the path that exists (a write may
@@ -105,8 +105,11 @@ leads through one blocks every write (see below).
 
 A protected path is protected wherever it lies: `.millennium` as any
 segment of a path, and `.claude/settings.json`, `.claude/settings.local.json`,
-`.pi/settings.json`, `.pi/extensions`, `.git/config` and `.git/hooks` as
-segments one after another anywhere in it. So an agent in an opted-in
+`.pi/settings.json`, `.pi/extensions`, `.git/config`, `.git/hooks`,
+`.git/commondir`, `.git/config.worktree`, `.git/worktrees/*/commondir`,
+`.git/worktrees/*/gitdir`, `.git/worktrees/*/config.worktree` (`*` is any
+one name) and `.git/modules` as segments one after another anywhere in
+it, and `.git` as its last segment. So an agent in an opted-in
 checkout writes the rules of no checkout: not those of the repository, of
 any of its worktrees (the main checkout, a linked worktree, one moved with
 plain `mv` that git no longer lists, or one whose path git cannot list
@@ -114,16 +117,28 @@ clearly), nor of any other checkout on the machine. A directory of yours
 that merely has such a segment in its path is protected too. Git's config
 and hooks are those of the common git directory that every worktree of a
 checkout shares (`<main checkout>/.git`), so an agent in a linked worktree
-cannot write them either. The rest of the git directory
-(`.git/info/exclude`, `.git/worktrees/`) is not protected, nor is a git
-directory that is not named `.git`: a bare repository (`repo.git`), or one
-placed elsewhere with `--separate-git-dir`.
+cannot write them either. Nor can it write the files that tell git where
+to find them: a git directory's `commondir` names the common directory, a
+`config.worktree` adds config once `extensions.worktreeConfig` is set (it
+can set `core.hooksPath`), a linked worktree's records under
+`.git/worktrees/<name>/` tie it to its checkout, a submodule's git
+directory under `.git/modules/` has its own config and hooks, and a `.git`
+file (a linked worktree's or a submodule's gitfile, `gitdir: <path>`) or
+symlink names the git directory itself. The rest of the git directory
+(`.git/info/exclude`, `.git/objects/`, `.git/worktrees/<name>/HEAD`) is
+not protected, nor is a git directory that is not named `.git`: a bare
+repository (`repo.git`), or one placed elsewhere with
+`--separate-git-dir`.
 
 Each segment is read as Windows opens it, on every OS: Windows strips a
 name's trailing dots and spaces, and opens `name:stream` (`::$DATA`
 included) as the file `name`, so `.claude\settings.local.json.`,
 `.pi\extensions.\x.ts` and `settings.json::$DATA` are the protected paths
-themselves. Elsewhere this denies a few more names.
+themselves. On a volume that makes 8.3 short names, Windows also opens
+`.git` as `GIT~1` (or `GIT~2` and so on, when another name took that
+one), which neither a path as named nor a shell command spells by its
+long name, so `GIT~1\config` is `.git/config`. Elsewhere this denies a
+few more names.
 
 A protected location reached through a symlink is protected by its real
 path too. If `.pi` is a symlink to `conf`, pi loads `conf/extensions` as
@@ -132,7 +147,9 @@ like one of `.pi/extensions/x.ts`; the same holds for a symlinked
 `.millennium` or `.claude`, and for a settings file that is itself a
 symlink. For every write, whoever makes it, the engine resolves each
 protected location of the acting checkout and of every worktree
-`git worktree list` names, and denies writes inside where they lead: from
+`git worktree list` names (each protected path up to its first `*`, so
+`.git/worktrees` for a linked worktree's records, and `.git` itself), and
+denies writes inside where they lead: from
 a linked worktree, the main checkout's `conf/extensions/x.ts` is denied
 as well as the worktree's own.
 
@@ -231,9 +248,15 @@ it, because the protected paths are unknown; reads stay allowed.
   config apply` writes sandbox rules that deny writes to the protected paths
   for every command, and Claude Code's sandbox already protects `.git/config`,
   `.git/hooks` and its own settings. The match is coarse on purpose, a
-  floor with one way out:
+  floor with one way out. For the files that choose which git directory
+  git reads, the guard is defense in depth: Claude Code's sandbox lets an
+  agent write its own `.git/worktrees/<name>` directory and its
+  worktree's `.git` file, and the floor cannot see a path a command
+  derives when it runs (see what it misses, below), so the boundary is
+  how the engine runs git itself (see [Checks](checks.md)):
   - **The floor.** A command that can write and names a protected path,
-    or `.pi`, `.claude` or `.git`, is denied. The refusal names the path,
+    or `.pi`, `.claude`, `.git`, `.git/worktrees` or
+    `.git/worktrees/<name>`, is denied. The refusal names the path,
     says that a command naming it must be provably read-only, and says how
     to go on: run the part that names the path as its own command, made
     only of read-only commands (see the way out below) with no `$`, no `<`
@@ -249,8 +272,9 @@ it, because the protected paths are unknown; reads stay allowed.
     `--config-env`, `--exec-path`), since any git command can then be an
     alias. It names one when a word, or a part of one between white
     space, quotes, operators, `=`, `$`, `{` and `}`, is a protected path or
-    ends in `.pi`, `.claude` or `.git` (`sub/.pi`, `~/.claude/`,
-    `D=.claude`, `"$(echo .pi)"`, `--exclude=.git`), read as written and as the shell reads it: quotes
+    ends in `.pi`, `.claude`, `.git`, `.git/worktrees` or
+    `.git/worktrees/<name>` (`sub/.pi`, `~/.claude/`, `D=.claude`,
+    `"$(echo .pi)"`, `--exclude=.git`, `cd .git/worktrees/a && …`), read as written and as the shell reads it: quotes
     removed, a backslash-newline joining what it splits (`.p\⏎i`), `$'…'`
     strings decoded (`$'\x2epi'`), redirection targets included. Every
     word that holds shell syntax is read as a script as well, whatever
@@ -449,8 +473,16 @@ it, because the protected paths are unknown; reads stay allowed.
     of a listed one; git commands that write git's config or hooks
     without naming them (`git config core.hooksPath x`,
     `git config --local core.fsmonitor x`; Claude Code's sandbox protects
-    both, pi has none); and writers not listed above (`sort -o`,
-    `curl -o`).
+    both, pi has none); a path to the git directory that only a command
+    produces when it runs (`cd "$(git rev-parse --git-dir)" && echo x >
+    commondir`, `"$(printf '\056git')"`); a short name Windows made up
+    from a hash after four `GIT~n` were taken (`GI4F3A~1`), or the short
+    name of a protected name other than `.git` (`CLAUDE~1`), in a command
+    or in a path as named in WSL (on Windows the engine resolves a tool's
+    path to its long names); a symlink made earlier at a linked
+    worktree's `.git/worktrees/<name>` or at a `.git` below a checkout's
+    root, whose real path is not resolved as a protected location; and
+    writers not listed above (`sort -o`, `curl -o`).
 - **A Stop hook that cannot run does not block.** Claude Code cannot send an
   agent back to repair a hook that will not start. If the engine is missing,
   agents can stop with unchecked work, which is why the tech lead's final

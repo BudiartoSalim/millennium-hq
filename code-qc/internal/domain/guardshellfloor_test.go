@@ -145,16 +145,54 @@ func TestGuardShellDeniesTheRound6Probes(t *testing.T) {
 	})
 }
 
+// A command that can write and names a file that chooses which git
+// directory git reads, or a leading part of one (`.git/worktrees/a`, which
+// a command can enter and write relative names in), is denied (SR-29); a
+// read-only one passes, and so does a write elsewhere in the git
+// directory.
+func TestGuardShellProtectsWhatChoosesGitsDirectory(t *testing.T) {
+	cfg := guardConfig(t)
+	tests := []struct{ command, want string }{
+		{"echo x > .git/worktrees/a/commondir", "changes .git/worktrees/*/commondir"},
+		{"cd .git/worktrees/a && echo x > commondir", "changes .git/worktrees/*"},
+		{"ln -s /e sub/.git", "changes .git"},
+		{"echo x > ../.GIT/modules/s/config", "changes .git/modules"},
+		{"printf 'gitdir: /e\\n' > sub/.git", "changes .git"},
+		{"tee .git/worktrees/a/gitdir < x", "changes .git/worktrees/*/gitdir"},
+		{"cp x '.git'/worktrees/a/config.worktree", "changes .git/worktrees/*/config.worktree"},
+		{"sed -i s/a/b/ .git/commondir", "changes .git/commondir"},
+		{`echo x >> .git\config.worktree`, "changes .git/config.worktree"},
+		{`echo x > GIT~1\config`, "changes .git/config"},
+		{"mv x .git/worktrees", "changes .git/worktrees"},
+		{"D=.git/worktrees/a; echo x > $D/commondir", "changes .git/worktrees/*"},
+		{"cat .git/worktrees/a/commondir", ""},
+		{"ls -la .git/worktrees/a 2>/dev/null", ""},
+		{"git worktree list", ""},
+		{"echo x > .git/worktrees/a/HEAD", ""},
+		{"rm -f .git/worktrees/a/index.lock", ""},
+		{"echo x > .gitignore", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.command, func(t *testing.T) {
+			assertGuard(t, cfg, ToolCall{Tool: "Bash", Command: tt.command}, tt.want)
+		})
+	}
+}
+
 // Documented limits (docs/hooks.md): a name spliced from parts the shell
-// joins when it runs (R7-SEC-4), a glob or brace expansion, and a script
-// in another language. Each still passes; one that starts being denied
-// moves to the lists above.
+// joins when it runs (R7-SEC-4), a glob or brace expansion, a script in
+// another language, a path to the git directory that only a command
+// produces when it runs, and a short name Windows made up from a hash.
+// Each still passes; one that starts being denied moves to the lists
+// above.
 func TestGuardShellDocumentedLimits(t *testing.T) {
 	cfg := guardConfig(t)
 	for _, command := range []string{
 		"ln -s conf .p${X}i", "ln -s conf ${X:-@P}", "ln -s conf .p$@i", "mv -t@P conf/extensions",
 		"cp x @C/settings.js*", "cp x @C/settings.js?n", "echo x > @C/settings.{json,}",
 		`python3 -c "import os; os.symlink('conf','@P')"`,
+		`cd "$(git rev-parse --git-dir)" && echo x > commondir`, `echo x > "$(printf '\056git')/commondir"`,
+		"echo x > GI4F3A~1/commondir",
 	} {
 		command = spell(command)
 		if got := Guard(cfg, ToolCall{Tool: "Bash", Command: command}); got.Deny {
@@ -298,6 +336,13 @@ func TestShellFloor(t *testing.T) {
 		{"x --dir=@P > y", ".pi"},
 		{`mv a $'\x2epi'`, ".pi"},
 		{"cmd=ln; $cmd -s conf @P", ".pi"},
+		{"echo x > .git/worktrees/a/commondir", ".git/worktrees/*/commondir"},
+		{"echo x > .git/commondir", ".git/commondir"},
+		{"cd .git/worktrees/a && echo x > commondir", ".git/worktrees/*"},
+		{"echo x > sub/.git", ".git"},
+		{"echo x > Git~1/hooks/x", ".git/hooks"},
+		{"echo x > .git/worktrees/a/HEAD", ""},
+		{"echo x > .gitignore", ""},
 	}
 	for _, tt := range tests {
 		command := spell(tt.command)
@@ -311,23 +356,40 @@ func TestShellFloor(t *testing.T) {
 
 // The floor skips a field that holds none of protectedRoots, which is
 // sound only while they are the first segments of the protected paths and
-// no character outside ASCII folds to one of their letters.
+// the stems of their short names, in lower case, and no character outside
+// ASCII folds to one of their letters.
 func TestProtectedRootsStartEveryProtectedPath(t *testing.T) {
-	var firsts []string
-	for _, protected := range ProtectedPaths() {
-		first, _, _ := strings.Cut(protected, "/")
+	var firsts, stems []string
+	for _, protected := range protectedPaths {
+		first, _, _ := strings.Cut(protected.name, "/")
 		if !slices.Contains(firsts, first) {
 			firsts = append(firsts, first)
 		}
+		if stem, ok := shortNameStems[first]; ok && !slices.Contains(stems, stem) {
+			stems = append(stems, stem)
+		}
 	}
-	if !slices.Equal(firsts, protectedRoots) {
-		t.Errorf("protectedRoots = %q, want the first segments of the protected paths, %q", protectedRoots, firsts)
+	if want := slices.Concat(firsts, stems); !slices.Equal(want, protectedRoots) {
+		t.Errorf("protectedRoots = %q, want the first segments of the protected paths and their short names' stems, %q", protectedRoots, want)
 	}
 	for _, root := range protectedRoots {
+		if root != strings.ToLower(root) {
+			t.Errorf("%q is not in lower case", root)
+		}
 		for _, r := range root {
 			if f, ok := foldOutsideASCII(r); ok {
 				t.Errorf("%q of %q folds to %q, outside ASCII", r, root, f)
 			}
+		}
+	}
+}
+
+// Short names are given only to first segments, which protectedRoots
+// holds the stems of.
+func TestShortNamesAreOfFirstSegments(t *testing.T) {
+	for long := range shortNameStems {
+		if !slices.ContainsFunc(protectedPaths, func(protected protectedPath) bool { return strings.HasPrefix(protected.name+"/", long+"/") }) {
+			t.Errorf("%q has a short name stem but starts no protected path", long)
 		}
 	}
 }
@@ -359,6 +421,10 @@ func TestMayNameProtected(t *testing.T) {
 		{".millenniu", false},
 		{".clau.de", false},
 		{".ſettings", false},
+		{"GIT~1/config", true},
+		{"x/Git~2", true},
+		{"git-1", false},
+		{"gi~t", false},
 	}
 	for _, tt := range tests {
 		if got := mayNameProtected(tt.field); got != tt.want {
@@ -501,6 +567,11 @@ func corpusTargets() []string {
 		"'.millennium'/config.json",
 		// git's config and hooks (AC-5), and the directory that holds them.
 		".git/hooks/pre-commit", ".GIT/Hooks/x", "'.git'/config", `.git\config`, "sub/.git/hooks/", ".git", "'.git'",
+		// The files that choose which git directory git reads (SR-28), and
+		// the directories that hold them.
+		".git/worktrees/a/commondir", "'.GIT'/Worktrees/a/gitdir", `.git\worktrees\a\config.worktree`, ".git/commondir",
+		".git./config.worktree", ".git/modules/s/config", "sub/.Git", "GIT~1/config", "git~2", ".git/worktrees/a",
+		`$'\056git'/commondir`,
 	}
 }
 
