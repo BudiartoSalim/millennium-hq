@@ -171,6 +171,65 @@ func TestGuardProtectsGitConfigAndHooks(t *testing.T) {
 	}
 }
 
+// The files that choose which git directory, and so which config and hooks,
+// git reads are protected like git's config (SR-28): a linked worktree's
+// `commondir`, `gitdir` and `config.worktree`, the git directory's own
+// `commondir` and `config.worktree`, a submodule's git directory, and a
+// `.git` file or symlink, in any case, as Win32 opens the names (the short
+// name `GIT~1` included), as named and as resolved. Each protected path
+// has a row only it denies. The rest of the git directory, and names that
+// only look like one of them, stay writable.
+func TestGuardProtectsWhatChoosesGitsDirectory(t *testing.T) {
+	cfg := guardConfig(t)
+	tests := []struct {
+		name    string
+		tool    string
+		targets []string
+		want    string // "" means allowed
+	}{
+		{"a linked worktree's commondir, in another case", "Edit", []string{"/repo/.GIT/Worktrees/x/CommonDir"}, ".git/worktrees/*/commondir is protected"},
+		{"a linked worktree's gitdir, as its data stream", "Write", []string{"C:/repo/.git/worktrees/x/gitdir::$DATA"}, ".git/worktrees/*/gitdir is protected"},
+		{"a linked worktree's config", "MultiEdit", []string{"/repo/.git/worktrees/x/config.worktree"}, ".git/worktrees/*/config.worktree is protected"},
+		{"the commondir, with a trailing dot", "Write", []string{"C:/repo/.git./commondir"}, ".git/commondir is protected"},
+		{"the commondir", "Edit", []string{"/repo/.git/commondir"}, ".git/commondir is protected"},
+		{"the per-worktree config", "NotebookEdit", []string{"/repo/.git/config.worktree"}, ".git/config.worktree is protected"},
+		{"a submodule's config", "Write", []string{"/repo/.git/modules/s/config"}, ".git/modules is protected"},
+		{"a submodule's hook, in a nested one", "Write", []string{"/repo/.git/modules/a/modules/b/hooks/pre-commit"}, ".git/modules is protected"},
+		{"a gitfile, in another case with a trailing dot", "Write", []string{"/repo/sub/.Git."}, ".git is protected"},
+		{"a worktree's gitfile", "Edit", []string{"/repo/.claude/worktrees/agent/.git"}, ".git is protected"},
+		{"the short name of the git directory", "Write", []string{"C:/repo/GIT~1/config"}, ".git/config is protected"},
+		{"another short name of it", "Write", []string{"C:/repo/git~2/worktrees/x/commondir"}, ".git/worktrees/*/commondir is protected"},
+		{"a symlink resolving to a gitfile", "Write", []string{"/repo/docs/link", "/repo/sub/.git"}, ".git is protected"},
+		{"an object", "Write", []string{"/repo/.git/objects/ab/cd"}, ""},
+		{"a linked worktree's HEAD", "Write", []string{"/repo/.git/worktrees/x/HEAD"}, ""},
+		{"a linked worktree's index", "Write", []string{"/repo/.git/worktrees/x/index"}, ""},
+		{"the ignore file", "Write", []string{"/repo/.gitignore"}, ""},
+		{"the GitHub directory", "Write", []string{"/repo/.github/x"}, ""},
+		{"a bare repository's name", "Write", []string{"/repo/x.git"}, ""},
+		{"a file below a directory named like a submodule's", "Write", []string{"/repo/modules/s/config"}, ""},
+		{"names that only look like a short name", "Write", []string{"C:/repo/GIT~/config"}, ""},
+		{"a name with a tilde inside", "Write", []string{"C:/repo/GIT~1x/config"}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assertGuard(t, cfg, ToolCall{Tool: tt.tool, Targets: tt.targets}, tt.want)
+		})
+	}
+}
+
+// The hook resolves each protected location of a checkout: each protected
+// path up to its first wildcard, since a symlink there leads every path
+// below it elsewhere, and each location once.
+func TestProtectedPathsAreTheLocationsTheHookResolves(t *testing.T) {
+	want := []string{
+		".millennium", ".claude/settings.json", ".claude/settings.local.json", ".pi/settings.json", ".pi/extensions",
+		".git/config", ".git/hooks", ".git/commondir", ".git/config.worktree", ".git/worktrees", ".git/modules", ".git",
+	}
+	if got := ProtectedPaths(); !slices.Equal(got, want) {
+		t.Errorf("ProtectedPaths() = %q, want %q", got, want)
+	}
+}
+
 // The shell guard's refusal names the path, says the command must be
 // provably read-only, and says how to go on: split off the part that names
 // the path, made of read-only commands with no `$`, `<`, `>` or
@@ -206,6 +265,11 @@ func TestProtectedLeadIn(t *testing.T) {
 		{"repo.git", ""},
 		{".github", ""},
 		{".git/info", ""},
+		{"GIT~1", ".git"},
+		{".git/worktrees", ".git/worktrees"},
+		{"sub/.GIT/Worktrees/a.", ".git/worktrees/*"},
+		{".git/worktrees/a/HEAD", ""},
+		{".git/modules/s", ""},
 		{"sub/.Pi", ".pi"},
 		{"pkg/.CLAUDE.", ".claude"},
 		{"C:/repo/.pi::$DATA", ".pi"},
@@ -405,8 +469,8 @@ func round4Denies(command string) bool {
 	if !round4Write.MatchString(command) {
 		return false
 	}
-	for _, protected := range ProtectedPaths() {
-		if ContainsFold(command, protected) {
+	for _, protected := range protectedPaths {
+		if protected.inText(command) {
 			return true
 		}
 	}

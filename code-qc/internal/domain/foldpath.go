@@ -55,37 +55,71 @@ func RebaseFold(target, from, to string) (string, bool) {
 	return strings.Join(append([]string{strings.TrimSuffix(to, "/")}, targetSegments[len(fromSegments):]...), "/"), true
 }
 
-// hasSegmentsFold reports whether p, slash-separated, holds the segments of
-// seq one after another anywhere, comparing whole segments without regard
-// to case and each of p's as Win32 opens it (see win32Name):
-// "/x/.Millennium/config.json" holds ".millennium", and
-// "a/.claude/settings.json." holds ".claude/settings.json".
-func hasSegmentsFold(p, seq string) bool {
-	segments, want := strings.Split(p, "/"), strings.Split(seq, "/")
-	for i, segment := range segments {
-		segments[i] = win32Name(segment)
-	}
-	for start := 0; start+len(want) <= len(segments); start++ {
-		if equalSegmentsFold(segments[start:start+len(want)], want) {
+// hasSegmentsFold reports whether names, a path's segments as Win32 opens
+// them (see win32Segments), hold patterns, the segments of a protected
+// path, one after another anywhere, each matched as segmentMatchesFold
+// matches it: "/x/.Millennium/config.json" holds ".millennium",
+// "a/.claude/settings.json." holds ".claude/settings.json", and
+// "/r/.git/worktrees/a/commondir" holds ".git/worktrees/*/commondir".
+func hasSegmentsFold(names, patterns []string) bool {
+	for start := 0; start+len(patterns) <= len(names); start++ {
+		if segmentsMatchFold(patterns, names[start:start+len(patterns)]) {
 			return true
 		}
 	}
 	return false
 }
 
-// endsWithSegmentsFold reports whether p, slash-separated, ends with the
-// segments of seq, compared as hasSegmentsFold compares them:
-// "sub/.PI" ends with ".pi", "sub/.pi/x" does not.
-func endsWithSegmentsFold(p, seq string) bool {
-	segments, want := strings.Split(p, "/"), strings.Split(seq, "/")
-	if len(segments) < len(want) {
-		return false
+// endsWithSegmentsFold reports whether names, a path's segments as Win32
+// opens them, end with patterns, compared as hasSegmentsFold compares
+// them: "sub/.PI" ends with ".pi", "sub/.pi/x" does not.
+func endsWithSegmentsFold(names, patterns []string) bool {
+	return len(names) >= len(patterns) && segmentsMatchFold(patterns, names[len(names)-len(patterns):])
+}
+
+// win32Segments are the segments of p, slash-separated, each as Win32
+// opens it (see win32Name).
+func win32Segments(p string) []string {
+	segments := strings.Split(p, "/")
+	for i, segment := range segments {
+		segments[i] = win32Name(segment)
 	}
-	tail := segments[len(segments)-len(want):]
-	for i, segment := range tail {
-		tail[i] = win32Name(segment)
+	return segments
+}
+
+// segmentsMatchFold reports whether each of names, of the same length as
+// patterns, is what the pattern at its place names (see
+// segmentMatchesFold).
+func segmentsMatchFold(patterns, names []string) bool {
+	for i, pattern := range patterns {
+		if !segmentMatchesFold(pattern, names[i]) {
+			return false
+		}
 	}
-	return equalSegmentsFold(tail, want)
+	return true
+}
+
+// segmentMatchesFold reports whether name, a segment as Win32 opens it, is
+// what pattern, a segment of a protected path, names: `*` names any
+// segment; any other pattern names itself without regard to case, and
+// each 8.3 short name Windows may open it by (see isShortNameFold).
+func segmentMatchesFold(pattern, name string) bool {
+	return pattern == "*" || strings.EqualFold(pattern, name) || isShortNameFold(name, pattern)
+}
+
+// shortNameStems are the stems of the 8.3 short names Windows may give
+// a segment of a protected path, which open it as its long name does: on
+// a volume that makes them, `.git` is also `GIT~1`, or `GIT~2` and so on
+// when another name took that one first. After four such names Windows
+// makes up the stem from a hash, which no list can hold.
+var shortNameStems = map[string]string{".git": "git~"}
+
+// isShortNameFold reports whether name is an 8.3 short name of long, a
+// segment of a protected path: its stem (see shortNameStems) without
+// regard to case, then one or more digits.
+func isShortNameFold(name, long string) bool {
+	stem, ok := shortNameStems[long]
+	return ok && len(name) > len(stem) && strings.EqualFold(name[:len(stem)], stem) && isDigits(name[len(stem):])
 }
 
 // win32Name is the name Win32 opens for a path segment: it cuts the
