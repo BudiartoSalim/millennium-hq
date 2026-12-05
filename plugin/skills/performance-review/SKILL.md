@@ -47,9 +47,9 @@ You run in your own git worktree, with no Edit or Write tool.
 - Report each number with the command that produced it.
 - The stop hook runs the fast gate on your worktree when you stop, and a
   script you leave there can block you. Put scripts that need not sit
-  beside the code under `$TMPDIR` or a git-ignored path of your worktree;
-  delete the rest before you stop (`git status --porcelain` then lists
-  none of them).
+  beside the code in a git-ignored path of your worktree, never under
+  `$TMPDIR`; delete the rest before you stop (`git status --porcelain`
+  then lists none of them).
 
 ## What not to report
 
