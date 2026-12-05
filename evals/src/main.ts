@@ -72,15 +72,21 @@ function plan(environment: Environment, glob: string): Planned[] {
   const names = selectCases(environment.casesRoot, glob);
   if (names.length === 0) throw new UsageError(`no case matches --case ${glob}`);
   return names.map((name) => {
-    const c = loadCase(environment.casesRoot, name);
+    const c = named(name, CaseError, () => loadCase(environment.casesRoot, name));
     const build = c.role.kind === "agent" ? agentPrompt : skillPrompt;
-    try {
-      return { case: c, system: build(environment.pluginRoot, c.role.name) };
-    } catch (error) {
-      // A definition that cannot be read is as unusable as a malformed one.
-      throw new PromptError(`case ${name}: ${error instanceof Error ? error.message : String(error)}`);
-    }
+    return { case: c, system: named(name, PromptError, () => build(environment.pluginRoot, c.role.name)) };
   });
+}
+
+// named runs one step of planning a case and puts the case's name in front of
+// any error it throws, as the given type: a case file or definition that
+// cannot be read is as unusable as a malformed one.
+function named<T>(name: string, type: typeof CaseError | typeof PromptError, step: () => T): T {
+  try {
+    return step();
+  } catch (error) {
+    throw new type(`case ${name}: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 /** readBodyExtra reads the --body-extra file: a JSON object that names none of the harness's own fields. */

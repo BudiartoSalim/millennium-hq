@@ -67,21 +67,32 @@ function findingFailure(content: string, check: Extract<Check, { kind: "finding"
   return `no finding in ${check.file} lines ${String(check.from)}-${String(check.to)} at ${check.severity} or above`;
 }
 
+// The overlap check compares every pair of paths in different blocks, so its
+// cost grows with the square of their number. No real plan comes near these
+// bounds; a reply past them fails instead of exhausting memory or time.
+const maxPackageBlocks = 100;
+const maxPlanPaths = 1000;
+
 function planFailure(blocks: PackageBlock[], check: Extract<Check, { kind: "package-plan" }>): string | undefined {
   if (blocks.length < check.minPackages) return `${String(blocks.length)} package blocks, want at least ${String(check.minPackages)}`;
+  if (blocks.length > maxPackageBlocks) return `${String(blocks.length)} package blocks, more than the ${String(maxPackageBlocks)} a plan may hold`;
   const missing = blocks.flatMap((block) => check.fields.filter((field) => !block.fields.get(field)).map((field) => `${block.id} has no ${field}`));
   if (missing.length > 0) return missing.join("; ");
   const paths = blocks.map((block) => ({ id: block.id, patterns: pathPatterns(block.fields.get(check.pathsField) ?? "") }));
   const empty = paths.find((entry) => entry.patterns.length === 0);
   if (empty !== undefined) return `${empty.id}: no paths in ${check.pathsField}`;
+  const count = paths.reduce((sum, entry) => sum + entry.patterns.length, 0);
+  if (count > maxPlanPaths) return `${String(count)} paths across the plan, more than the ${String(maxPlanPaths)} a plan may hold`;
   return overlapFailure(paths);
 }
 
+// overlapFailure stops at the first clash and never builds the list of pairs.
 function overlapFailure(paths: Array<{ id: string; patterns: string[] }>): string | undefined {
-  const pairs = paths.flatMap((left, i) => paths.slice(i + 1).map((right) => ({ left, right })));
-  for (const { left, right } of pairs) {
-    const clash = firstClash(left.patterns, right.patterns);
-    if (clash !== undefined) return `${left.id} and ${right.id} overlap at ${clash}`;
+  for (const [i, left] of paths.entries()) {
+    for (const right of paths.slice(i + 1)) {
+      const clash = firstClash(left.patterns, right.patterns);
+      if (clash !== undefined) return `${left.id} and ${right.id} overlap at ${clash}`;
+    }
   }
   return undefined;
 }

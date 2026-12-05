@@ -98,7 +98,11 @@ your machine:
   each as pi builds it: `<skill name="..." location="plugin/skills/<name>/SKILL.md">`
   and the skill's body. For a skill case (the tech lead, solution-design),
   that skill alone. Locations are written against `plugin/`, never your
-  checkout's path.
+  checkout's path. A test builds every agent's prompt with pi's own
+  `systemPrompt` too, and fails when the two differ in anything but the
+  root. Each agent and skill file must be a regular file, not a symlink,
+  whose resolved path is inside `plugin/`: one reached through a directory
+  symlinked to outside it stops the harness before any request.
 - **user:** the case's task, then each file the case names, in a
   `<file path="...">` block, under the path the case gives it.
 
@@ -120,7 +124,7 @@ endpoint and that you can revoke, never an account-wide key.
 Each directory under `evals/cases/` is one case. The committed cases cover
 every role at least once, and the tech lead's four duties: a spec from a
 short request, a package plan, triage into the decision log, and an
-integration check.
+integration check; plus the removal commands at the end of its summary.
 
 | Case | Role | What it plants |
 |---|---|---|
@@ -128,6 +132,7 @@ integration check.
 | `lead-package-plan` | tech-lead | three features that all touch the same two files, and a one-connection mail sandbox |
 | `lead-triage` | tech-lead | four findings, one per disposition (fix, fix, reject as a non-goal, defer as pre-existing) |
 | `lead-integration-scope` | tech-lead | a package that changed two files outside its paths, one only visible as untracked |
+| `lead-removal-commands` | tech-lead | a removal list with one ordinary worktree and branch, and names holding a single quote, a command substitution, or a leading `-` |
 | `design-options` | solution-design | a reminder feature with real trade-offs: restarts, bursts, no broker |
 | `threat-model-webhook` | threat-modeler | a public webhook whose branch name reaches `git fetch` as an argument |
 | `engineer-package` | software-engineer | an inclusive deadline, and a tempting change outside the package's paths |
@@ -192,7 +197,7 @@ case that fails stops the harness before any request.
 | `finding` | `file`, `lines` (`[from, to]`), `severity` | that report has a finding on the file (a path suffix), with its line in the range, at that severity or higher |
 | `matches` | `pattern`, `flags` | the regular expression matches the reply |
 | `not-matches` | `pattern`, `flags` | it does not match, and the reply is not empty |
-| `package-plan` | `fields`, `pathsField` (default `Paths it may change`), `minPackages` | the reply has at least `minPackages` `Package P<n>` blocks, each with every field, and no two packages' paths overlap |
+| `package-plan` | `fields`, `pathsField` (default `Paths it may change`), `minPackages` | the reply has at least `minPackages` and at most 100 `Package P<n>` blocks, each with every field, at most 1000 paths in all, and no two packages' paths overlap |
 | `sections` | `headings` | for each name, a markdown heading starts with it, ignoring case, numbering and emphasis (`## 2. **Acceptance criteria**` counts) |
 
 Patterns are JavaScript regular expressions, at most 1000 characters, with
@@ -203,7 +208,10 @@ every check.
 The path overlap test of `package-plan` is conservative: two patterns
 overlap when the literal part of one, up to its first wildcard, lies inside
 the other's. A plan that a careful lead would accept may need its paths
-written out more precisely.
+written out more precisely. It compares every pair of paths in different
+packages, so a reply past 100 blocks or 1000 paths fails the check rather
+than taking time and memory that grow with the square of its size; no real
+plan comes near either bound.
 
 ### The bar a case must meet
 

@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cpSync, symlinkSync } from "node:fs";
+import { cpSync, readdirSync, readFileSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+// pi's own prompt builder, the one agentPrompt must match: read only, never
+// changed from here.
+import { parseAgent, systemPrompt } from "../../pi/src/agents.ts";
 import { plugin, pluginFiles, tempDir, writeTree } from "./__tests__/fixtures.ts";
-import { agentPrompt, PromptError, skillPrompt } from "./prompt.ts";
+import { agentPrompt, PromptError, promptRoot, skillPrompt } from "./prompt.ts";
 
 test("agentPrompt is the agent's body and its skills in pi's skill form, under a fixed root", () => {
   const want = [
@@ -94,4 +97,38 @@ test("the repository's own agents assemble without machine paths", () => {
   assert.equal(prompt, agentPrompt(copy, "correctness-reviewer"));
   assert.match(prompt, /\n\n<skill name="review-protocol" location="plugin\/skills\/review-protocol\/SKILL\.md">\nReferences are relative to plugin\/skills\/review-protocol\.\n\n/);
   assert.ok(!prompt.includes(real));
+});
+
+test("agentPrompt is pi's systemPrompt with the plugin root written as plugin/, for every agent", () => {
+  const real = fileURLToPath(new URL("../../plugin", import.meta.url).href);
+  for (const root of [real, plugin()]) {
+    const agents = readdirSync(join(root, "agents")).filter((file) => file.endsWith(".md"));
+    assert.ok(agents.length > 0, root);
+    for (const file of agents) {
+      const pi = systemPrompt(root, parseAgent(readFileSync(join(root, "agents", file), "utf8")));
+      assert.ok(pi.includes(`location="${root}/skills/`), file);
+      assert.equal(agentPrompt(root, file.slice(0, -".md".length)), pi.replaceAll(root, promptRoot), file);
+    }
+  }
+});
+
+test("a symlinked agents or skill directory that leads outside the plugin is refused", () => {
+  const outside = writeTree(tempDir(), { "reviewer.md": pluginFiles["agents/reviewer.md"] ?? "", "SKILL.md": "# Outside\n" });
+  const skillLinked = plugin({ ...pluginFiles, "agents/stray.md": "---\nname: stray\nskills:\n  - outside\n---\nbody\n" });
+  symlinkSync(outside, join(skillLinked, "skills", "outside"));
+  assert.throws(() => agentPrompt(skillLinked, "stray"), /skill outside: plugin\/skills\/outside\/SKILL\.md resolves outside the plugin/);
+  assert.throws(() => skillPrompt(skillLinked, "outside"), (error: unknown) => error instanceof PromptError && /resolves outside the plugin/.test(error.message));
+
+  const agentsLinked = plugin({ "skills/protocol/SKILL.md": "# P\n", "skills/checklist/SKILL.md": "# C\n" });
+  symlinkSync(outside, join(agentsLinked, "agents"));
+  assert.throws(() => agentPrompt(agentsLinked, "reviewer"), /agent reviewer: plugin\/agents\/reviewer\.md resolves outside the plugin/);
+});
+
+test("symlinks that stay inside the plugin, and a plugin root reached through one, still work", () => {
+  const root = plugin();
+  symlinkSync(join(root, "skills", "lead"), join(root, "skills", "alias"));
+  assert.match(skillPrompt(root, "alias"), /^<skill name="alias" location="plugin\/skills\/alias\/SKILL\.md">\n[\s\S]*# Lead/);
+  const link = join(tempDir(), "linked-plugin");
+  symlinkSync(root, link);
+  assert.equal(agentPrompt(link, "reviewer"), agentPrompt(root, "reviewer"));
 });

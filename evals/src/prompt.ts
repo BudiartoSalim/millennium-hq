@@ -1,12 +1,13 @@
 // The system prompt of a case: the agent's instructions and the skills it
 // preloads, in the form pi's systemPrompt (pi/src/agents.ts) builds, or one
 // skill on its own for the roles that run as skills (the tech lead,
-// solution-design). Two differences from pi: names are checked, and skill
-// locations are written against a fixed root instead of the checkout's
-// absolute path, so the prompt is the same on every machine and tells the
-// endpoint nothing about this one.
-import { lstatSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+// solution-design). The differences from pi: names are checked, files must
+// resolve inside the plugin, and skill locations are written against a
+// fixed root instead of the checkout's absolute path, so the prompt is the
+// same on every machine and tells the endpoint nothing about this one.
+// prompt.test.ts compares the result with pi's systemPrompt for every agent.
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { join, sep } from "node:path";
 
 /** PromptError is an agent or skill that cannot be used: the harness exits 2 before any request. */
 export class PromptError extends Error {}
@@ -50,11 +51,15 @@ function checkName(value: string, kind: string): void {
   if (!name.test(value)) throw new PromptError(`${kind} ${JSON.stringify(value)}: a name holds only lower-case letters, digits and '-', starting with a letter`);
 }
 
+// readDefinition reads a file of the plugin. lstat sees only the last step of
+// the path, so a symlinked agents or skill directory is caught by resolving
+// the whole path: what the prompt holds is sent to the endpoint.
 function readDefinition(pluginRoot: string, parts: string[], what: string): string {
   const path = join(pluginRoot, ...parts);
   const stat = lstatSync(path, { throwIfNoEntry: false });
   if (stat === undefined) throw new PromptError(`${what}: no file plugin/${parts.join("/")}`);
   if (stat.isSymbolicLink() || !stat.isFile()) throw new PromptError(`${what}: plugin/${parts.join("/")} is not a regular file`);
+  if (!realpathSync(path).startsWith(realpathSync(pluginRoot) + sep)) throw new PromptError(`${what}: plugin/${parts.join("/")} resolves outside the plugin`);
   if (stat.size > maxDefinitionBytes) throw new PromptError(`${what}: plugin/${parts.join("/")} is larger than ${String(maxDefinitionBytes)} bytes`);
   return readFileSync(path, "utf8").replaceAll("\r\n", "\n");
 }

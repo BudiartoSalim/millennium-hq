@@ -50,6 +50,20 @@ test("parsePlan looks through markdown decoration", () => {
   assert.deepEqual(parsePlan("Packages P1 and P2", fields), []);
 });
 
+test("parsePlan joins a field's lines with single spaces and skips empty ones", () => {
+  const plan = ["Package P1: x", "Spec slice:   AC-1", "", "  AC-2", "", "Paths it may change: a/**", "", ""].join("\n");
+  assert.deepEqual(Object.fromEntries(parsePlan(plan, fields)[0]?.fields ?? []), { "Spec slice": "AC-1 AC-2", "Paths it may change": "a/**" });
+});
+
+test("parsePlan reads a field that runs on over a reply at the size cap in linear time", () => {
+  const lines = 250_000;
+  const plan = "Package P1: x\nPaths it may change: a/x\n" + "b/y\n".repeat(lines);
+  const start = Date.now();
+  const value = parsePlan(plan, fields)[0]?.fields.get("Paths it may change") ?? "";
+  assert.equal(value.length, "a/x".length + lines * " b/y".length);
+  assert.ok(Date.now() - start < 5000, `took ${String(Date.now() - start)} ms`);
+});
+
 test("pathPatterns reads backticked spans, or the words that look like paths", () => {
   assert.deepEqual(pathPatterns("`internal/domain/**`, `go.mod` and its tests"), ["internal/domain/**", "go.mod"]);
   assert.deepEqual(pathPatterns("internal/domain/**, ./cmd/main.go; docs/api.md."), ["internal/domain/**", "cmd/main.go", "docs/api.md"]);

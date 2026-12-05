@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { evaluate, failAll, type Check } from "./checks.ts";
+import { maxResponseBytes } from "./client.ts";
 
 const reviewJson: Check = { kind: "review-json", name: "review-json", idPrefix: "CR" };
 const finding: Check = { kind: "finding", name: "off-by-one", file: "page.go", from: 10, to: 12, severity: "medium" };
@@ -68,6 +69,32 @@ test("package-plan wants enough blocks, every field, paths, and no overlap", () 
   assert.equal(evaluate(plan, "Package P1: x\nSpec slice: AC-1\n" + block("P2", "b/**")).reason, "P1 has no Paths it may change");
   assert.equal(evaluate(plan, block("P1", "the domain") + block("P2", "b/**")).reason, "P1: no paths in Paths it may change");
   assert.equal(evaluate(plan, block("P1", "`a/**`") + block("P2", "`b/**`") + block("P3", "`a/x.go`")).reason, "P1 and P3 overlap at a/**");
+});
+
+test("package-plan holds a plan to 100 blocks and 1000 paths", () => {
+  const block = (i: number, paths: string[]) => `Package P${String(i)}: x\nSpec slice: AC-1\nPaths it may change: ${paths.map((p) => `\`${p}\``).join(", ")}\n`;
+  const planOf = (blocks: number, perBlock: number) =>
+    Array.from({ length: blocks }, (_, i) => block(i + 1, Array.from({ length: perBlock }, (_, j) => `d${String(i)}/f${String(j)}.go`))).join("");
+  assert.equal(evaluate(plan, planOf(100, 10)).pass, true);
+  assert.equal(evaluate(plan, planOf(101, 1)).reason, "101 package blocks, more than the 100 a plan may hold");
+  assert.equal(evaluate(plan, planOf(2, 500)).pass, true);
+  assert.equal(evaluate(plan, planOf(2, 500) + block(3, ["e/x.go"])).reason, "1001 paths across the plan, more than the 1000 a plan may hold");
+});
+
+test("package-plan fails a reply at the size cap quickly, without exhausting memory", () => {
+  const blocks = "Package P1: x\nSpec slice: s\nPaths it may change: a/x\n";
+  const longField = "Package P1: x\nSpec slice: s\nPaths it may change: a/x\n" + "b/y\n".repeat(maxResponseBytes / 4 - 30) + "Package P2: x\nSpec slice: s\nPaths it may change: c/x\n";
+  const count = Math.floor(maxResponseBytes / blocks.length);
+  const shapes: Array<[string, string]> = [
+    [blocks.repeat(count), `${String(count)} package blocks, more than the 100 a plan may hold`],
+    [longField, "262116 paths across the plan, more than the 1000 a plan may hold"],
+  ];
+  for (const [reply, reason] of shapes) {
+    assert.ok(reply.length > maxResponseBytes - 100 && reply.length <= maxResponseBytes, String(reply.length));
+    const start = Date.now();
+    assert.deepEqual(evaluate(plan, reply), { name: "plan", pass: false, reason });
+    assert.ok(Date.now() - start < 5000, `took ${String(Date.now() - start)} ms`);
+  }
 });
 
 test("sections wants each heading, however it is decorated", () => {
