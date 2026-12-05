@@ -199,11 +199,11 @@ func TestIdentityIsSharedByWorktrees(t *testing.T) {
 	commitAll(t, dir, "base")
 	worktree := filepath.Join(t.TempDir(), "wt")
 	gitT(t, dir, "worktree", "add", "-q", "-b", "engineer", worktree)
-	main, err := open(t, dir).Identity(t.Context())
+	main, err := open(t, dir).Identity()
 	if err != nil {
 		t.Fatalf("Identity: %v", err)
 	}
-	other, err := open(t, worktree).Identity(t.Context())
+	other, err := open(t, worktree).Identity()
 	if err != nil || other != main {
 		t.Fatalf("worktree identity %q, %v; want the clone's %q", other, err, main)
 	}

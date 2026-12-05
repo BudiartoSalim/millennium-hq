@@ -349,6 +349,58 @@ never build), and `requirements*.txt`. `pnpm-lock.yaml`, `yarn.lock`,
 `uv.lock`, `poetry.lock` and `Pipfile.lock` are not read yet; a project that
 uses them gets the pinning checks but not the approvals.
 
+## Reading the repository with git
+
+Every command reads the repository through git: the files of a change, the
+lines it changed, files as they were at the base. The hooks run outside the
+agents' sandbox, on a repository the agents edit, and a repository's config
+can name programs git runs for whoever calls it. So the engine's git calls
+are hardened, and a repository they cannot read safely blocks with the
+reason rather than being checked half-way.
+
+- **One look at where the repository is.** The engine finds the git
+  directory, the common directory its worktrees share and the working tree
+  once, and every later git call names them. Rewriting a worktree's `.git`
+  file, its `commondir` file or its own config while the engine runs does
+  not point git at another repository.
+- **Filters are switched off.** A diff against the working tree reads a
+  file through the clean or process filter `.gitattributes` gives it, and
+  git runs the program the config names for it. The engine gives every
+  filter driver in git's config an empty `clean`, `smudge` and `process`
+  command and `required = false`, so no filter program runs. Repositories
+  that use filters (git-lfs, nbstripout, git-crypt) still work, but a file
+  stored through a filter is compared as it is on disk whenever git has to
+  read it (it was edited, or only touched): it may then show as changed,
+  with every line new. That is noise, never a missed change. A `git status`
+  of your own, with your filters, settles a file that was only touched;
+  exclude the paths of filtered files in the config if they are not code.
+- **Nested repositories are not entered.** Changes inside a submodule's or
+  nested repository's working tree are not part of the change (git would
+  have to run `git status` in it, with that repository's own config); a
+  change of the commit it points at still is.
+- **Nothing is fetched.** A partial clone fetches missing objects from its
+  remote on demand, which runs the programs the remote's config names
+  (`remote.<name>.uploadpack`, `core.sshCommand`, credential helpers). The
+  engine never lets git fetch: reading an object the clone lacks is an
+  error. Run `git fetch` yourself, or check out the files, first.
+- **No bare repository is discovered.** A directory laid out as a bare
+  repository is not taken for one, so an agent cannot make one inside the
+  project whose config names another working tree. A linked worktree, whose
+  git directory is inside `.git`, is fine.
+
+What blocks, and what to do:
+
+| Message says | Why | Fix |
+|---|---|---|
+| `git X is too old` | Git older than 2.31 cannot take the config that switches filters off. | Update git (see [Install](install.md#what-every-setup-needs)). |
+| `this repository is a partial clone, and git X cannot be kept from fetching` | Git older than 2.45 ignores the setting that stops fetching, and the repository has a promisor remote or `extensions.partialClone`. | Update git to 2.45 or later, or use a full clone. |
+| `cannot read git's version` | `git version` printed something the engine does not recognise. | Check which `git` is first on `PATH`. |
+| `git's config sets "filter.x", which names no filter driver` | A filter setting without a driver name (`[filter] clean = ...`) cannot be told apart from a config the engine misread. Git ignores it. | Remove it from the config. |
+| `git's config defines N filter drivers, more than the 100 the engine neutralises` | Each driver adds four settings to every git call. | Remove the drivers the repository does not use. |
+| `list the filter drivers and promisor remotes in git's config` | `git config` failed, for example on a config file it cannot parse. | Fix what git reports after it. |
+| `GIT_CONFIG_COUNT is "x", which is not a count` | The environment holds a `GIT_CONFIG_COUNT` the engine cannot number its own settings after. | Fix or unset it. |
+| `cannot use bare repository` | The directory is a bare repository, or inside one. | Run the engine in a working tree. |
+
 ## Gate failures
 
 | Rule | Fires when |

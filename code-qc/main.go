@@ -59,7 +59,7 @@ func buildDeps(ctx context.Context, dir string) (cli.Deps, error) {
 	if err != nil {
 		return cli.Deps{}, fmt.Errorf("load the builtin convention packs (an engine bug): %w", err)
 	}
-	localDir, localPath, err := localConfig(ctx, repo)
+	localDir, localPath, err := localConfig(repo)
 	if err != nil {
 		return cli.Deps{}, err
 	}
@@ -170,8 +170,8 @@ func gates(repo *gitrepo.Repository, node string, analyzers map[domain.Language]
 // config directory. Sandboxed agents cannot write there, and the hooks deny
 // their file tools too, comparing absolute paths, so the directory must be
 // absolute.
-func localConfig(ctx context.Context, repo *gitrepo.Repository) (base, file string, err error) {
-	identity, err := repo.Identity(ctx)
+func localConfig(repo *gitrepo.Repository) (base, file string, err error) {
+	identity, err := repo.Identity()
 	if err != nil {
 		return "", "", err
 	}

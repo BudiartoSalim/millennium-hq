@@ -22,16 +22,12 @@ const maxWorktreeList = 1 << 20
 // that directory there is none, and git is not asked: listing costs a
 // tenth of a second on some file systems.
 func (r *Repository) OtherWorktrees(ctx context.Context) ([]string, error) {
-	common, err := r.gitCommonDir(ctx)
-	if err != nil {
-		return nil, err
-	}
-	recordsDir := filepath.Join(common, "worktrees")
+	recordsDir := filepath.Join(r.commonDir, "worktrees")
 	records, exists, err := worktreeRecords(recordsDir)
 	if err != nil || !exists {
 		return nil, err
 	}
-	out, err := runLimited(ctx, r.root, maxWorktreeList, "worktree", "list", "--porcelain")
+	out, err := r.gitLimited(ctx, maxWorktreeList, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, fmt.Errorf("list the repository's worktrees: %w", err)
 	}
@@ -99,24 +95,6 @@ func hasContent(p string) bool {
 	defer f.Close()
 	n, _ := f.Read(make([]byte, 1)) // a failed read gets no byte, which is the answer
 	return n > 0
-}
-
-// gitCommonDir is git's common directory, absolute: the one every worktree
-// of a clone shares. It is asked once per repository.
-func (r *Repository) gitCommonDir(ctx context.Context) (string, error) {
-	if r.commonDir != "" {
-		return r.commonDir, nil
-	}
-	out, err := r.git(ctx, "rev-parse", "--git-common-dir")
-	if err != nil {
-		return "", fmt.Errorf("find the git directory: %w", err)
-	}
-	dir := trimLine(out)
-	if !filepath.IsAbs(dir) {
-		dir = filepath.Join(r.root, dir)
-	}
-	r.commonDir = dir
-	return dir, nil
 }
 
 // worktreeLine is what may follow a line of a `git worktree list

@@ -1,8 +1,12 @@
 // Package gitrepo reads change sets and history from git. The engine runs on
-// repositories that agents modify, so every git call runs without a shell,
-// refuses revisions that look like options, and disables core.fsmonitor: a
-// repository's own config can name an fsmonitor program, and git would run it
-// for whoever calls git.
+// repositories that agents modify, outside any sandbox, so its git calls are
+// the boundary: a repository's config can name programs git runs for
+// whoever calls it, and a gitfile or nested repository can point git at
+// config the agent wrote. Every call runs without a shell, refuses
+// revisions that look like options, disables core.fsmonitor, refuses to
+// discover a bare repository, and never fetches; every call after Open
+// names the git directory, common directory and working tree Open found,
+// and neutralises every filter driver the config defines (see filters.go).
 package gitrepo
 
 import (
@@ -13,8 +17,10 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"millennium-code-qc/internal/domain"
 )
@@ -27,8 +33,17 @@ const specialFile = fs.ModeDevice | fs.ModeCharDevice | fs.ModeNamedPipe | fs.Mo
 // Repository is a git working tree.
 type Repository struct {
 	root string
-	// commonDir caches gitCommonDir.
-	commonDir string
+	// gitDir and commonDir are the git directory and the common directory
+	// Open found, absolute. Every later call names them, and root, so a
+	// gitfile or commondir file rewritten after Open cannot point git at
+	// another repository's config.
+	gitDir, commonDir string
+	// version is the git Open checked.
+	version gitVersion
+	// prepared makes env once, for every call after Open (see call).
+	prepared sync.Once
+	env      []string
+	envErr   error
 }
 
 // ErrNotRepository means the directory is not inside a git working tree.
@@ -38,13 +53,31 @@ var ErrNotRepository = errors.New("not inside a git repository")
 // removed while a session was still in it.
 var ErrNoDirectory = errors.New("the directory does not exist")
 
-// Open finds the repository containing dir.
+// Open finds the repository containing dir: one rev-parse pins its git
+// directory, common directory and working tree. A git too old for the
+// engine's protections is refused, but only once dir is known to be in a
+// repository: elsewhere the engine has nothing to check.
 func Open(ctx context.Context, dir string) (*Repository, error) {
-	out, err := run(ctx, dir, "rev-parse", "--show-toplevel")
+	out, err := gitCall{dir: dir}.output(ctx, "rev-parse", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir", "--show-toplevel")
 	if err != nil {
 		return nil, openError(dir, err)
 	}
-	return &Repository{root: trimLine(out)}, nil
+	version, err := installedGit(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	return pinnedRepository(out, version)
+}
+
+// pinnedRepository reads the rev-parse of Open: the git directory, the
+// common directory and the top level, an absolute path a line. A path
+// holding a newline makes more lines, and is refused.
+func pinnedRepository(out []byte, version gitVersion) (*Repository, error) {
+	lines := strings.Split(trimLine(out), "\n")
+	if len(lines) != 3 || slices.ContainsFunc(lines, func(p string) bool { return !filepath.IsAbs(p) }) {
+		return nil, fmt.Errorf("find repository root: git rev-parse printed %q, not the git directory, common directory and top level as an absolute path a line", out)
+	}
+	return &Repository{gitDir: lines[0], commonDir: lines[1], root: lines[2], version: version}, nil
 }
 
 // openError says why git could not find a repository in dir. Only a dir
@@ -82,7 +115,7 @@ func (r *Repository) Changes(ctx context.Context, base string) (domain.ChangeSet
 }
 
 func (r *Repository) changedFiles(ctx context.Context, base, tree string) ([]domain.ChangedFile, error) {
-	diff, err := r.git(ctx, "diff", "--name-status", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", tree, "--")
+	diff, err := r.git(ctx, "diff", "--name-status", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", tree, "--")
 	if err != nil {
 		return nil, fmt.Errorf("diff against %s: %w", describeBase(base), err)
 	}
@@ -162,11 +195,63 @@ func (r *Repository) hasCommit(ctx context.Context, rev string) (bool, error) {
 }
 
 func (r *Repository) git(ctx context.Context, args ...string) ([]byte, error) {
-	return run(ctx, r.root, args...)
+	c, err := r.call(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return c.output(ctx, args...)
 }
 
-func run(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmd := gitCommand(ctx, dir, args)
+// gitLimited is git for a command whose output the repository controls the
+// size of.
+func (r *Repository) gitLimited(ctx context.Context, limit int, args ...string) ([]byte, error) {
+	c, err := r.call(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return c.limited(ctx, limit, args...)
+}
+
+// call is how every git call after Open runs: in root, with the locations
+// Open pinned and every filter driver neutralised. The config is listed
+// once, with the locations pinned, so the drivers listed are those of the
+// config every later call reads.
+func (r *Repository) call(ctx context.Context) (gitCall, error) {
+	r.prepared.Do(func() { r.env, r.envErr = r.callEnv(ctx) })
+	if r.envErr != nil {
+		return gitCall{}, r.envErr
+	}
+	return gitCall{dir: r.root, env: r.env}, nil
+}
+
+func (r *Repository) callEnv(ctx context.Context) ([]string, error) {
+	pinned := []string{"GIT_DIR=" + r.gitDir, "GIT_COMMON_DIR=" + r.commonDir, "GIT_WORK_TREE=" + r.root}
+	entries, err := listedConfig(gitCall{dir: r.root, env: pinned}.limited(ctx, maxConfigList, "config", "--null", "--get-regexp", configPattern))
+	if err != nil {
+		return nil, err
+	}
+	if err := checkLazyFetch(r.version, partialClone(entries)); err != nil {
+		return nil, err
+	}
+	drivers, err := filterDrivers(entries)
+	if err != nil {
+		return nil, err
+	}
+	neutralised, err := neutralisingEnv(os.Getenv("GIT_CONFIG_COUNT"), drivers)
+	if err != nil {
+		return nil, err
+	}
+	return append(pinned, neutralised...), nil
+}
+
+// gitCall runs git in dir, with env added to the engine's own environment.
+type gitCall struct {
+	dir string
+	env []string
+}
+
+func (c gitCall) output(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := c.command(ctx, args)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -176,10 +261,10 @@ func run(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	return out, nil
 }
 
-// runLimited is run for a command whose output the repository controls the
+// limited is output for a command whose output the repository controls the
 // size of: more than limit bytes is an error, not a buffer that grows.
-func runLimited(ctx context.Context, dir string, limit int, args ...string) ([]byte, error) {
-	cmd := gitCommand(ctx, dir, args)
+func (c gitCall) limited(ctx context.Context, limit int, args ...string) ([]byte, error) {
+	cmd := c.command(ctx, args)
 	stdout := &limitedBuffer{limit: limit}
 	var stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = stdout, &stderr
@@ -193,9 +278,14 @@ func runLimited(ctx context.Context, dir string, limit int, args ...string) ([]b
 	return stdout.buf.Bytes(), nil
 }
 
-func gitCommand(ctx context.Context, dir string, args []string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsmonitor=false", "-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+// command is the git command line every call shares. safe.bareRepository
+// counts only from the command line or the user's config, never the
+// repository's; GIT_NO_LAZY_FETCH keeps a partial clone from fetching, and
+// so from running the remote's programs. The environment's last value of a
+// variable wins, so env overrides what the engine inherited.
+func (c gitCall) command(ctx context.Context, args []string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit", "-C", c.dir}, args...)...)
+	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1"), c.env...)
 	return cmd
 }
 

@@ -37,7 +37,7 @@ func New(root string) *Environment { return &Environment{root: root} }
 // go command runs in the repository with the engine's environment,
 // unchanged: cmd.Env is left nil, which exec reads as the process's own.
 func (e *Environment) GoCaches(ctx context.Context) (domain.GoCaches, error) {
-	cmd := exec.CommandContext(ctx, "go", "env", "-json", "GOCACHE", "GOMODCACHE", "GOPATH")
+	cmd := exec.CommandContext(ctx, "go", append([]string{"env", "-json"}, cacheNames...)...)
 	cmd.Dir = e.root
 	stdout := &limitedBuffer{limit: maxOutput}
 	var stderr bytes.Buffer
@@ -49,12 +49,22 @@ func (e *Environment) GoCaches(ctx context.Context) (domain.GoCaches, error) {
 	if err != nil {
 		return domain.GoCaches{}, fmt.Errorf("go env could not run: %w %s", err, strings.TrimSpace(stderr.String()))
 	}
-	var env struct{ GOCACHE, GOMODCACHE, GOPATH string }
+	env := map[string]string{}
 	if err := json.Unmarshal(stdout.buf.Bytes(), &env); err != nil {
 		return domain.GoCaches{}, fmt.Errorf("read go env's output: %w", err)
 	}
-	return domain.GoCaches{Build: env.GOCACHE, Modules: env.GOMODCACHE, Path: env.GOPATH}, nil
+	for _, name := range cacheNames {
+		if _, ok := env[name]; !ok {
+			return domain.GoCaches{}, fmt.Errorf("go env left %s out of its output, as it does with -changed in GOFLAGS; remove -changed from GOFLAGS (go env -w GOFLAGS=... or the environment)", name)
+		}
+	}
+	return domain.GoCaches{Build: env["GOCACHE"], Modules: env["GOMODCACHE"], Path: env["GOPATH"]}, nil
 }
+
+// cacheNames are the settings GoCaches asks for. go env prints each, unset
+// ones as "", unless GOFLAGS holds -changed, which leaves out each one at
+// its default: a name missing from its output is an error, not a location.
+var cacheNames = []string{"GOCACHE", "GOMODCACHE", "GOPATH"}
 
 // ProbeWritable decides whether dir can be written by writing it: it
 // creates a file with O_EXCL, under a name no one can guess, in dir or, as
