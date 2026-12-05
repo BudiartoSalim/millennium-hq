@@ -124,11 +124,27 @@ docs/checks.md, "Reading the repository with git".
   `core.sshCommand` or a credential helper. It is now an error.
 - **The repository is pinned.** The git directory, common directory and
   working tree are found once, and every later git call names them, so a
-  worktree's `.git` file, `commondir` file or own config rewritten during a
-  run cannot point git at other config.
+  worktree's `.git` file or `commondir` file rewritten during a run cannot
+  point git at another repository's config.
 - **No bare repository discovery.** A directory laid out as a bare
   repository is not taken for one (`safe.bareRepository=explicit`, git 2.38
   and later).
+- **The guard protects the files that choose which git directory and
+  config git reads**: `.git/commondir`, `.git/config.worktree`, a linked
+  worktree's `.git/worktrees/<name>/commondir`, `gitdir` and
+  `config.worktree`, everything under `.git/modules/`, and any `.git` file
+  or symlink, wherever they lie, in any case and as Windows reads names
+  (`GIT~1` included), as named and with symlinks resolved. A shell command
+  that can write and names one of them, or `.git/worktrees` or
+  `.git/worktrees/<name>` (`cd .git/worktrees/a && echo x > commondir`), is
+  denied unless it provably only reads. The rest of `.git/` stays git's to
+  write.
+- **Known gap.** When the repository's config sets
+  `extensions.worktreeConfig` (`git sparse-checkout` sets it), a process an
+  agent leaves running can add a filter driver to its linked worktree's
+  `.git/worktrees/<name>/config.worktree` between two of the engine's git
+  calls, and git then runs it. A later change closes this by having git
+  read only committed objects. See docs/checks.md.
 
 ### Changed
 
@@ -146,7 +162,7 @@ docs/checks.md, "Reading the repository with git".
   provably read-only, and to run the part that names the path on its own,
   made only of read-only commands with no `$`, `<`, `>` or redirection, and
   the rest separately. What the guard allows and denies is unchanged apart
-  from `.git/config` and `.git/hooks`.
+  from git's files (see Breaking and Security).
 
 ### Added
 

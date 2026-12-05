@@ -361,8 +361,8 @@ reason rather than being checked half-way.
 - **One look at where the repository is.** The engine finds the git
   directory, the common directory its worktrees share and the working tree
   once, and every later git call names them. Rewriting a worktree's `.git`
-  file, its `commondir` file or its own config while the engine runs does
-  not point git at another repository.
+  file or its `commondir` file while the engine runs does not point git at
+  another repository or its config.
 - **Filters are switched off.** A diff against the working tree reads a
   file through the clean or process filter `.gitattributes` gives it, and
   git runs the program the config names for it. The engine gives every
@@ -387,6 +387,25 @@ reason rather than being checked half-way.
   repository is not taken for one, so an agent cannot make one inside the
   project whose config names another working tree. A linked worktree, whose
   git directory is inside `.git`, is fine.
+
+**One known gap.** The engine lists the filter drivers once per run, and
+git reads its config again on every later call. When the repository's
+config sets `extensions.worktreeConfig` (`git sparse-checkout` sets it),
+git also reads a linked worktree's own config,
+`.git/worktrees/<name>/config.worktree`, and Claude Code's sandbox lets the
+agent working in that worktree write it. A process the agent left running
+in the background can add a filter driver of a new name there after the
+engine listed the drivers and before it diffs; if `.gitattributes` assigns
+that driver to a file git reads from the working tree (edited, or only
+touched), git runs its program, outside the sandbox. The guard denies
+writing that file by name, but a shell command that builds the path when it
+runs gets past it (see [Hooks](hooks.md#what-the-hooks-cannot-do)). In
+Claude Code the gap needs all of these: the setting, a linked worktree, and
+a background process timed between two of the engine's git calls. pi has no
+sandbox, so there the same race works on any config file git reads,
+`.git/config` included, without the setting. A planned change closes it,
+and the whole class of filter programs, by construction: the engine will
+read working-tree files itself, and git will read only committed objects.
 
 What blocks, and what to do:
 
