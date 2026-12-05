@@ -177,3 +177,22 @@ export GOCACHE="$TMPDIR/go-cache" GOMODCACHE="$TMPDIR/go-mod" GOPATH="$TMPDIR/go
 Branches `feat/<topic>`, `fix/<topic>`, `chore/<topic>`. Commits
 `type: short summary` with `feat`, `fix`, `docs`, `chore`, `test` or
 `refactor`. Commit only when asked. Text files are LF (`.gitattributes`).
+
+<!-- millennium:begin (managed by `millennium-code-qc config apply`; change the config, not this block) -->
+## Quality gates (millennium)
+
+This repository is checked by millennium. Before calling any change done, run
+`millennium-code-qc gate --tier full` and fix every finding; hooks run the fast tier
+whenever an agent stops.
+
+- `code-qc`: go (clean-architecture); functions at most 50 lines, nesting depth 3, cognitive complexity 15.
+- `code-qc/internal/infrastructure/helperanalyzer/scripts`: python; functions at most 50 lines, nesting depth 3, cognitive complexity 15.
+- `scripts`: shell; functions at most 50 lines, nesting depth 3, cognitive complexity 15.
+- `pi`: typescript; functions at most 50 lines, nesting depth 3, cognitive complexity 15.
+- `evals`: typescript; functions at most 50 lines, nesting depth 3, cognitive complexity 15.
+- Follow each convention's guide: `millennium-code-qc convention show <name>`.
+- Changed logic in tested layers needs changed tests, and every changed line must run in a test.
+- A suppression or waiver needs a reason (`-- <reason>`); TODOs need an issue link.
+- Never edit `.millennium/`: propose rule changes in `millennium.proposal.json`; the user applies them.
+- `millennium-code-qc config explain <file>` shows which rules apply to a file.
+<!-- millennium:end -->

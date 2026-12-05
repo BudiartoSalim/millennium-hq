@@ -16,3 +16,6 @@ millennium.proposal.json
 # Agent worktrees (config apply ignores these in every opted-in project).
 /.claude/worktrees/
 /.pi/worktrees/
+millennium.proposal/
+.claude/worktrees/
+.pi/worktrees/
