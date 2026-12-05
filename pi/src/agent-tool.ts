@@ -90,7 +90,7 @@ export class AgentTool {
       label: "millennium agent",
       description:
         "Runs millennium's agents (" + agentNames.join(", ") + ") as separate pi processes with fresh context. " +
-        "Each gets only the task text. Agents that write code work in their own git worktree branched from HEAD; " +
+        "Each gets only the task text. Agents that write files (code, tests, benchmarks) work in their own git worktree branched from HEAD; " +
         "the result names it. Up to " + String(maxTasks) + " tasks run in parallel.",
       promptSnippet: "Run millennium agents (engineers, reviewers, QA) with fresh context, in parallel",
       parameters,

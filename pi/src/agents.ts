@@ -25,7 +25,9 @@ export const agentNames = [
   "correctness-reviewer",
   "maintainability-reviewer",
   "performance-reviewer",
-  "security-engineer",
+  "threat-modeler",
+  "security-reviewer",
+  "security-researcher",
   "qa-tester",
 ] as const;
 
