@@ -47,7 +47,7 @@ func (c *GoCache) probe(ctx context.Context) *domain.Finding {
 	caches, err := c.env.GoCaches(ctx)
 	if err != nil {
 		message := fmt.Sprintf("go env, asked where the build cache is: %v", err)
-		return &domain.Finding{Rule: "tool-failed", Message: message + domain.GoCaches{}.GoCacheHint(message)}
+		return &domain.Finding{Rule: "tool-failed", Message: message + domain.GoEnvFailureHint(message)}
 	}
 	c.caches = caches
 	if err := c.env.ProbeWritable(caches.Build); err != nil {

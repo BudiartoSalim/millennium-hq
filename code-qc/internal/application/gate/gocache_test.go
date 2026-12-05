@@ -165,6 +165,9 @@ func TestGoCacheBlocksWhenGoEnvFails(t *testing.T) {
 				t.Fatalf("calls %q, findings %+v; want no Go tool and one tool-failed finding with go env's error", tools.calls, findings)
 			}
 			assertFix(t, findings[0].Message, tt.wantHint)
+			if tt.wantHint && !strings.Contains(findings[0].Message, "cannot write one of its caches") {
+				t.Fatalf("message %q, want it to say one of the caches, since go env could not say which", findings[0].Message)
+			}
 		})
 	}
 }
@@ -197,18 +200,18 @@ func assertFix(t *testing.T, message string, want bool) {
 }
 
 // A go vet that fails because the module cache or GOPATH cannot be written
-// gets the line that fixes it, whether its output came back as issues or
-// as an error; a failure that names no cache does not.
+// gets the line that fixes it, naming that cache, whether its output came
+// back as issues or as an error; a failure that names no cache does not.
 func TestGoVetFailuresNamingAnUnwritableCacheGiveTheFix(t *testing.T) {
 	tests := []struct {
 		name     string
 		tools    *fakeBuildTools
-		wantHint bool
+		wantName string
 	}{
-		{"vet issue naming the module cache", &fakeBuildTools{vet: map[string][]domain.LintIssue{"services/game/api": {{File: "services/game/api/a.go", Line: 3, Message: "mkdir /home/u/go/pkg/mod/cache: read-only file system"}}}}, true},
-		{"vet error naming GOPATH", &fakeBuildTools{vetErr: errors.New(gopathDenied)}, true},
-		{"vet error naming another directory", &fakeBuildTools{vetErr: errors.New(elsewhereDenied)}, false},
-		{"vet issue that is not about a cache", &fakeBuildTools{vet: map[string][]domain.LintIssue{"services/game/api": {{File: "services/game/api/a.go", Line: 3, Message: "/home/u/go/pkg/mod/x: unreachable code"}}}}, false},
+		{"vet issue naming the module cache", &fakeBuildTools{vet: map[string][]domain.LintIssue{"services/game/api": {{File: "services/game/api/a.go", Line: 3, Message: "mkdir /home/u/go/pkg/mod/cache: read-only file system"}}}}, "module cache (GOMODCACHE)"},
+		{"vet error naming GOPATH", &fakeBuildTools{vetErr: errors.New(gopathDenied)}, "GOPATH"},
+		{"vet error naming another directory", &fakeBuildTools{vetErr: errors.New(elsewhereDenied)}, ""},
+		{"vet issue that is not about a cache", &fakeBuildTools{vet: map[string][]domain.LintIssue{"services/game/api": {{File: "services/game/api/a.go", Line: 3, Message: "/home/u/go/pkg/mod/x: unreachable code"}}}}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -216,7 +219,10 @@ func TestGoVetFailuresNamingAnUnwritableCacheGiveTheFix(t *testing.T) {
 			if len(findings) != 1 {
 				t.Fatalf("findings = %+v, want one", findings)
 			}
-			assertFix(t, findings[0].Message, tt.wantHint)
+			assertFix(t, findings[0].Message, tt.wantName != "")
+			if tt.wantName != "" && !strings.Contains(findings[0].Message, "cannot write its "+tt.wantName+":") {
+				t.Fatalf("message %q, want it to name the %s", findings[0].Message, tt.wantName)
+			}
 		})
 	}
 }

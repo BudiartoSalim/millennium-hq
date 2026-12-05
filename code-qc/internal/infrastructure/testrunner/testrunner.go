@@ -42,18 +42,28 @@ type Runner struct {
 // found.
 func New(root string, python []string) *Runner { return &Runner{root: root, python: python} }
 
+// goTestOutputFlags turn off what would keep go test from running the
+// tests or from printing their results as lines the engine reads: with
+// -json it prints JSON, with -n the commands it would run, with -c it only
+// builds the test binaries and with -list it only lists the tests, each of
+// the last three exiting 0 with no test run.
+var goTestOutputFlags = []string{"-json=false", "-n=false", "-c=false", "-list="}
+
 // GoTest runs `go test -cover` for every package of the module in dir.
 // -coverpkg=./... counts a line as covered when any test of the module runs
-// it, not only the tests of its own package. -mod=readonly on the command
-// line, which takes precedence over GOFLAGS, keeps it from changing go.mod
-// while the user's other GOFLAGS still apply.
+// it, not only the tests of its own package. A flag on the command line
+// takes precedence over GOFLAGS, so -mod=readonly keeps it from changing
+// go.mod and goTestOutputFlags hold whatever GOFLAGS says, while the
+// user's other GOFLAGS (build tags, for one) still apply.
 func (r *Runner) GoTest(ctx context.Context, dir string) (port.TestResult, error) {
 	profile, cleanup, err := tempFile("cover-*.out")
 	if err != nil {
 		return port.TestResult{}, err
 	}
 	defer cleanup()
-	out, code, err := r.exec(ctx, dir, "go", "test", "-mod=readonly", "-count=1", "-covermode=set", "-coverpkg=./...", "-coverprofile="+profile, "./...")
+	args := append([]string{"test", "-mod=readonly"}, goTestOutputFlags...)
+	args = append(args, "-count=1", "-covermode=set", "-coverpkg=./...", "-coverprofile="+profile, "./...")
+	out, code, err := r.exec(ctx, dir, "go", args...)
 	if err != nil {
 		return port.TestResult{}, err
 	}
@@ -311,24 +321,62 @@ func coverageFor(coverage domain.Coverage, root, dir, source string) domain.File
 	return coverage[key]
 }
 
-// goSummary names what failed: the failing tests and packages, panics, and
-// the go command's own errors (`go: …`), which say why a package's setup
-// failed, such as a module cache it cannot write.
+// goSummary names what failed: the failing tests and packages, panics, the
+// go command's own errors (`go: …`), and why a package's setup failed, such
+// as a module cache it cannot write.
 func goSummary(out string, code int) string {
 	if code == 0 {
 		return "all tests passed"
 	}
-	var failing []string
+	summary := goSummaryReader{blocks: map[string][]string{}}
 	for _, line := range strings.Split(out, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "--- FAIL") || strings.HasPrefix(trimmed, "FAIL") || strings.HasPrefix(trimmed, "panic:") || strings.HasPrefix(trimmed, "go: ") {
-			failing = append(failing, trimmed)
-		}
+		summary.read(strings.TrimSpace(line))
 	}
-	if len(failing) == 0 {
+	if len(summary.kept) == 0 {
 		return tail(out)
 	}
-	return strings.Join(failing[:min(len(failing), 20)], "; ")
+	return strings.Join(summary.kept[:min(len(summary.kept), 20)], "; ")
+}
+
+// maxSetupLines bounds the lines kept of one package whose setup failed.
+const maxSetupLines = 5
+
+// goSummaryReader reads go test's output a line at a time. go test prints
+// why a package's setup failed under a `# <package>` header, on lines of
+// the form `file:line:col: …` (`a/a.go:3:8: mkdir …/mod/cache: permission
+// denied` for an import whose module cannot be downloaded), before its
+// `FAIL <package> [setup failed]` line: those lines are kept, the first
+// maxSetupLines of them, when that FAIL line comes.
+type goSummaryReader struct {
+	kept []string
+	// blocks are the lines under each header; header is the one being read.
+	blocks map[string][]string
+	header string
+}
+
+// read takes the next line of output, trimmed.
+func (s *goSummaryReader) read(line string) {
+	if header, ok := strings.CutPrefix(line, "# "); ok {
+		s.header = header
+		return
+	}
+	if !goFailureLine(line) {
+		if s.header != "" && line != "" && len(s.blocks[s.header]) < maxSetupLines {
+			s.blocks[s.header] = append(s.blocks[s.header], line)
+		}
+		return
+	}
+	s.header = ""
+	if failed, ok := strings.CutSuffix(line, " [setup failed]"); ok {
+		s.kept = append(s.kept, s.blocks[strings.TrimSpace(strings.TrimPrefix(failed, "FAIL"))]...)
+	}
+	s.kept = append(s.kept, line)
+}
+
+// goFailureLine reports whether a line of go test's output says what
+// failed, by itself.
+func goFailureLine(line string) bool {
+	return strings.HasPrefix(line, "--- FAIL") || strings.HasPrefix(line, "FAIL") || strings.HasPrefix(line, "panic:") || strings.HasPrefix(line, "go: ")
 }
 
 func tail(out string) string {

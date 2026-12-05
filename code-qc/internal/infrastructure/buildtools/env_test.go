@@ -12,27 +12,80 @@ import (
 	"millennium-code-qc/internal/domain"
 )
 
-// fakeGoEnvOut names the file the test binary, run as a fake go command,
-// writes the environment it got to.
-const fakeGoEnvOut = "MILLENNIUM_TEST_FAKE_GO_ENV"
+const (
+	// fakeGoEnvOut names the file the test binary, run as a fake go
+	// command, writes the environment it got to.
+	fakeGoEnvOut = "MILLENNIUM_TEST_FAKE_GO_ENV"
+	// fakeGoVet names the go vet the test binary, run as a fake go
+	// command, plays: one of fakeVets.
+	fakeGoVet = "MILLENNIUM_TEST_FAKE_GO_VET"
+)
+
+// vetIssue is a line of go vet's output, as Go 1.26 prints it.
+const vetIssue = "v.go:5:24: fmt.Printf format %d has arg \"x\" of wrong type string\n"
+
+// fakeVet is what a fake go vet prints to stderr and its exit status, with
+// -fix=false on its command line and without.
+type fakeVet struct {
+	fixOff, plain         string
+	fixOffCode, plainCode int
+}
+
+// fakeVets are the go vets the fake plays.
+var fakeVets = map[string]fakeVet{
+	// A go vet older than Go 1.26 refuses -fix=false before reading any
+	// package, as Go's flag package words it, and reports the issue
+	// without it.
+	"go1.25": {fixOff: "flag provided but not defined: -fix\nusage: go vet [build flags] [-vettool prog] [vet flags] [packages]\n", fixOffCode: 2, plain: vetIssue, plainCode: 1},
+	// A Go 1.26 go vet that reports an issue followed by a line reading
+	// like the refusal (what a repository makes the go command print is
+	// the repository's to choose), and that prints nothing without
+	// -fix=false, as with -fix in GOFLAGS.
+	"quoting": {fixOff: vetIssue + "flag provided but not defined: -fix\n", fixOffCode: 1},
+}
 
 // TestMain lets the test binary stand in for the go command: run under the
 // name go with fakeGoEnvOut set, it writes the environment it was given
-// there and exits.
+// there and exits; with fakeGoVet set, it plays that go vet.
 func TestMain(m *testing.M) {
-	name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
-	if out := os.Getenv(fakeGoEnvOut); out != "" && name == "go" {
-		if err := os.WriteFile(out, []byte(strings.Join(os.Environ(), "\x00")), 0o600); err != nil {
-			os.Exit(3)
-		}
-		os.Exit(0)
+	if strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") == "go" {
+		os.Exit(playGo())
 	}
 	os.Exit(m.Run())
+}
+
+// playGo is the fake go command, and returns its exit status.
+func playGo() int {
+	if out := os.Getenv(fakeGoEnvOut); out != "" {
+		if err := os.WriteFile(out, []byte(strings.Join(os.Environ(), "\x00")), 0o600); err != nil {
+			return 3
+		}
+		return 0
+	}
+	vet, ok := fakeVets[os.Getenv(fakeGoVet)]
+	if !ok {
+		return 3
+	}
+	stderr, code := vet.plain, vet.plainCode
+	if slices.Contains(os.Args, "-fix=false") {
+		stderr, code = vet.fixOff, vet.fixOffCode
+	}
+	_, _ = os.Stderr.WriteString(stderr)
+	return code
 }
 
 // fakeGo puts a copy of the test binary first on PATH as go, and returns
 // the file it writes its environment to.
 func fakeGo(t *testing.T) string {
+	t.Helper()
+	installFakeGo(t)
+	out := filepath.Join(t.TempDir(), "env")
+	t.Setenv(fakeGoEnvOut, out)
+	return out
+}
+
+// installFakeGo puts a copy of the test binary first on PATH as go.
+func installFakeGo(t *testing.T) {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -58,10 +111,7 @@ func fakeGo(t *testing.T) string {
 	if err := dst.Close(); err != nil {
 		t.Fatal(err)
 	}
-	out := filepath.Join(t.TempDir(), "env")
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv(fakeGoEnvOut, out)
-	return out
 }
 
 // withoutPWD is env, sorted, without PWD, which exec sets to the directory
