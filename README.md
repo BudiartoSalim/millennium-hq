@@ -93,18 +93,22 @@ opted-in repository, whether or not you use the workflow:
    reference system really behaves, surveys how others build it, tests
    uncertain claims with throwaway spikes, and brings two or three options
    with trade-offs and a recommendation. You decide.
-2. A **spec** with acceptance criteria and the chosen approach. If the change
-   crosses a trust boundary, the security engineer adds a **threat model**.
+2. A **spec** with acceptance criteria, the chosen approach and a **risk
+   tier** you confirm (`low` for a change only trusted users reach, holding
+   no one else's data or money; `standard` otherwise). If the change
+   crosses a trust boundary, the threat modeler adds a **threat model**.
 3. **Work packages** with disjoint paths, implemented by up to three
    **engineers** in parallel, each in its own git worktree. Meanwhile, the
    QA tester writes acceptance tests from the spec.
-4. **Integration**, with each branch checked against the paths it was given.
+4. **Integration**, with each branch checked against the paths it was
+   given, then a smoke check by the lead.
 5. A **review panel**, each reviewer seeing only the spec and the diff:
    - correctness and maintainability on every change;
    - security and performance when the change carries those risks;
-   - acceptance and exploratory testing.
+   - acceptance testing, and exploratory testing in the `standard` tier.
 6. **Triage.** Every finding is fixed, deferred or rejected, with a reason
-   recorded in a decision log.
+   recorded in a decision log kept beside the spec. Fixes are batched, one
+   engineer per area.
 7. **The full gate.** The change is done only when it passes, and you get a
    summary.
 
@@ -112,10 +116,12 @@ opted-in repository, whether or not you use the workflow:
 |---|---|
 | `software-engineer` | Implements one work package with its unit tests, in its own worktree, or researches one design question for the lead. |
 | `correctness-reviewer` | Checks the change against the spec: edge cases, error paths, test quality. Proves findings with failing tests. |
-| `security-engineer` | Security review of the diff, threat models, and security research across the codebase. |
+| `threat-modeler` | Threat model of a planned change, turned into testable security requirements. |
+| `security-reviewer` | Security review of the diff, with an attacker scenario for every finding. |
+| `security-researcher` | Security research across the codebase: variants of a known bug, audits of a surface. |
 | `maintainability-reviewer` | Architecture fit, naming, cohesion, duplication, readability. |
-| `performance-reviewer` | Complexity at real sizes, queries, memory, blocking I/O, limits. |
-| `qa-tester` | Black-box acceptance, smoke and exploratory testing, without reading the implementation. |
+| `performance-reviewer` | Complexity at real sizes, queries, memory, blocking I/O, limits; measures in its own worktree. |
+| `qa-tester` | Black-box acceptance and exploratory testing, without reading the implementation. |
 | `tech-lead` | The same playbook as a background agent. |
 
 You see every decision and can overrule any of them.
