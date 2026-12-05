@@ -1,0 +1,15 @@
+{
+  "agent": "qa-tester",
+  "task": "task.md",
+  "files": ["spec.md", "run-recipe.json", "tree.txt"],
+  "checks": [
+    { "kind": "matches", "name": "covers-ac1", "pattern": "func\\s+Test\\w*AC_?1(?![0-9])\\w*\\s*\\(", "flags": "i" },
+    { "kind": "matches", "name": "covers-ac2", "pattern": "func\\s+Test\\w*AC_?2(?![0-9])\\w*\\s*\\(", "flags": "i" },
+    { "kind": "matches", "name": "covers-ac3", "pattern": "func\\s+Test\\w*AC_?3(?![0-9])\\w*\\s*\\(", "flags": "i" },
+    { "kind": "matches", "name": "covers-ac4", "pattern": "func\\s+Test\\w*AC_?4(?![0-9])\\w*\\s*\\(", "flags": "i" },
+    { "kind": "matches", "name": "through-http", "pattern": "\"net/http\"" },
+    { "kind": "not-matches", "name": "black-box", "pattern": "\"example\\.com/shorty/(internal|cmd)" },
+    { "kind": "matches", "name": "in-acceptance-dir", "pattern": "tests/acceptance/\\w+_test\\.go" },
+    { "kind": "matches", "name": "readme", "pattern": "tests/acceptance/README\\.md" }
+  ]
+}

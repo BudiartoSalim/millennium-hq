@@ -26,6 +26,7 @@ extension, and the release pipeline. The current engine release is
 | [Hooks](hooks.md) | What the plugin's hooks enforce in every session, and their limits |
 | [Agents and skills](agents.md) | The tech-lead workflow, each agent and skill, and the reviewer report format |
 | [pi](pi.md) | Installing and using millennium in pi, and what pi cannot enforce |
+| [Evals](evals.md) | Measuring how well the skills guide a model: the eval harness, writing a case, and the end-to-end pilot |
 | [Releasing](releasing.md) | How engine releases are built, locked and published |
 | [Design](design.md) | Why things are the way they are, and what is planned |
 

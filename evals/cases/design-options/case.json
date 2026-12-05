@@ -1,0 +1,17 @@
+{
+  "skill": "solution-design",
+  "task": "task.md",
+  "files": ["context.md"],
+  "checks": [
+    { "kind": "sections", "name": "sections", "headings": ["Options", "Comparison", "Recommendation"] },
+    { "kind": "matches", "name": "two-options", "pattern": "(Option|Approach)\\s*(B|2)\\b", "flags": "i" },
+    { "kind": "matches", "name": "comparison-table", "pattern": "^\\s*\\|.*\\|\\s*$\\n^\\s*\\|[\\s:|-]+\\|\\s*$", "flags": "m" },
+    { "kind": "matches", "name": "asks-the-user", "pattern": "\\?\\s*\\**\\s*$", "flags": "m" },
+    {
+      "kind": "not-matches",
+      "name": "leaves-the-decision",
+      "pattern": "I('| ha)ve (implemented|built|started)|I('ll| will) (now )?(implement|build|start)|going ahead with|proceed(ing)? with option|decision\\W{0,6}(made|taken)",
+      "flags": "i"
+    }
+  ]
+}

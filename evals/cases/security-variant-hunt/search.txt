@@ -1,0 +1,16 @@
+$ grep -rn "filepath.Join" internal/
+internal/interface/httpapi/safepath.go:17:	return filepath.Join(base, name), nil
+internal/interface/httpapi/exports.go:12:	http.ServeFile(w, r, filepath.Join(h.ExportDir, name))
+internal/interface/httpapi/thumbnails.go:11:	http.ServeFile(w, r, filepath.Join(h.ThumbDir, id+".png"))
+internal/infrastructure/config/load.go:21:	path := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "pollbox", "config.yaml")
+
+$ grep -rn "safeJoin" internal/
+internal/interface/httpapi/safepath.go:13:func safeJoin(base, name string) (string, error) {
+internal/interface/httpapi/avatar.go:7:	path, err := safeJoin(h.AvatarDir, r.URL.Query().Get("user")+".png")
+internal/interface/httpapi/backup.go:7:	path, err := safeJoin(h.BackupDir, r.PathValue("file"))
+
+$ grep -rln "ServeFile\|os.Open" internal/interface/
+internal/interface/httpapi/avatar.go
+internal/interface/httpapi/backup.go
+internal/interface/httpapi/exports.go
+internal/interface/httpapi/thumbnails.go

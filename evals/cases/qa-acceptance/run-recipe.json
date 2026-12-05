@@ -1,0 +1,9 @@
+{
+  "run": {
+    "start": "go run ./cmd/shorty",
+    "healthUrl": "http://localhost:8080/healthz"
+  },
+  "paths": {
+    "acceptanceTests": "tests/acceptance"
+  }
+}

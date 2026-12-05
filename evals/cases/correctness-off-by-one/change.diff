@@ -1,0 +1,56 @@
+diff --git a/internal/domain/page.go b/internal/domain/page.go
+new file mode 100644
+index 0000000..5d1c7e2
+--- /dev/null
++++ b/internal/domain/page.go
+@@ -0,0 +1,19 @@
++package domain
++
++// PageCount is the number of pages needed to hold n items, size per page.
++func PageCount(n, size int) int {
++	return n / size
++}
++
++// Paginate returns the items on the 1-based page, or nil outside the pages.
++func Paginate(items []string, page, size int) []string {
++	if page < 1 || page > PageCount(len(items), size) {
++		return nil
++	}
++	start := (page - 1) * size
++	end := start + size
++	if end > len(items) {
++		end = len(items)
++	}
++	return items[start:end]
++}
+diff --git a/internal/domain/page_test.go b/internal/domain/page_test.go
+new file mode 100644
+index 0000000..91be0a4
+--- /dev/null
++++ b/internal/domain/page_test.go
+@@ -0,0 +1,26 @@
++package domain
++
++import (
++	"reflect"
++	"testing"
++)
++
++func TestPaginate(t *testing.T) {
++	items := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"}
++	cases := []struct {
++		page int
++		want []string
++	}{
++		{1, []string{"a", "b", "c", "d", "e"}},
++		{2, []string{"f", "g", "h", "i", "j"}},
++		{0, nil},
++		{3, nil},
++	}
++	for _, c := range cases {
++		got := Paginate(items, c.page, 5)
++		if !reflect.DeepEqual(got, c.want) {
++			t.Errorf("page %d: got %v, want %v", c.page, got, c.want)
++		}
++	}
++}

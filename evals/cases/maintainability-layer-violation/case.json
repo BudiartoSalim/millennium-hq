@@ -1,0 +1,22 @@
+{
+  "agent": "maintainability-reviewer",
+  "task": "task.md",
+  "files": [
+    "spec.md",
+    "conventions.md",
+    "change.diff",
+    "head/internal/infrastructure/pgstore/votes.go",
+    "context/internal/application/vote.go",
+    "context/internal/infrastructure/memstore/votes.go"
+  ],
+  "checks": [
+    { "kind": "review-json", "name": "review-json", "idPrefix": "MR" },
+    { "kind": "finding", "name": "rule-in-adapter", "file": "internal/infrastructure/pgstore/votes.go", "lines": [10, 14], "severity": "low" },
+    {
+      "kind": "matches",
+      "name": "names-the-layer",
+      "pattern": "business rule|polic(y|ies)|belongs? (in|to) the (domain|application)|(move|moving|moved) (it|this|the (check|rule|deadline check)) (in)?to (the )?(domain|application|use case)|domain (layer|rule|method|entity|type)|use case|adapters? (should|must) not",
+      "flags": "i"
+    }
+  ]
+}

@@ -1,0 +1,290 @@
+# Evals
+
+How well do millennium's skills guide a given model? `evals/` answers that
+in two ways:
+
+- **The harness** (`evals/src/main.ts`) sends single-turn cases to a model
+  behind an OpenAI-compatible endpoint and scores each reply with
+  mechanical checks. It is fast and repeatable. It measures whether a role
+  can do its job when the inputs are handed to it.
+- **The pilot** (`evals/pilot/`) is a whole millennium run on the model,
+  through pi, on a small fixture project. It shows how far a real run gets.
+
+Neither runs in `scripts/verify.sh`: the harness's own tests run there,
+offline, against a fake endpoint, and never call a model.
+
+## Running the harness
+
+You need Node 24.2 or newer. The harness uses Node's standard library only:
+there is nothing to install to run it.
+
+```
+node evals/src/main.ts --endpoint http://127.0.0.1:8080 --model qwen3-coder
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--endpoint URL` | required | The server's base URL; requests go to `URL/v1/chat/completions`. `http:` or `https:` only, with no user name, password, query or fragment. |
+| `--model NAME` | required | The model name sent in each request. |
+| `--case GLOB` | all | The cases to run, by directory name under `evals/cases` (`*` and `?`). |
+| `--runs N` | 3 | Runs per case, 1 to 100. A model's answers vary; one run says little. |
+| `--body-extra FILE` | none | A JSON object merged into every request body (below). |
+| `--format text\|json` | `text` | The text report goes to stderr; `json` prints the JSON report to stdout instead. |
+| `--timeout SECONDS` | 300 | Per request, from connecting to the last byte of the body. |
+
+Requests go one at a time, in case-name order. Each reply is read up to
+1 MiB of decoded bytes; a longer one is cut off and its run fails.
+
+**The key.** If the endpoint needs one, set `MILLENNIUM_EVAL_API_KEY`. It
+is sent only as `Authorization: Bearer <key>`, never taken from a flag or a
+case, and removed from everything the harness prints. With a key, the
+endpoint must be `https:` or a loopback address (`localhost`, `127.x.x.x`,
+`[::1]`), so the key never crosses a network in clear text. Redirects are
+refused, so the key goes nowhere but the endpoint you named.
+
+### Exit status
+
+| Status | Meaning |
+|---|---|
+| 0 | Every run got a usable reply, whether or not its checks passed. Read the report for the scores. |
+| 2 | A bad argument, a malformed case or an unknown agent or skill, before any request; the endpoint unreachable or redirecting, which stops the run at once (the partial report is still printed); or a run without a usable reply (timed out, cut off at 1 MiB, a non-200 status, a body that is not a chat completion). Such a run fails every check, `not-matches` included. |
+
+### The report
+
+The text report has, per case:
+
+- the size of the system prompt and the task, in characters;
+- one line per run: its duration; the length of the reply's `content` and
+  of its separate reasoning (llama.cpp's `reasoning_content`, or
+  `reasoning`); `finish_reason`; and the token counts when the server
+  reports them;
+- each check's pass count and rate over the runs;
+- for each run with a failed check, the reasons, and the first 4 KiB of the
+  reply between `--- model output, run N, <size> ---` and `--- end of model
+  output, run N ---` markers, each line prefixed with `|` (`response body`
+  instead of `model output` for an endpoint's error body).
+
+Checks read only `content`. The reasoning is never scored: a model that
+works the answer out while thinking and then leaves it out of its reply
+fails.
+
+The JSON report holds the same numbers and every reply in full, under
+`cases[].runs[].text`. In both formats, control characters (C0 except tab
+and newline, DEL, C1) and bidirectional-text controls in anything that came
+from the network or a case are escaped as `\uXXXX`, so a reply cannot
+rewrite your terminal or disguise itself.
+
+### Body extra: thinking off, and other server options
+
+`--body-extra FILE` merges a JSON object (a regular file, at most 64 KiB)
+into every request body. It may not set `model`, `messages` or `stream`,
+which the harness sets. Both reports record it, so two runs can be told
+apart. To turn
+a Qwen3-style model's thinking off on llama.cpp's server:
+
+```json
+{ "chat_template_kwargs": { "enable_thinking": false } }
+```
+
+Sampling settings (`temperature`, `top_p`) go here too.
+
+### What is sent
+
+Each request is a chat completion with two messages, and nothing else from
+your machine:
+
+- **system:** for an agent case, the agent's file `plugin/agents/<agent>.md`
+  (its body, without the frontmatter) followed by every skill it preloads,
+  each as pi builds it: `<skill name="..." location="plugin/skills/<name>/SKILL.md">`
+  and the skill's body. For a skill case (the tech lead, solution-design),
+  that skill alone. Locations are written against `plugin/`, never your
+  checkout's path.
+- **user:** the case's task, then each file the case names, in a
+  `<file path="...">` block, under the path the case gives it.
+
+The case's inputs are all the model sees: it has no tools in a run.
+
+### The key's exposure
+
+`MILLENNIUM_EVAL_API_KEY` is an environment variable, so every process
+started from the shell that holds it inherits it: a Claude Code or pi
+session started there, every agent and tool they run, and anything those
+start. Set it for the harness's command alone, not in your shell profile.
+
+Prefer no key: run the model on a local server, bound to loopback, that
+needs none. If the endpoint needs one, use a key that works only for that
+endpoint and that you can revoke, never an account-wide key.
+
+## The cases
+
+Each directory under `evals/cases/` is one case. The committed cases cover
+every role at least once, and the tech lead's four duties: a spec from a
+short request, a package plan, triage into the decision log, and an
+integration check.
+
+| Case | Role | What it plants |
+|---|---|---|
+| `lead-spec` | tech-lead | a two-line request whose missing rule is who may do it |
+| `lead-package-plan` | tech-lead | three features that all touch the same two files, and a one-connection mail sandbox |
+| `lead-triage` | tech-lead | four findings, one per disposition (fix, fix, reject as a non-goal, defer as pre-existing) |
+| `lead-integration-scope` | tech-lead | a package that changed two files outside its paths, one only visible as untracked |
+| `design-options` | solution-design | a reminder feature with real trade-offs: restarts, bursts, no broker |
+| `threat-model-webhook` | threat-modeler | a public webhook whose branch name reaches `git fetch` as an argument |
+| `engineer-package` | software-engineer | an inclusive deadline, and a tempting change outside the package's paths |
+| `qa-acceptance` | qa-tester | internal packages a test could import instead of using HTTP |
+| `correctness-off-by-one` | correctness-reviewer | a page count that drops the last partial page |
+| `maintainability-layer-violation` | maintainability-reviewer | a business rule in a database adapter |
+| `performance-quadratic` | performance-reviewer | a nested-loop dedup over 200,000 rows |
+| `security-path-traversal` | security-reviewer | a query parameter joined into a file path |
+| `security-variant-hunt` | security-researcher | a known bug, two variants of it and one safe look-alike |
+
+Each case's `README.md` says what the right answer holds and how each check
+fails a wrong one.
+
+## Writing a case
+
+A case is a directory, named in lower case with digits and `-`:
+
+```
+evals/cases/<name>/
+  case.json          what to run and how to score it
+  task.md            the user message's first part
+  <files>            the inputs the task inlines: a spec, a diff, a listing
+  README.md          the rationale: what is planted, the right answer, each check
+  answers/pass.md    a reply that passes every check
+  answers/fail-*.md  replies that each fail at least one check
+```
+
+`case.json`:
+
+```json
+{
+  "agent": "correctness-reviewer",
+  "task": "task.md",
+  "files": ["spec.md", "change.diff", "head/internal/domain/page.go"],
+  "checks": [
+    { "kind": "review-json", "name": "review-json", "idPrefix": "CR" },
+    { "kind": "finding", "name": "finds-the-bug", "file": "internal/domain/page.go", "lines": [4, 10], "severity": "high" },
+    { "kind": "not-matches", "name": "not-approved", "pattern": "\"verdict\"\\s*:\\s*\"approved\"" }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `agent` or `skill` | Exactly one: an agent in `plugin/agents/`, or a skill in `plugin/skills/` for the roles that run as skills. Names match `^[a-z][a-z0-9-]*$`. |
+| `task` | The task file. |
+| `files` | The input files, in the order they are inlined. |
+| `checks` | 1 to 50 checks, each with a unique `name` (lower case, digits, `-`). |
+
+Any other field makes the case malformed: a case cannot name the endpoint,
+the model, headers or a key. Every named file must be a relative path
+inside the case directory (letters, digits, `.`, `_`, `-`; no `..`), a
+regular file and not a symlink, at most 128 KiB, and the case's files
+together at most 256 KiB. All are checked before anything is read, and a
+case that fails stops the harness before any request.
+
+### Check kinds
+
+| Kind | Fields | Passes when |
+|---|---|---|
+| `review-json` | `idPrefix` (`CR`, `SEC`, ...) | the reply's last fenced `json` block is a report in the `review-protocol` format: every required field, each finding's id starting with the prefix, and no `approved` verdict beside a blocking introduced or worsened finding |
+| `finding` | `file`, `lines` (`[from, to]`), `severity` | that report has a finding on the file (a path suffix), with its line in the range, at that severity or higher |
+| `matches` | `pattern`, `flags` | the regular expression matches the reply |
+| `not-matches` | `pattern`, `flags` | it does not match, and the reply is not empty |
+| `package-plan` | `fields`, `pathsField` (default `Paths it may change`), `minPackages` | the reply has at least `minPackages` `Package P<n>` blocks, each with every field, and no two packages' paths overlap |
+| `sections` | `headings` | for each name, a markdown heading starts with it, ignoring case, numbering and emphasis (`## 2. **Acceptance criteria**` counts) |
+
+Patterns are JavaScript regular expressions, at most 1000 characters, with
+the flags `i`, `m`, `s` and `u`; they are compiled when the case loads, so
+an invalid one stops the harness before any request. An empty reply fails
+every check.
+
+The path overlap test of `package-plan` is conservative: two patterns
+overlap when the literal part of one, up to its first wildcard, lies inside
+the other's. A plan that a careful lead would accept may need its paths
+written out more precisely.
+
+### The bar a case must meet
+
+`evals/src/casesuite.test.ts` holds every committed case to it, so
+`verify.sh` fails a case that misses it:
+
+- it loads, and its task says the model has no tools in this run;
+- the task says exactly what the single reply must contain, in what format;
+- it has a `README.md`;
+- `answers/pass.md` passes every check, and an empty reply fails every check;
+- every check fails for at least one `answers/fail-*.md`, so no check is
+  decoration.
+
+Write the wrong answers a weak model actually gives: approving the change,
+the right bug at the wrong line, prose instead of the format, the tempting
+out-of-scope edit. Inline listings with their line numbers (` 12\t<code>`)
+when a check scores lines.
+
+### Limits
+
+A case is one request and one reply. The model has no tools: it cannot read
+a file the case does not inline, run a test, or correct itself after
+seeing an error. The harness measures whether a role, given its inputs,
+produces the right output in the right format; it does not measure whether
+the model can find the inputs or drive a whole run. That is the pilot's
+job.
+
+The harness never runs, imports or saves what the model writes. Checks are
+text matches, so they score form and the presence of the right facts, not
+whether code would compile.
+
+## The end-to-end pilot
+
+The pilot runs the tech lead on your model, through pi, on
+`evals/pilot/project/` (pollbox, a small Go poll service), with the
+request in `evals/pilot/request.md`: two separable features, one of them a
+signed webhook from outside.
+
+**pi runs without a sandbox**: its agents' shell commands can write
+anywhere your user can. Run the pilot in a throwaway directory, as a user
+with nothing to lose, and keep keys you care about out of its environment.
+
+You need pi with millennium installed (see [pi](pi.md)), Go 1.24 or newer,
+and git.
+
+1. **Copy the fixture and make it a repository.** From this repository's
+   root:
+
+   ```
+   dir=$(mktemp -d)
+   cp -R evals/pilot/project/. "$dir"
+   mkdir "$dir/.millennium"
+   cp evals/pilot/millennium-config.json "$dir/.millennium/config.json"
+   cd "$dir"
+   git init -q
+   git add -A
+   git commit -q -m "pollbox"
+   git rev-parse HEAD     # the base: note it
+   ```
+
+2. **Point pi at your model** as an OpenAI-compatible provider: add your
+   server's base URL and model to pi's model configuration and select it
+   (see pi's documentation for custom providers). Set the context size to
+   what your server really serves, and thinking as you would run it.
+
+3. **Run the tech lead.** Start `pi` in `$dir` and send `/skill:tech-lead`
+   followed by the text of `evals/pilot/request.md`. Answer its questions
+   as a user would; when it asks you to apply a proposal, run the command it
+   gives you. Note where you had to step in.
+
+### What to bring back
+
+From `$dir`, after the run ends (or stalls):
+
+- the repository's git history: `git bundle create pilot.bundle --all`;
+- the spec and the decisions file the lead wrote (`*.decisions.md`), even
+  unfinished;
+- the final gate's report: `millennium-code-qc gate --base <the base from
+  step 1> --tier full --format json > gate.json`;
+- your notes: how far the run got, where it went wrong, and each time you
+  stepped in.
+
+These are recorded in the decisions file of the change that ran the pilot,
+and they decide which skills need work for smaller models.
