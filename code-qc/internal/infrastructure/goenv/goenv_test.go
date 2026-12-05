@@ -67,6 +67,21 @@ func TestGoCachesReadsTheEnvironment(t *testing.T) {
 	}
 }
 
+// go env leaves out each name at its default when GOFLAGS holds -changed;
+// a name missing from its output is an error naming it and -changed, never
+// an empty location ("GOCACHE is not set").
+func TestGoCachesRefusesOutputWithoutANameItAskedFor(t *testing.T) {
+	t.Setenv("GOENV", "off")
+	t.Setenv("GOCACHE", filepath.Join(t.TempDir(), "set"))
+	t.Setenv("GOMODCACHE", "")
+	t.Setenv("GOPATH", "")
+	t.Setenv("GOFLAGS", "-changed")
+	caches, err := New(t.TempDir()).GoCaches(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "go env left GOMODCACHE out") || !strings.Contains(err.Error(), "-changed") {
+		t.Fatalf("GoCaches = %+v, %v; want an error naming GOMODCACHE and -changed", caches, err)
+	}
+}
+
 // A go command that cannot run is an error, never a location.
 func TestGoCachesFailsWithoutGo(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())

@@ -99,10 +99,43 @@ are in `docs/specs/small-model-quality-and-tokens.decisions.md`.
   GOPATH="$TMPDIR/go"`. A Go tool that fails on an unwritable module cache
   or `GOPATH` gets the same line. The engine never sets or changes a Go
   environment variable. See docs/install.md (the sandbox) and
-  docs/checks.md.
+  docs/checks.md. With `-changed` in `GOFLAGS`, `go env` leaves out the
+  locations at their defaults; that blocks with a message naming `-changed`,
+  not as a cache that is not set.
+
+### Security
+
+The engine's hooks run outside the agents' sandbox, so its git calls are the
+boundary between an agent and programs a repository's config names. See
+docs/checks.md, "Reading the repository with git".
+
+- **Filters no longer run.** A diff against the working tree ran the clean
+  or process filter that git's config names for a file, a program of the
+  repository's choosing. Every filter driver is now given empty commands
+  and `required = false`, whatever its name (`=` and a leading `-`
+  included). Repositories with git-lfs, nbstripout or git-crypt keep
+  working; a filtered file may show as changed, with every line new.
+- **Nested repositories are not entered.** Diffs no longer start
+  `git status` in a submodule or nested repository, where that
+  repository's own filters ran. Changes inside its working tree are not
+  part of the change; a new commit of it still is.
+- **No lazy fetch.** In a partial clone, reading an object the clone lacks
+  fetched it from the remote, running `remote.<name>.uploadpack`,
+  `core.sshCommand` or a credential helper. It is now an error.
+- **The repository is pinned.** The git directory, common directory and
+  working tree are found once, and every later git call names them, so a
+  worktree's `.git` file, `commondir` file or own config rewritten during a
+  run cannot point git at other config.
+- **No bare repository discovery.** A directory laid out as a bare
+  repository is not taken for one (`safe.bareRepository=explicit`, git 2.38
+  and later).
 
 ### Changed
 
+- **git 2.31 or later is required.** The engine blocks on an older git,
+  which cannot take the settings that switch filters off. On git older than
+  2.45 it blocks partial clones, which that git cannot keep from fetching.
+  See docs/install.md.
 - **Your Go environment reaches go as you set it.** The engine sets no
   environment variable for the tools it runs. It used to set
   `GOFLAGS=-mod=readonly` for `go vet` and `go test`, which replaced your

@@ -304,11 +304,39 @@ Additional rules:
   Code hooks block only on 2 and treat 1 as non-blocking, so 1 is never used.
 - **Git cannot be turned against the engine.** Hooks run outside the agents'
   sandbox, and a repository's own config can name programs git runs
-  (`core.fsmonitor`). The engine disables fsmonitor on every git call and
-  refuses revisions that look like options; Claude Code's sandbox
-  write-protects `.git/config` and `.git/hooks`, and the guard denies agents'
-  writes to them, the common git directory's included (see Protected paths
-  below).
+  (`core.fsmonitor`, filter drivers, a remote's `uploadpack`). Claude Code's
+  sandbox lets an agent write its own worktree's `.git` file and
+  `.git/worktrees/<id>` directory, so the engine's own git calls are the
+  boundary, and the guard (which denies agents' writes to `.git/config` and
+  `.git/hooks`, the common git directory's included; see Protected paths
+  below) is defense in depth. Every git call runs without a shell, refuses
+  revisions that look like options, and passes `-c core.fsmonitor=false`,
+  `-c safe.bareRepository=explicit` (a directory laid out as a bare
+  repository is not discovered; git 2.38 and later) and
+  `GIT_NO_LAZY_FETCH=1` (a partial clone never fetches, which would run the
+  remote's programs). `Open` runs one `rev-parse` for the absolute git
+  directory, common directory and top level, and every later call sets
+  `GIT_DIR`, `GIT_COMMON_DIR` and `GIT_WORK_TREE` to them, so a gitfile,
+  `commondir` file or worktree config rewritten mid-run cannot point git at
+  other config. With those pinned, the engine lists git's config once
+  (`git config --null --get-regexp`), splits each `filter.<driver>.<var>`
+  key as git does (section to the first dot, variable after the last), and
+  gives every driver empty `clean`, `smudge` and `process` and
+  `required=false` through `GIT_CONFIG_COUNT`/`KEY_n`/`VALUE_n`, after any
+  inherited entries: `-c` would split a driver name holding `=`. Refusing
+  repositories with filters would lock out git-lfs, nbstripout and
+  git-crypt, so they are neutralised instead, and a filtered file may show
+  as changed with every line new (user decisions U-10, U-12, 2026-12-05):
+  noise, never a missed change. A key without a driver, a listing error or
+  more than 100 drivers blocks. Both working-tree diffs pass
+  `--ignore-submodules=dirty`, so git starts no `git status`, with its own
+  config, in a nested repository. Diffs also pass `--no-ext-diff` and
+  `--no-textconv`; no pager runs (stdout is a pipe), no hook runs, and
+  `cat-file` and `hash-object` run without `--filters` or a path. The
+  engine needs git 2.31 (`GIT_CONFIG_COUNT`, `--path-format`) and blocks
+  below it; below 2.45 it blocks only partial clones (promisor remote or
+  `extensions.partialClone`), as `GIT_NO_LAZY_FETCH` is ignored there
+  (U-13).
 - **The Go caches are the user's.** Hooks run outside the sandbox with the
   user's caches; agents inside it have a read-only home, where the go
   command cannot write its default caches. Before the first Go tool of a run,
@@ -543,7 +571,7 @@ Every change (hooks and the lead's runs):
 | Check | How |
 |---|---|
 | Config validation | Strict JSON: unknown fields, duplicate keys, trailing data, symlinks and oversized files are errors |
-| Change detection | git, NUL-separated output, special files skipped, the sandbox's placeholders left out (below), any other listed path that is gone or cannot be inspected blocking, fsmonitor disabled |
+| Change detection | git, NUL-separated output, special files skipped, the sandbox's placeholders left out (below), any other listed path that is gone or cannot be inspected blocking, git's calls hardened (fsmonitor disabled, locations pinned, filter drivers neutralised, nested repositories not entered, no fetch, no bare discovery; see the enforcement model's git rule) |
 | Toolchain | Required tools present; a missing one blocks |
 | Format and types | `gofmt`, `go vet`, `tsc --noEmit`, optional mypy, run with the project's own tools |
 | Config integrity | tsconfig (comments and `extends` chains included) and lint thresholds not weakened |
