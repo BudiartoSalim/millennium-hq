@@ -121,7 +121,8 @@ Threats; the SR numbers are those of the revised spec.
   `worktree.baseRef: "head"`. The engineer noticed and fast-forwarded
   before any edit. P1 and P4, dispatched in the same message, started at
   `7813e18`. P5, dispatched alone from `712840e`, also started at `eed0665`
-  and fast-forwarded. Since `eed0665` was an ancestor both times, nothing
+  and fast-forwarded, and so did P3, dispatched alone from `3da501a`.
+  Since `eed0665` was an ancestor each time, nothing
   was lost, and step 6.1's ancestor check would catch any other start.
   Follow-up: find out when Claude Code ignores `baseRef: head`.
 - P5 reported 59 pi tests; the integrated branch has 56 `test(`
@@ -141,7 +142,9 @@ Threats; the SR numbers are those of the revised spec.
   `.claude/worktrees/agent-a44c46cb996717210`, branch
   `worktree-agent-a44c46cb996717210` (P5); worktree
   `.claude/worktrees/agent-a6e04f527d4d8a39d`, branch
-  `worktree-agent-a6e04f527d4d8a39d` (P1). `git worktree remove` failed in
+  `worktree-agent-a6e04f527d4d8a39d` (P1); worktree
+  `.claude/worktrees/agent-a4daaaf9c2b6d37d7`, branch
+  `worktree-agent-a4daaaf9c2b6d37d7` (P3). `git worktree remove` failed in
   the sandbox ("Device or resource busy") after deleting the files.
 
 ### E-7: P1's side effects (2026-12-05)
@@ -190,4 +193,7 @@ Threats; the SR numbers are those of the revised spec.
 | P1-1 | software-engineer (P1) | low | `.git` as a leading part of the shell floor newly denies commands that name `.git` with a `$` or a program off the allowlist (E-7) | reject (keep) | The floor's own rule (`docs/design.md`, round 7): `mv evil .git` would replace the hooks wholesale. The refusal now says how to split the command (AC-4). The user can overrule. | `TestShellGuardConverges` |
 | P1-2 | software-engineer (P1) | n/a | An expected refusal reason changed from ".claude" to ".git" in one round-6 test; the verdict is unchanged | accept | AC-6 forbids changing verdicts, not wording; the command names `.git` first | `TestGuardShellStillDeniesReplacingWhatHoldsProtectedPaths` |
 | P1-3 | software-engineer (P1) | low | `git config core.hooksPath x` changes `.git/config` without naming it; git directories not named `.git` (bare `repo.git`, `--separate-git-dir`, `config.worktree`) are unprotected; Edit and Write can create a gitfile named `.git` | defer | Documented limits in `docs/hooks.md`; Claude Code's sandbox covers the git config commands; follow-up | - |
+| P3-1 | software-engineer (P3) | low | The lead's brief let the performance reviewer put scripts under `$TMPDIR`, against AC-14's "only inside that worktree" | fix | AC-14; under pi `$TMPDIR` is the shared `/tmp` | read `plugin/skills/performance-review/SKILL.md` |
+| P3-2 | software-engineer (P3) | n/a | In `low`, empty / one / many / boundaries stay required as edges a trusted client reaches | accept | AC-9 cuts only attacker-only input | - |
+| P3-3 | software-engineer (P3) | n/a | threat-model's Output now sends the threat table to the decisions file, beyond AC-13 | accept | matches tech-lead step 3 and AC-12 | - |
 | L-1 | tech lead | low | `config apply` added `.claude/worktrees/`, `.pi/worktrees/` and `millennium.proposal/` to `.gitignore` although the root-anchored `/.claude/worktrees/` and `/.pi/worktrees/` were already there: it only recognises an exact copy of the line. Harmless duplicates. | defer | pre-existing; follow-up: recognise equivalent anchored patterns | - |
