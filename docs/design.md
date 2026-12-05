@@ -835,6 +835,27 @@ Candidates for later packs: hexagonal, Feature-Sliced Design.
   policy.
 - **Built-in runners first:** `go test`, `node:test`, `unittest`.
 
+### Evals of the skills
+
+The user chose a committed eval harness, so that every skill change can be
+measured again on the same cases rather than judged by reading. `evals/`
+holds two tools (see [docs/evals.md](evals.md)):
+
+- **Single-turn cases per role**: each case is one request to a model behind
+  an OpenAI-compatible endpoint, with the role's agent file and skills as
+  the system prompt, scored by mechanical text checks into per-check pass
+  rates over several runs.
+- **An end-to-end pilot**: a small fixture project and request for a full
+  tech-lead run through pi, run by hand, which shows how far a real run gets.
+
+Constraints: Node's standard library only, like `pi/`. Model output is
+data: the harness never runs, imports or saves what the model writes, and
+escapes control characters before printing it. The endpoint's key comes
+only from the user's environment (`MILLENNIUM_EVAL_API_KEY`), never from a
+flag or a case, and is removed from everything the harness prints.
+`verify.sh` runs the harness's own tests offline against a fake endpoint;
+it never calls a model.
+
 ## Supply chain
 
 Carried over from `server-scripts`: stdlib first, exact pins, committed
@@ -865,6 +886,8 @@ millennium-hq/
   .claude-plugin/marketplace.json  this repository as the millennium-hq marketplace
   package.json, .npmrc           this repository as a pi package (manifest only)
   pi/                            the pi extension (TypeScript, Node stdlib only)
+  evals/                         the eval harness (TypeScript, Node stdlib only):
+                                 role cases and the end-to-end pilot fixture
   plugin/                        what users install
     .claude-plugin/plugin.json   Claude Code adapter
     agents/                      thin agent definitions that preload skills
@@ -960,7 +983,9 @@ or sh shebang (such as `bin/*`).
   `.millennium/deps/npm/typescript@6.0.3.json`. Since 2026-11-13 the same
   version is the pi extension's dev dependency (`pi/package-lock.json`), for
   type checking only; `verify.sh` links the fixture's install there, and pi
-  never installs dev dependencies.
+  never installs dev dependencies. The eval harness's dev dependency
+  (`evals/package.json`, `evals/package-lock.json`) is the same version,
+  for type checking only, linked the same way.
 
 ## Pending
 

@@ -16,6 +16,8 @@ any of them.
 In this skill, `millennium-code-qc` means the engine command
 `"${CLAUDE_PLUGIN_ROOT}/scripts/millennium-code-qc"`. Run it with that full path.
 
+Step N is the section numbered N below; step N.M is item M of step N.
+
 ## Rules that never bend
 
 - **Never work around a gate.** No disabling, excluding, waiving, weakening a
@@ -46,20 +48,22 @@ In this skill, `millennium-code-qc` means the engine command
    opt-in: `/millennium:solution-design <problem>`.
 2. `git status`: start from a clean tree. If the user has uncommitted work,
    ask whether to commit, stash or include it.
-3. If `git rev-parse --abbrev-ref <default-branch>@{upstream}` names a
-   remote branch (`origin/main`: remote `origin`), run `git fetch <remote>`,
-   then
-   `git rev-list --count <default-branch>..<default-branch>@{upstream}`. A
-   count above 0 means the local default branch is behind: ask the user
-   whether to update it before you branch. If the fetch fails, tell the
-   user and ask the same.
+3. Find `<remote-ref>`, the default branch's copy on a remote:
+   `git rev-parse --abbrev-ref <default-branch>@{upstream}` (`origin/main`:
+   remote `origin`). Without an upstream, take a remote `git remote` lists
+   (`origin` if listed, else the first) and `<remote>/<default-branch>`.
+   With a remote, run `git fetch <remote>`; if `<remote-ref>` then exists
+   (`git rev-parse --verify --quiet <remote-ref>`), run
+   `git rev-list --count <default-branch>..<remote-ref>`. A count above 0
+   means the local default branch is behind: ask the user whether to update
+   it before you branch. If the fetch fails, tell the user and ask the same.
 4. Record the base. On the default branch, create a feature branch and
    take `git rev-parse HEAD`. On an existing branch, take where it forked
-   from the default branch, `git merge-base HEAD origin/<default-branch>`
-   (the local one without a remote), so its earlier commits are checked too
-   (ask the user if they should not be). The checks of the whole feature use
+   from the default branch, `git merge-base HEAD <remote-ref>` (the local
+   default branch when there is no `<remote-ref>`), so its earlier commits
+   are checked too (ask the user if they should not be). The checks of the whole feature use
    `--base <base>`; the checks of one package use the `<start>` its worktree
-   was dispatched from (step 5).
+   was dispatched from (step 5.1).
 5. Check the harness: `git check-ignore -q .claude/worktrees/` and
    `git check-ignore -q .pi/worktrees/` each succeed (the trailing slash
    matters while a directory does not exist), and under Claude Code (pi
@@ -71,14 +75,14 @@ In this skill, `millennium-code-qc` means the engine command
    `paths.acceptanceTests` (default `tests/acceptance`) does not fit the
    layout, propose another path; do not wait for it.
 
-**After the user applies any proposal** (here, a dependency approval, or
-Escalating), commit what it wrote on the feature branch, in its own commit,
-in two commands, or the shell guard refuses them:
-1. `git add <path> ...`, alone on the line, with the files the apply wrote
-   that `git status --porcelain --untracked-files=all` lists (minus
-   character devices, `test -c`);
-2. `git commit -m "chore: apply the approved millennium proposal"`, a
-   message that neither names `.millennium` nor quotes the apply command.
+**After the user applies any proposal** (step 0.5, a dependency approval
+in step 5.5, or Escalating), commit what it wrote on the feature branch,
+in its own commit, in two commands, or the shell guard refuses them:
+- first `git add <path> ...`, alone on the line, with the files the apply
+  wrote that `git status --porcelain --untracked-files=all` lists (minus
+  character devices, `test -c`);
+- then `git commit -m "chore: apply the approved millennium proposal"`, a
+  message that neither names `.millennium` nor quotes the apply command.
 
 ## 1. Understand and design
 
@@ -198,15 +202,15 @@ Show the plan to the user before dispatching.
 
 ## 5. Dispatch
 
-1. **Commit first.** Engineer worktrees branch from `HEAD` (step 0), so
+1. **Commit first.** Engineer worktrees branch from `HEAD` (step 0.5), so
    uncommitted work is invisible to them. Commit the spec and any contract,
    record `<start>` = `git rev-parse HEAD`, and dispatch with no commit in
    between: every worktree dispatched in that message starts from `<start>`.
    Each later dispatch into a new worktree (a package that waited, a fix
    after a merge) records its own `<start>` the same way; a fix sent to an
    engineer whose worktree still exists keeps that worktree's `<start>`.
-2. Start every independent package in the same message (except as step 4's
-   exclusive resources say): one
+2. Start every independent package in the same message, except as the
+   Exclusive resources rule in step 4 says: one
    `millennium:software-engineer` Agent call per package, each in the background. Give
    each engineer its package block from step 4 as written, every field, and
    the spec path for reference. Not other packages' details.
@@ -226,7 +230,7 @@ Show the plan to the user before dispatching.
 ## 6. Integrate
 
 Check each finished package in its recorded worktree from its `<start>`
-(step 5), which covers its commits as well as its working tree (the stop
+(step 5.1), which covers its commits as well as its working tree (the stop
 hook compares with `HEAD` only). Not from `<base>`: a worktree dispatched
 after other merges holds their changes too. The integrated branch is checked
 from `<base>`.
@@ -268,7 +272,7 @@ state (fix worktrees and reviewers' worktrees branch from it) and run
 failures with a new Agent call for the package that owns the code (its
 worktree is gone once merged): `millennium:software-engineer`, or
 `millennium:qa-tester` for a wrong acceptance test. Record that dispatch's
-`<start>` (step 5), integrate the fix as above, and run the integrated gate
+`<start>` (step 5.1), integrate the fix as above, and run the integrated gate
 again. Each such round counts toward the fix-round cap in step 9.
 
 ## 7. Smoke check
@@ -334,7 +338,7 @@ every finding in the decisions file's decision log:
 - **fix**: group the round's fix findings by owning area (the package whose
   paths hold the code). Each area gets one new Agent call with every fix
   finding for that area, from the committed, integrated state, recording
-  its `<start>` (step 5), since the old worktree is gone once merged. Write
+  its `<start>` (step 5.1), since the old worktree is gone once merged. Write
   it as a step 4 block, Re-checks and Exclusive resources copied, with the
   earlier findings on that code and their tests under Prior findings. Every
   bug fix comes with a regression test that fails without the fix (a
@@ -371,7 +375,7 @@ plus the acceptance tests passing (qa-tester's last run, or run them per
 `tests/acceptance/README.md`). This is the CI-equivalent run and the last
 word: if it does not pass, the work is not done, whatever any report says.
 
-Then remove every reviewer's worktree and branch you recorded (step 5):
+Then remove every reviewer's worktree and branch you recorded (step 5.4):
 `git worktree remove --force <path>` and `git branch -D <branch>`. A failure
 goes on your removal list.
 
@@ -389,10 +393,10 @@ goes on your removal list.
   `- [ ] <check> | needs: <environment: the deploy host, a real outside
   service> | run: <command or step> | decides: <what depends on the result>`.
 - Last, for each entry on your removal list, with the names recorded in
-  step 5, single-quoted (`'` as `'\''`): `git worktree remove '<path>'` and
-  `git branch -d '<branch>'` (`--force`, `-D` for a reviewer's). A name with
-  a character outside `[A-Za-z0-9._/-]` gets no command: report it for the
-  user to inspect.
+  step 5.4, single-quoted (`'` as `'\''`): `git worktree remove '<path>'` and
+  `git branch -d '<branch>'` (`--force`, `-D` for a reviewer's). A name that
+  starts with `-` or has a character outside `[A-Za-z0-9._/-]` gets no
+  command: report it for the user to inspect.
 
 ## Escalating
 

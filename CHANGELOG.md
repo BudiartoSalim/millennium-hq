@@ -30,7 +30,10 @@ are in `docs/specs/small-model-quality-and-tokens.decisions.md`.
   protected paths (anywhere in the path, any case, as named and resolved),
   the common git directory that worktrees share included. An agent that
   installed git hooks or set git config by writing these files must leave
-  that to you.
+  that to you. The shell guard now treats `.git` as it treats `.claude` and
+  `.pi`: a command that can write and names `.git` is denied unless it
+  provably only reads (`echo x > .git/hooks/x`, `rm -rf .git`,
+  `rsync --exclude=.git src/ dst/`).
 
 ### Agents and skills
 
@@ -90,7 +93,8 @@ are in `docs/specs/small-model-quality-and-tokens.decisions.md`.
 - **An unwritable Go build cache blocks with a fix, not a puzzle.** Before
   running a Go tool, the engine checks that the cache `go env GOCACHE`
   reports (a `go env -w` setting included) can be written. When it cannot,
-  the finding names `GOCACHE` and its location and gives the line to run:
+  the gate blocks with a `go-cache` finding that names `GOCACHE` and its
+  location and gives the line to run:
   `export GOCACHE="$TMPDIR/go-cache" GOMODCACHE="$TMPDIR/go-mod"
   GOPATH="$TMPDIR/go"`. A Go tool that fails on an unwritable module cache
   or `GOPATH` gets the same line. The engine never sets or changes a Go
@@ -99,6 +103,11 @@ are in `docs/specs/small-model-quality-and-tokens.decisions.md`.
 
 ### Changed
 
+- **Your Go environment reaches go as you set it.** The engine sets no
+  environment variable for the tools it runs. It used to set
+  `GOFLAGS=-mod=readonly` for `go vet` and `go test`, which replaced your
+  own `GOFLAGS`; now `-mod=readonly` goes on the command line, and your
+  `GOFLAGS`, `GOCACHE`, `GOMODCACHE` and other Go variables apply.
 - **The shell guard's refusals say how to proceed.** A refused command that
   names a protected path is told which path, that the command must be
   provably read-only, and to run the part that names the path on its own,
@@ -108,19 +117,18 @@ are in `docs/specs/small-model-quality-and-tokens.decisions.md`.
 
 ### Added
 
-- **An eval harness, `evals/`.** `node evals/src/main.ts --endpoint URL
-  --model NAME` runs each role's cases against an OpenAI-compatible
-  endpoint, one request at a time, and reports each case's pass rate per
-  check (text, or JSON with `--format json`). The system prompt is built
-  from the agent file and its skills as pi builds it. Checks read only the
-  reply's content; a reasoning field is measured, never scored. Cases cover
-  every role. The harness never runs or writes model output, caps replies
+- **`evals/`: an eval harness** that measures how well millennium's skills
+  guide a model behind an OpenAI-compatible endpoint
+  (`node evals/src/main.ts --endpoint URL --model NAME`), with single-turn
+  cases for every role and per-check pass rates; and an end-to-end pilot
+  fixture for a full tech-lead run through pi. See docs/evals.md. Requests
+  go one at a time; the report is text, or JSON with `--format json`. The
+  system prompt is built from the agent file and its skills as pi builds
+  it. Checks read only the reply's content; a reasoning field is measured,
+  never scored. The harness never runs or writes model output, caps replies
   at 1 MiB, times requests out after 300 s, takes its key only from
   `MILLENNIUM_EVAL_API_KEY` and strips terminal controls from what it
-  prints. See docs/evals.md.
-- **An end-to-end pilot**, `evals/pilot/`: a fixture project and a request
-  for running `/skill:tech-lead` in pi on your own model, with the steps and
-  what to bring back in docs/evals.md.
+  prints.
 - **pi**: `millennium_agent` starts the three security agents and gives the
   performance reviewer its own worktree without edit or write tools.
   docs/pi.md notes that pi agents, having no sandbox, can write your real

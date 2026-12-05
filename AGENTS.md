@@ -20,6 +20,7 @@ code-qc/                      millennium-code-qc, the code quality engine; Go st
     gate/                     the checks (toolchain, structure, shell, hygiene, build, tests, deps); each reports findings
     usecase/                  load config, run gates, audit, explain, guard, stop, scope, apply, discover
   internal/infrastructure/    analysiscache, approvals, buildtools, configfile, gitrepo, goanalyzer,
+                              goenv (where go's caches are, and whether they are writable),
                               helperanalyzer (TypeScript and Python helpers, embedded), manifests,
                               packs (convention packs: the built-in ones embedded, the project's
                               read from .millennium/conventions), projectfiles, registry,
@@ -30,6 +31,9 @@ pi/                           the pi extension: pi events -> the engine's hook p
                               millennium_agent tool; TypeScript, Node standard library only
                               (docs/pi.md). Its tests run with node --test; verify.sh links the
                               TypeScript fixture in for type checking
+evals/                        the eval harness: role cases and the end-to-end pilot fixture;
+                              TypeScript, Node standard library only (docs/evals.md). Its
+                              tests run in verify.sh, offline
 package.json, .npmrc          this repository as a pi package: a manifest only, never
                               dependencies or scripts (pi runs npm install in the clone)
 plugin/                       what users install
