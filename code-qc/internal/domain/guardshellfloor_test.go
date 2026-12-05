@@ -499,6 +499,8 @@ func corpusTargets() []string {
 		"~/.claude", "$'.pi'", `$'\x2epi'`, `$'\056claude'`, ".claude/settings.json", "'.claude'/settings.json",
 		`'.claude\settings.local.json'`, ".pi/extensions/x.ts", `".pi"/extensions`, ".millennium/config.json",
 		"'.millennium'/config.json",
+		// git's config and hooks (AC-5), and the directory that holds them.
+		".git/hooks/pre-commit", ".GIT/Hooks/x", "'.git'/config", `.git\config`, "sub/.git/hooks/", ".git", "'.git'",
 	}
 }
 

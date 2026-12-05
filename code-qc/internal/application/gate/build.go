@@ -16,15 +16,17 @@ import (
 // vet on their modules, tsc on the TypeScript projects (whose tsconfig must
 // keep strict mode on), and mypy when the config asks for it. Compile and
 // type errors anywhere in a touched module block, because the change may be
-// what broke them.
+// what broke them. The Go tools run only once the go command's build cache
+// is known to be writable (see GoCache).
 type Build struct {
-	tools  port.BuildTools
-	finder port.FileFinder
+	tools   port.BuildTools
+	finder  port.FileFinder
+	goCache *GoCache
 }
 
 // NewBuild returns the build gate.
-func NewBuild(tools port.BuildTools, finder port.FileFinder) *Build {
-	return &Build{tools: tools, finder: finder}
+func NewBuild(tools port.BuildTools, finder port.FileFinder, goCache *GoCache) *Build {
+	return &Build{tools: tools, finder: finder, goCache: goCache}
 }
 
 // Rules lists the rules the gate reports.
@@ -36,6 +38,7 @@ func (*Build) Rules() []port.Rule {
 		{Name: "tsconfig-weakened", Disableable: true},
 		{Name: "tsconfig-missing", Disableable: false},
 		{Name: "tool-failed", Disableable: false},
+		goCacheRule,
 	}
 }
 
@@ -53,10 +56,7 @@ type buildPlan struct {
 // per module or project.
 func (g *Build) Run(ctx context.Context, in port.GateInput) ([]domain.Finding, error) {
 	plan := g.plan(in)
-	findings := plan.findings
-	for _, module := range sortedKeys(plan.goModules) {
-		findings = append(findings, g.goModule(ctx, module, plan.goModules[module])...)
-	}
+	findings := append(plan.findings, g.goModules(ctx, plan.goModules)...)
 	for _, project := range sortedKeys(plan.tsProjects) {
 		findings = append(findings, g.tsProject(ctx, project)...)
 	}
@@ -107,7 +107,35 @@ func (g *Build) addToPlan(plan *buildPlan, cfg domain.Config, lang domain.Langua
 	}
 }
 
+// goModules checks the Go modules, each with its changed files, once the
+// build cache is known to be writable; otherwise no Go tool runs.
+func (g *Build) goModules(ctx context.Context, modules map[string][]string) []domain.Finding {
+	if len(modules) == 0 {
+		return nil
+	}
+	if problem, ok := g.goCache.check(ctx); ok {
+		return []domain.Finding{problem}
+	}
+	var findings []domain.Finding
+	for _, module := range sortedKeys(modules) {
+		findings = append(findings, g.goModule(ctx, module, modules[module])...)
+	}
+	return findings
+}
+
+// goModule runs gofmt on a module's changed files and go vet on the
+// module. A finding of either that names a Go cache as unwritable says how
+// to fix it.
 func (g *Build) goModule(ctx context.Context, module string, files []string) []domain.Finding {
+	findings := g.goTools(ctx, module, files)
+	for i := range findings {
+		findings[i].Message = g.goCache.withHint(findings[i].Message)
+	}
+	return findings
+}
+
+// goTools runs gofmt and go vet on a module.
+func (g *Build) goTools(ctx context.Context, module string, files []string) []domain.Finding {
 	var findings []domain.Finding
 	unformatted, err := g.tools.Gofmt(ctx, files)
 	if err != nil {

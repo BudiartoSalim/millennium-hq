@@ -97,7 +97,7 @@ func floorMatch(fields []string) (string, bool) {
 
 // protectedRoots are the first segments of the protected paths: every
 // protected path and every leading part of one starts with one of them.
-var protectedRoots = []string{".millennium", ".claude", ".pi"}
+var protectedRoots = []string{".millennium", ".claude", ".pi", ".git"}
 
 // mayNameProtected reports whether field may hold a protected path or a
 // leading part of one: only if it holds one of protectedRoots as written,

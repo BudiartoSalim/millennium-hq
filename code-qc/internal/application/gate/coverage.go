@@ -39,7 +39,9 @@ func (g *Tests) runSuites(ctx context.Context, in port.GateInput) (suiteResults,
 		}
 		results.coverage.Merge(result.Coverage)
 	}
-	return results, findings
+	// A build cache the go command cannot write blocks every Go suite with
+	// the same finding.
+	return results, dedupe(findings)
 }
 
 func (g *Tests) runSuite(ctx context.Context, suite suite) (*domain.Finding, port.TestResult) {
@@ -47,7 +49,23 @@ func (g *Tests) runSuite(ctx context.Context, suite suite) (*domain.Finding, por
 		return &domain.Finding{Rule: "tests-unconfigured", Message: fmt.Sprintf(
 			"component %s has %s code but no test recipe; add \"test\": {\"command\": [...], \"lcov\": \"...\"} to it", suite.component, suite.lang)}, port.TestResult{}
 	}
-	result, err := suite.run(ctx, g.runner)
+	if suite.kind != "go" {
+		return suiteOutcome(ctx, suite, g.runner)
+	}
+	if problem, ok := g.goCache.check(ctx); ok {
+		return &problem, port.TestResult{}
+	}
+	finding, result := suiteOutcome(ctx, suite, g.runner)
+	if finding != nil {
+		finding.Message = g.goCache.withHint(finding.Message)
+	}
+	return finding, result
+}
+
+// suiteOutcome runs a suite: the finding of a suite that could not run or
+// failed, or its result.
+func suiteOutcome(ctx context.Context, suite suite, runner port.TestRunner) (*domain.Finding, port.TestResult) {
+	result, err := suite.run(ctx, runner)
 	if err != nil {
 		return &domain.Finding{Rule: "tool-failed", Message: fmt.Sprintf("tests of %s: %v", suite.label(), err)}, port.TestResult{}
 	}

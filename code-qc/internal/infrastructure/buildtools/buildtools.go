@@ -45,11 +45,14 @@ type output struct {
 	exitCode       int
 }
 
-func (t *Tools) run(ctx context.Context, dir string, env []string, name string, args ...string) (output, error) {
+// run runs a tool from dir with the engine's environment, unchanged (a nil
+// cmd.Env is the process's own): the engine never sets, overrides or
+// appends a variable, so what the user set, a Go variable included,
+// reaches the tool as set. Options the engine needs go on the command line.
+func (t *Tools) run(ctx context.Context, dir string, name string, args ...string) (output, error) {
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = t.abs(dir)
-	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
 	out := output{stdout: stdout.String(), stderr: stderr.String()}
@@ -67,7 +70,7 @@ func (t *Tools) Gofmt(ctx context.Context, files []string) ([]string, error) {
 	for _, f := range files {
 		args = append(args, t.abs(f))
 	}
-	out, err := t.run(ctx, "", nil, "gofmt", args...)
+	out, err := t.run(ctx, "", "gofmt", args...)
 	if err != nil || out.exitCode != 0 {
 		return nil, toolFailure("gofmt", out, err)
 	}
@@ -79,9 +82,11 @@ func (t *Tools) Gofmt(ctx context.Context, files []string) ([]string, error) {
 }
 
 // GoVet runs go vet on the module in dir. Compile errors come back the same
-// way and are issues too.
+// way and are issues too. -mod=readonly on the command line, which takes
+// precedence over GOFLAGS, keeps it from changing go.mod while the user's
+// other GOFLAGS still apply.
 func (t *Tools) GoVet(ctx context.Context, dir string) ([]domain.LintIssue, error) {
-	out, err := t.run(ctx, dir, []string{"GOFLAGS=-mod=readonly"}, "go", "vet", "./...")
+	out, err := t.run(ctx, dir, "go", "vet", "-mod=readonly", "./...")
 	if err != nil {
 		return nil, toolFailure("go vet", out, err)
 	}
@@ -100,7 +105,7 @@ func (t *Tools) TypeCheck(ctx context.Context, dir string) ([]domain.LintIssue, 
 	if err != nil {
 		return nil, err
 	}
-	out, err := t.run(ctx, dir, nil, t.node, tsc, "--noEmit", "--pretty", "false", "-p", ".")
+	out, err := t.run(ctx, dir, t.node, tsc, "--noEmit", "--pretty", "false", "-p", ".")
 	if err != nil {
 		return nil, toolFailure("tsc", out, err)
 	}
@@ -119,7 +124,7 @@ func (t *Tools) TSConfig(ctx context.Context, dir string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, err := t.run(ctx, dir, nil, t.node, tsc, "--showConfig", "-p", ".")
+	out, err := t.run(ctx, dir, t.node, tsc, "--showConfig", "-p", ".")
 	if err != nil || out.exitCode != 0 {
 		return nil, toolFailure("tsc --showConfig", out, err)
 	}
@@ -132,7 +137,7 @@ func (t *Tools) Mypy(ctx context.Context, dir string, files []string) ([]domain.
 	for _, f := range files {
 		args = append(args, filepath.FromSlash(domain.Relative(f, dir)))
 	}
-	out, err := t.run(ctx, dir, nil, "mypy", args...)
+	out, err := t.run(ctx, dir, "mypy", args...)
 	if err != nil || out.exitCode > 1 {
 		return nil, toolFailure("mypy", out, err)
 	}
@@ -240,7 +245,7 @@ func atoi(s string) int {
 // GoEnv returns the settings that decide how the go command fetches and
 // verifies modules, for the module in dir.
 func (t *Tools) GoEnv(ctx context.Context, dir string) (map[string]string, error) {
-	out, err := t.run(ctx, dir, nil, "go", "env", "-json", "GOSUMDB", "GONOSUMDB", "GONOSUMCHECK", "GOINSECURE", "GOFLAGS")
+	out, err := t.run(ctx, dir, "go", "env", "-json", "GOSUMDB", "GONOSUMDB", "GONOSUMCHECK", "GOINSECURE", "GOFLAGS")
 	if err != nil || out.exitCode != 0 {
 		return nil, toolFailure("go env", out, err)
 	}
@@ -259,7 +264,7 @@ func (t *Tools) NpmAuditSignatures(ctx context.Context, dir string) error {
 	if info, err := os.Stat(filepath.Join(t.abs(dir), "node_modules")); err != nil || !info.IsDir() {
 		return nil
 	}
-	out, err := t.run(ctx, dir, nil, "npm", "audit", "signatures")
+	out, err := t.run(ctx, dir, "npm", "audit", "signatures")
 	if err != nil || out.exitCode != 0 {
 		return toolFailure("npm audit signatures", out, err)
 	}

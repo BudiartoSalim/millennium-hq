@@ -60,10 +60,10 @@ conventions.
 
 | Rule | Applies to | Denied |
 |---|---|---|
-| Protected paths | every agent, the main session included | writing `.millennium/` (the config, dependency approvals), `.claude/settings.json`, `.claude/settings.local.json`, and pi's `.pi/settings.json` and `.pi/extensions/` (a project extension runs inside pi and could switch millennium's off), wherever they lie |
+| Protected paths | every agent, the main session included | writing `.millennium/` (the config, dependency approvals), `.claude/settings.json`, `.claude/settings.local.json`, pi's `.pi/settings.json` and `.pi/extensions/` (a project extension runs inside pi and could switch millennium's off), and git's `.git/config` and `.git/hooks/` (they name programs git runs for you, outside any sandbox: `core.hooksPath`, `core.fsmonitor`, a `pre-commit` hook), wherever they lie |
 | Acceptance tests | the software-engineer agent | writing under `paths.acceptanceTests` (default `tests/acceptance`), in any worktree of the repository: the engineer cannot change the tests that judge its work |
 | Black-box testing | the qa-tester agent | reading code inside a component, and searching (Grep, Glob) inside a component or a directory that contains one, in any worktree of the repository; the acceptance tests, anything outside the components, and documents inside them (Markdown and text, JSON and YAML such as API descriptions, images, PDFs, README) stay readable by path |
-| Rule changes | every agent | running `millennium-code-qc config apply`, and shell commands that can write and name a protected path, or `.pi` or `.claude`, which hold protected paths, however it is spelled (`cp x '.claude'/settings.json`, `ln -s conf $'\x2epi'`, `D=.claude; tee $D/settings.json`, `echo 'ln -s conf .pi' \| sh`, `env -C .claude …`, `chmod 000 .claude`), unless the command provably only reads (`ls -la .claude 2>/dev/null`, `git diff -- .claude > /tmp/x`); see [What the hooks cannot do](#what-the-hooks-cannot-do) |
+| Rule changes | every agent | running `millennium-code-qc config apply`, and shell commands that can write and name a protected path, or `.pi`, `.claude` or `.git`, which hold protected paths, however it is spelled (`cp x '.claude'/settings.json`, `ln -s conf $'\x2epi'`, `D=.claude; tee $D/settings.json`, `echo 'ln -s conf .pi' \| sh`, `env -C .claude …`, `chmod 000 .claude`, `echo x > .git/hooks/x`, `rm -rf .git`), unless the command provably only reads (`ls -la .claude 2>/dev/null`, `git diff -- .claude > /tmp/x`); see [What the hooks cannot do](#what-the-hooks-cannot-do) |
 
 The guard checks every path a tool names twice: as written, and with its
 symlinks resolved in the longest part of the path that exists (a write may
@@ -105,13 +105,19 @@ leads through one blocks every write (see below).
 
 A protected path is protected wherever it lies: `.millennium` as any
 segment of a path, and `.claude/settings.json`, `.claude/settings.local.json`,
-`.pi/settings.json` and `.pi/extensions` as segments one after another
-anywhere in it. So an agent in an opted-in checkout writes the rules of no
-checkout: not those of the repository, of any of its worktrees (the main
-checkout, a linked worktree, one moved with plain `mv` that git no longer
-lists, or one whose path git cannot list clearly), nor of any other
-checkout on the machine. A directory of yours that merely has such a
-segment in its path is protected too.
+`.pi/settings.json`, `.pi/extensions`, `.git/config` and `.git/hooks` as
+segments one after another anywhere in it. So an agent in an opted-in
+checkout writes the rules of no checkout: not those of the repository, of
+any of its worktrees (the main checkout, a linked worktree, one moved with
+plain `mv` that git no longer lists, or one whose path git cannot list
+clearly), nor of any other checkout on the machine. A directory of yours
+that merely has such a segment in its path is protected too. Git's config
+and hooks are those of the common git directory that every worktree of a
+checkout shares (`<main checkout>/.git`), so an agent in a linked worktree
+cannot write them either. The rest of the git directory
+(`.git/info/exclude`, `.git/worktrees/`) is not protected, nor is a git
+directory that is not named `.git`: a bare repository (`repo.git`), or one
+placed elsewhere with `--separate-git-dir`.
 
 Each segment is read as Windows opens it, on every OS: Windows strips a
 name's trailing dots and spaces, and opens `name:stream` (`::$DATA`
@@ -227,7 +233,12 @@ it, because the protected paths are unknown; reads stay allowed.
   `.git/hooks` and its own settings. The match is coarse on purpose, a
   floor with one way out:
   - **The floor.** A command that can write and names a protected path,
-    or `.pi` or `.claude`, is denied. It can write when a write-like word
+    or `.pi`, `.claude` or `.git`, is denied. The refusal names the path,
+    says that a command naming it must be provably read-only, and says how
+    to go on: run the part that names the path as its own command, made
+    only of read-only commands (see the way out below) with no `$`, no `<`
+    or `>` and no redirection to a file, and run the rest separately. It
+    can write when a write-like word
     appears anywhere in it: a redirection (`>`), `tee`, `sed -i` or
     `--in-place`, `perl -i`, `awk -i inplace`, `mv`, `cp`, `rm`, `ln`,
     `chmod`, `truncate`, `install`, `dd`, `unlink`, `link`, `rsync`,
@@ -238,8 +249,8 @@ it, because the protected paths are unknown; reads stay allowed.
     `--config-env`, `--exec-path`), since any git command can then be an
     alias. It names one when a word, or a part of one between white
     space, quotes, operators, `=`, `$`, `{` and `}`, is a protected path or
-    ends in `.pi` or `.claude` (`sub/.pi`, `~/.claude/`, `D=.claude`,
-    `"$(echo .pi)"`), read as written and as the shell reads it: quotes
+    ends in `.pi`, `.claude` or `.git` (`sub/.pi`, `~/.claude/`,
+    `D=.claude`, `"$(echo .pi)"`, `--exclude=.git`), read as written and as the shell reads it: quotes
     removed, a backslash-newline joining what it splits (`.p\⏎i`), `$'…'`
     strings decoded (`$'\x2epi'`), redirection targets included. Every
     word that holds shell syntax is read as a script as well, whatever
@@ -390,7 +401,7 @@ it, because the protected paths are unknown; reads stay allowed.
       write a file;
     - `cd` or `pushd` with exactly one directory, written as an absolute
       path, `.`, `..`, or starting with `./` or `../`, that is not and
-      does not lie in a protected path, `.pi` or `.claude`
+      does not lie in a protected path, `.pi`, `.claude` or `.git`
       (`cd ./sub`). With no directory, `~`, `-` or a bare name, the shell
       goes where `HOME`, `OLDPWD` or `CDPATH` say. `popd` is never
       read-only.
@@ -400,7 +411,7 @@ it, because the protected paths are unknown; reads stay allowed.
     may expand into an option. Every redirection must duplicate or close
     a file descriptor (`2>&1`) or write to a path, without glob or brace
     and not starting with `!` (zsh's `>!`), that is not and does not lie
-    in a protected path, `.pi` or `.claude` (`/dev/null`,
+    in a protected path, `.pi`, `.claude` or `.git` (`/dev/null`,
     `/tmp/out.txt`). Anything else (`eval`, a shell, `xargs`, `sudo`, a
     variable assignment, a shell keyword such as `for` or `if`) is not
     read-only. So `ls -la .claude 2>/dev/null`,
@@ -435,7 +446,10 @@ it, because the protected paths are unknown; reads stay allowed.
     `echo {} > ../../settings.json` writes `.claude/settings.json`;
     Claude Code's OS sandbox covers this, pi has none); a function,
     alias or program on `PATH` that the user's shell setup puts in place
-    of a listed one; and writers not listed above (`sort -o`,
+    of a listed one; git commands that write git's config or hooks
+    without naming them (`git config core.hooksPath x`,
+    `git config --local core.fsmonitor x`; Claude Code's sandbox protects
+    both, pi has none); and writers not listed above (`sort -o`,
     `curl -o`).
 - **A Stop hook that cannot run does not block.** Claude Code cannot send an
   agent back to repair a hook that will not start. If the engine is missing,

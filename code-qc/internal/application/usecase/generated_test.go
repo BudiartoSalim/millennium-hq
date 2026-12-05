@@ -63,6 +63,15 @@ func (markerRunner) Command(context.Context, string, domain.TestRecipe) (port.Te
 	return port.TestResult{}, errors.New("no recipe here")
 }
 
+// markerGoEnv has a build cache the go command can write.
+type markerGoEnv struct{}
+
+func (markerGoEnv) GoCaches(context.Context) (domain.GoCaches, error) {
+	return domain.GoCaches{Build: "/cache/go-build"}, nil
+}
+
+func (markerGoEnv) ProbeWritable(string) error { return nil }
+
 // markerFinder knows one module, at svc.
 type markerFinder struct{}
 
@@ -129,7 +138,7 @@ func runMarkerChange(t *testing.T, exclude []string) domain.Report {
 	cfg.Packs = domain.Catalog{"clean-architecture": pack}
 	analyzers := map[domain.Language]port.Analyzer{domain.LanguageGo: markerAnalyzer{}}
 	gates := []port.Gate{
-		gate.NewTests(analyzers, markerSource{}, markerRunner{}, markerFinder{}, markerSources{}),
+		gate.NewTests(analyzers, markerSource{}, markerRunner{}, markerFinder{}, markerSources{}, gate.NewGoCache(markerGoEnv{})),
 		gate.NewStructure(analyzers, markerSource{}),
 	}
 	repo := &fakeRepo{changes: []domain.ChangedFile{{Path: generatedFile, Kind: domain.ChangeModified}}}

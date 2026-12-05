@@ -52,10 +52,18 @@ func guardShell(_ Config, call ToolCall) GuardDecision {
 		return deny("only the user runs `millennium-code-qc config apply`; write a proposal instead and ask them to apply it")
 	}
 	if protected, ok := protectedInCommand(command); ok && !provablyReadOnly(command) {
-		return deny("this command looks like it changes %s, which no agent may change", protected)
+		return deny(shellRefusal, protected)
 	}
 	return GuardDecision{}
 }
+
+// shellRefusal is the shell guard's refusal of a command that names a
+// protected path, %[1]s. Agents, smaller models included, act on it at
+// once, so it says in a few words how to go on: the floor is not narrowed
+// (see shellFloor), but a read-only part split off passes it.
+const shellRefusal = "a command that names %[1]s must be provably read-only, and this one is not, so it counts as one that changes %[1]s, which no agent may do. " +
+	"Run the part that names %[1]s as its own command, made only of read-only commands (ls, cat, head, grep, find, git log, git diff, git show and the like), " +
+	"with no `$`, no `<` or `>` and no redirection to a file; run the rest separately"
 
 // protectedInCommand is the protected path a shell command looks like it
 // changes, without regard to case: what the matcher finds (see

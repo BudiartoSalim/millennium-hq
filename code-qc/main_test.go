@@ -330,6 +330,46 @@ func TestHookProtectsLocationsReachedThroughASymlink(t *testing.T) {
 	})
 }
 
+// git's config and hooks are protected as the other protected paths are:
+// named in any case, through a symlink, as a location that is itself a
+// symlink, and in the common git directory that a linked worktree shares,
+// from inside that worktree; by Edit and Write and through the shell
+// guard's floor. The rest of the git directory stays writable.
+func TestHookProtectsGitConfigAndHooks(t *testing.T) {
+	root, other, _ := optedInRepo(t)
+	hooks := filepath.Join(root, ".git", "hooks")
+	bash := func(cwd, command string) map[string]any {
+		return map[string]any{"hook_event_name": "PreToolUse", "cwd": cwd, "tool_name": "Bash", "tool_input": map[string]any{"command": command}}
+	}
+	engineer := "millennium:software-engineer"
+	assertHookCases(t, []hookCase{
+		{name: "a hook", event: toolEvent(root, "Write", "", filepath.Join(hooks, "pre-commit")), want: denied},
+		{name: "a hook, in another case", event: toolEvent(root, "Edit", "", filepath.Join(root, ".GIT", "Hooks", "x")), want: denied},
+		{name: "the config", event: toolEvent(root, "Edit", engineer, filepath.Join(root, ".git", "config")), want: denied},
+		{name: "the common directory's hooks from inside a worktree", event: toolEvent(other, "Write", engineer, filepath.Join(hooks, "post-checkout")), want: denied},
+		{name: "the common directory's config from inside a worktree", event: toolEvent(other, "Edit", "", filepath.Join(root, ".git", "config")), want: denied},
+		{name: "the shell writes a hook", event: bash(root, "echo x > .git/hooks/x"), want: denied},
+		{name: "the shell writes a hook from inside a worktree", event: bash(other, "chmod +x ../../../.git/hooks/pre-commit"), want: denied},
+		{name: "another file of the git directory", event: toolEvent(root, "Write", "", filepath.Join(root, ".git", "info", "exclude"))},
+		{name: "code in the worktree", event: toolEvent(other, "Write", engineer, filepath.Join(other, "main.go"))},
+	})
+	if runtime.GOOS == "windows" {
+		return // creating symlinks on Windows needs a privilege tests do not have
+	}
+	if err := os.Symlink(hooks, filepath.Join(root, "hooklink")); err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(root, "githooks")
+	if err := errors.Join(os.Rename(hooks, moved), os.Symlink(moved, hooks)); err != nil {
+		t.Fatal(err)
+	}
+	assertHookCases(t, []hookCase{
+		{name: "a symlink into the hooks", event: toolEvent(root, "Write", "", filepath.Join(root, "hooklink", "pre-commit")), want: denied},
+		{name: "hooks that are a symlink, by their real path", event: toolEvent(root, "Write", "", filepath.Join(moved, "pre-commit")), want: denied},
+		{name: "the same, from inside a worktree", event: toolEvent(other, "Write", engineer, filepath.Join(moved, "pre-push")), want: denied},
+	})
+}
+
 // A protected location that leads nowhere blocks nothing: a dangling
 // symlink, such as a committed relative link that dangles in a worktree, is
 // followed as it reads, and what it would lead to is protected; a location

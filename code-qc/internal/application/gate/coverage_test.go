@@ -35,7 +35,7 @@ func runForeignGate(t *testing.T, results map[string]port.TestResult, foreign *f
 		changed[f.Path] = domain.AllLines()
 	}
 	source := &fakeSource{working: working, changed: changed}
-	g := NewTests(analyzers, source, &fakeRunner{results: results}, fakeFinder{"svc": "go.mod"}, foreign)
+	g := NewTests(analyzers, source, &fakeRunner{results: results}, fakeFinder{"svc": "go.mod"}, foreign, writableGoCache())
 	findings, err := g.Run(t.Context(), port.GateInput{Config: testsConfig(t), Changes: domain.ChangeSet{Base: "tree", Files: files}, Tier: domain.TierFull})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
