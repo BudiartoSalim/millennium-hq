@@ -134,6 +134,66 @@ func TestGuardMatchesProtectedPathsAnywhere(t *testing.T) {
 	}
 }
 
+// git's config and hooks name programs git runs for the user, outside any
+// sandbox, so no agent writes them: by Edit or Write, named or through a
+// symlink, in any case, in a checkout or in the common git directory its
+// worktrees share; or by a shell command the floor reads as changing them.
+// What else lies in .git, and names that only look like it, stay writable.
+func TestGuardProtectsGitConfigAndHooks(t *testing.T) {
+	cfg := guardConfig(t)
+	tests := []struct {
+		name string
+		call ToolCall
+		want string // "" means allowed
+	}{
+		{"a hook", ToolCall{Tool: "Write", Targets: []string{"/repo/.git/hooks/pre-commit"}}, ".git/hooks is protected"},
+		{"a hook, in another case", ToolCall{Tool: "Edit", Targets: []string{"/repo/.GIT/Hooks/x"}}, ".git/hooks is protected"},
+		{"the hooks directory as Win32 opens it", ToolCall{Tool: "Write", Targets: []string{"C:/repo/.git/hooks./x"}}, ".git/hooks is protected"},
+		{"the config", ToolCall{Tool: "Edit", Targets: []string{"/repo/.git/config"}}, ".git/config is protected"},
+		{"the config, by the engineer", ToolCall{Tool: "MultiEdit", Role: RoleSoftwareEngineer, Targets: []string{"/repo/.Git/CONFIG"}}, ".git/config is protected"},
+		{"a symlink into the hooks", ToolCall{Tool: "Write", Targets: []string{"/repo/docs/link", "/repo/.git/hooks/post-checkout"}}, ".git/hooks is protected"},
+		{"the common directory's hooks from a worktree", ToolCall{Tool: "Write", Targets: []string{"/repo/.git/hooks/pre-push"}, Paths: []string{".git/hooks/pre-push"}}, ".git/hooks is protected"},
+		{"the common directory's config from a worktree elsewhere", ToolCall{Tool: "NotebookEdit", Targets: []string{"/home/u/main/.git/config"}}, ".git/config is protected"},
+		{"the shell writes a hook", ToolCall{Tool: "Bash", Command: "echo x > .git/hooks/x"}, "changes .git/hooks"},
+		{"the shell edits the config", ToolCall{Tool: "Bash", Command: "sed -i s/a/b/ .git/config"}, "changes .git/config"},
+		{"the shell replaces the git directory", ToolCall{Tool: "Bash", Command: "rm -rf .git"}, "changes .git"},
+		{"another file of the git directory", ToolCall{Tool: "Write", Targets: []string{"/repo/.git/info/exclude"}}, ""},
+		{"a worktree's own git directory", ToolCall{Tool: "Write", Targets: []string{"/repo/.git/worktrees/a/HEAD"}}, ""},
+		{"names that only look like it", ToolCall{Tool: "Write", Targets: []string{"/repo/.github/hooks/x", "/repo/.gitconfig", "/repo/x.git/config", "/repo/.git/configs"}}, ""},
+		{"the shell reads the config", ToolCall{Tool: "Bash", Command: "cat .git/config"}, ""},
+		{"the shell lists the hooks", ToolCall{Tool: "Bash", Command: "ls -la .git/hooks 2>/dev/null"}, ""},
+		{"the shell reads the log", ToolCall{Tool: "Bash", Command: "git log --oneline -n5 > /tmp/log.txt"}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assertGuard(t, cfg, tt.call, tt.want)
+		})
+	}
+}
+
+// The shell guard's refusal names the path, says the command must be
+// provably read-only, and says how to go on: split off the part that names
+// the path, made of read-only commands with no `$`, `<`, `>` or
+// redirection to a file.
+func TestShellRefusalSaysHowToGoOn(t *testing.T) {
+	cfg := guardConfig(t)
+	for command, protected := range map[string]string{
+		`ls .millennium 2>"$TMPDIR/err"`:                 ".millennium",
+		"cat .claude/settings.json > $TMPDIR/copy.json":  ".claude/settings.json",
+		"ls .git/hooks; go test ./... > $TMPDIR/out.txt": ".git/hooks",
+	} {
+		got := Guard(cfg, ToolCall{Tool: "Bash", Command: command})
+		for _, want := range []string{
+			"names " + protected, "must be provably read-only", "as its own command", "ls, cat, head, grep, find, git log, git diff, git show",
+			"no `$`", "no `<` or `>`", "no redirection to a file", "run the rest separately",
+		} {
+			if !got.Deny || !strings.Contains(got.Reason, want) {
+				t.Errorf("%q: decision %+v, want a denial saying %q", command, got, want)
+			}
+		}
+	}
+}
+
 // A path that ends with a leading part of a protected path stands where
 // the directory holding protected paths lies; in git it can only be a file
 // or a symlink there.
@@ -141,6 +201,11 @@ func TestProtectedLeadIn(t *testing.T) {
 	tests := []struct{ p, want string }{
 		{".pi", ".pi"},
 		{".claude", ".claude"},
+		{".git", ".git"},
+		{"sub/.GIT.", ".git"},
+		{"repo.git", ""},
+		{".github", ""},
+		{".git/info", ""},
 		{"sub/.Pi", ".pi"},
 		{"pkg/.CLAUDE.", ".claude"},
 		{"C:/repo/.pi::$DATA", ".pi"},
@@ -281,7 +346,9 @@ func TestGuardShellStillDeniesReplacingWhatHoldsProtectedPaths(t *testing.T) {
 		{"git checkout other -- .pi", "changes .pi"},
 		{"git restore --source=HEAD~3 .claude", "changes .claude"},
 		{"git restore --source=HEAD~3 .pi", "changes .pi"},
-		{"git -C sub --git-dir x/.git rm -r --cached .claude", "changes .claude"},
+		// Denied as before; since `.git` is a leading part of a protected
+		// path, the option value before `.claude` is the one named.
+		{"git -C sub --git-dir x/.git rm -r --cached .claude", "changes .git"},
 		// No write-like token matches `git -C sub checkout`.
 		{"git -C sub checkout main -- '.claude'/settings.json", "changes .claude/settings.json"},
 		{"git checkout -b feature", ""},

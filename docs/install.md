@@ -114,6 +114,25 @@ is what stops a command from writing a protected path, so keep it enabled and
 do not approve unsandboxed retries. See
 [Hooks: Recommended settings](hooks.md#recommended-settings).
 
+**Go caches in the sandbox.** The sandbox keeps your home directory
+read-only, so the go command cannot write its default build cache
+(`~/.cache/go-build`, `~/Library/Caches/go-build` on macOS), module cache or
+`GOPATH`. Before it runs a Go tool, the engine checks that the build cache
+`go env GOCACHE` reports can be written, and blocks with a `go-cache`
+finding when it cannot (see [Checks](checks.md#go-caches)). Point the caches
+at the session's temporary directory, in the shell the agents use:
+
+```
+export GOCACHE="$TMPDIR/go-cache" GOMODCACHE="$TMPDIR/go-mod" GOPATH="$TMPDIR/go"
+```
+
+The engine prints this line; it never sets a Go variable itself, so what
+you set, `go env -w` included, is what the go command uses. A cache under
+the session's `TMPDIR` is shared with every agent of that session, each
+engineer's worktree included: they reuse each other's builds and
+downloads, and any of them can write what the others then build with.
+Hooks run outside the sandbox, with your own environment and caches.
+
 ### Update and remove
 
 Update the marketplace (`/plugin marketplace update millennium-hq`), then

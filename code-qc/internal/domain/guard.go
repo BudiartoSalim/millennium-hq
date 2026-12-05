@@ -162,9 +162,13 @@ func readTools() []string { return []string{"Read", "Grep", "Glob"} }
 // ProtectedPaths are what no agent may write: the rules it is checked
 // against, and the settings and code that load the checks: Claude Code's
 // project settings, and pi's project settings and extensions (a project
-// extension runs inside pi and could switch millennium's off).
+// extension runs inside pi and could switch millennium's off); and git's
+// config and hooks, which name programs git runs for the user, outside any
+// sandbox (`core.hooksPath`, `core.fsmonitor`, a `pre-commit` hook). Matched
+// anywhere in a path, `.git/config` and `.git/hooks` include those of the
+// common git directory every worktree of a checkout shares.
 func ProtectedPaths() []string {
-	return []string{".millennium", ".claude/settings.json", ".claude/settings.local.json", ".pi/settings.json", ".pi/extensions"}
+	return []string{".millennium", ".claude/settings.json", ".claude/settings.local.json", ".pi/settings.json", ".pi/extensions", ".git/config", ".git/hooks"}
 }
 
 // Guard decides a tool call: no agent may write protected paths or apply a
@@ -192,7 +196,7 @@ func Guard(cfg Config, call ToolCall) GuardDecision {
 func guardProtected(_ Config, call ToolCall) GuardDecision {
 	for _, p := range slices.Concat(call.Targets, call.Paths) {
 		if protected, ok := ProtectedPathIn(p); ok {
-			return deny("%s is protected: agents never change the rules they are checked against; the user changes them with `millennium-code-qc config apply`", protected)
+			return deny("%s is protected: no agent changes the rules it is checked against, nor the settings, extensions, git config and hooks that decide what runs; the user changes them (the rules through a proposal they apply with `millennium-code-qc config apply`)", protected)
 		}
 	}
 	return GuardDecision{}

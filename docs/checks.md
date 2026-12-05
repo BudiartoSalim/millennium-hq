@@ -186,10 +186,42 @@ Runs each language's own tools on the modules and projects a change touches.
 | `tsconfig-weakened` | The effective tsconfig, with `extends` resolved by `tsc --showConfig`, does not set `"strict": true`, or switches an option of the strict family (`strictNullChecks`, `noImplicitAny`, ...) back off. | Restore strict mode. |
 | `tsconfig-missing` | A TypeScript file has no `tsconfig.json` at or above it inside its component. | Add one. |
 | `tool-failed` | A tool could not run or failed without output the engine can read. | The message carries the tool's own output. |
+| `go-cache` | The go command cannot write the build cache it would use, so no Go tool ran (see [Go caches](#go-caches)). | Run the line the message gives, then run the gate again. |
 
 TypeScript is checked with the project's own compiler from its `node_modules`,
 or a parent's in a workspace that hoists it; `go vet` runs with
-`GOFLAGS=-mod=readonly`, so it cannot change `go.mod`.
+`-mod=readonly` on its command line, which wins over `GOFLAGS`, so it cannot
+change `go.mod`, while the rest of your `GOFLAGS` (build tags, for one)
+applies.
+
+### Go caches
+
+Before the first Go tool of a run (`gofmt` and `go vet` here, `go test` in
+the `tests` gate), the engine asks the go command where its build cache is,
+with `go env GOCACHE`, so a `go env -w` setting counts, and tries to write
+there: it creates and removes a file of a random name in that directory, or
+in its nearest parent that exists. It does this once per run, and only when
+a Go tool is about to run. When the write fails, no Go tool runs, and the
+gate blocks with `go-cache`: the message names `GOCACHE`, its location and
+why it cannot be written, and gives the line that fixes it for the session:
+
+```
+export GOCACHE="$TMPDIR/go-cache" GOMODCACHE="$TMPDIR/go-mod" GOPATH="$TMPDIR/go"
+```
+
+This is what happens in Claude Code's sandbox, whose home directory is
+read-only; run the line in the shell the agents use (see
+[Installation: Go caches in the sandbox](install.md#keep-the-sandbox-on)).
+A cache under the session's `TMPDIR` is shared with every agent of that
+session. When `go env` itself fails, the gate blocks with `tool-failed`
+and go env's error. When a Go tool fails and its output names the module
+cache, `GOPATH` or the build cache as unwritable (permission denied, a
+read-only file system, an operation not permitted, access denied), as when
+a module or a toolchain must be downloaded, the finding gives the same
+line.
+
+The engine never sets, overrides or appends a Go variable: every Go tool
+runs with exactly the environment you gave the engine.
 
 ## `tests`
 
@@ -242,13 +274,14 @@ whenever the analysis of a version fails.
 | `line-directive` | both | A changed Go file in a tested layer, test files included, holds a `//line` or `/*line` directive, touched or not. The directive moves the positions the coverage profile reports, so the changed lines below it would never be reported as untested. | Remove it. A generated file that needs it (goyacc output, for one) is declared with [`exclude`](configuration.md#generated-code), or kept outside the tested layers. |
 | `foreign-coverage` | full | Another Go file in the same directory as changed logic, whatever it is (an excluded or generated file, a test file, a file no build includes), holds a `//line` or `/*line` directive that names the changed file, such as `//line real.go:5` beside `real.go`. Go's cover counts the code after such a directive as the named file's: it keeps only the base name of the file the directive names and puts it in the directive's own directory. Code that ran there would pass for untested lines of the changed file, so coverage of a file in a tested layer may come only from that file. This holds whatever ran the suite, `go test` or a component's own [recipe](configuration.md#test-recipes) around it. Only the directories of changed logic are read, and only once its suite passed. What `go build` never reads lends nothing: a name starting with `_` or `.`, and a directory, through a symlink too. | Remove the directive, or make it name no file of that directory. |
 | `tests-unconfigured` | full | A TypeScript component has no test recipe, so its tests cannot be run. | Add `"test"` to the component (see [Configuration](configuration.md#test-recipes)). |
+| `go-cache` | full | The go command cannot write the build cache it would use, so no Go suite ran (see [Go caches](#go-caches)); one finding for all of them. A component's own recipe is the user's command and is not checked. | Run the line the message gives, then run the gate again. |
 | `tool-failed` | full | A suite could not run at all; or the coverage report gives a line that changed logic does not have (see below); or a `.go` file beside changed Go logic cannot be read for its line directives (not a regular file, such as a FIFO or a dangling symlink, or larger than 64 MiB), so what it lends is unknown. That blocks the changed logic of that directory only. | The message says why. For an unreadable `.go` file: remove it, split it, or give it a name `go build` ignores (one starting with `_`). |
 
 How each language's suite runs:
 
 | Language | Runner | Coverage |
 |---|---|---|
-| Go | `go test -count=1 -coverpkg=./... ./...` per touched module | the coverage profile |
+| Go | `go test -mod=readonly -count=1 -coverpkg=./... ./...` per touched module, once the build cache is known to be writable (see [Go caches](#go-caches)) | the coverage profile |
 | Python | `unittest` discovery from the component root (`tests/` when present), through a helper | `sys.monitoring` on Python 3.12+, coverage.py below |
 | TypeScript, or any component with a `test` recipe | the recipe's command | the lcov report it writes |
 

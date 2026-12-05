@@ -44,14 +44,16 @@ func New(root string, python []string) *Runner { return &Runner{root: root, pyth
 
 // GoTest runs `go test -cover` for every package of the module in dir.
 // -coverpkg=./... counts a line as covered when any test of the module runs
-// it, not only the tests of its own package.
+// it, not only the tests of its own package. -mod=readonly on the command
+// line, which takes precedence over GOFLAGS, keeps it from changing go.mod
+// while the user's other GOFLAGS still apply.
 func (r *Runner) GoTest(ctx context.Context, dir string) (port.TestResult, error) {
 	profile, cleanup, err := tempFile("cover-*.out")
 	if err != nil {
 		return port.TestResult{}, err
 	}
 	defer cleanup()
-	out, code, err := r.exec(ctx, dir, []string{"GOFLAGS=-mod=readonly"}, "go", "test", "-count=1", "-covermode=set", "-coverpkg=./...", "-coverprofile="+profile, "./...")
+	out, code, err := r.exec(ctx, dir, "go", "test", "-mod=readonly", "-count=1", "-covermode=set", "-coverpkg=./...", "-coverprofile="+profile, "./...")
 	if err != nil {
 		return port.TestResult{}, err
 	}
@@ -86,7 +88,7 @@ func (r *Runner) PythonTest(ctx context.Context, dir string) (port.TestResult, e
 	}
 	defer cleanup()
 	args := append(append([]string{}, r.python[1:]...), "-I", "-c", pythonRunner, r.abs(dir), report)
-	out, _, err := r.exec(ctx, dir, nil, r.python[0], args...)
+	out, _, err := r.exec(ctx, dir, r.python[0], args...)
 	if err != nil {
 		return port.TestResult{}, err
 	}
@@ -104,7 +106,7 @@ func (r *Runner) Command(ctx context.Context, dir string, recipe domain.TestReci
 	if err := os.Remove(lcov); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return port.TestResult{}, fmt.Errorf("remove the old coverage report: %w", err)
 	}
-	out, code, err := r.exec(ctx, dir, nil, recipe.Command[0], recipe.Command[1:]...)
+	out, code, err := r.exec(ctx, dir, recipe.Command[0], recipe.Command[1:]...)
 	if err != nil {
 		return port.TestResult{}, err
 	}
@@ -120,13 +122,17 @@ func (r *Runner) Command(ctx context.Context, dir string, recipe domain.TestReci
 	return result, err
 }
 
-func (r *Runner) exec(ctx context.Context, dir string, env []string, name string, args ...string) (string, int, error) {
+// exec runs a suite's command from dir with the engine's environment,
+// unchanged (a nil cmd.Env is the process's own): the engine never sets,
+// overrides or appends a variable, so what the user set, a Go variable
+// included, reaches the command as set. Options the engine needs go on the
+// command line.
+func (r *Runner) exec(ctx context.Context, dir string, name string, args ...string) (string, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, suiteTimeout)
 	defer cancel()
 	var output bytes.Buffer
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = r.abs(dir)
-	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdout, cmd.Stderr = &output, &output
 	err := cmd.Run()
 	var exitErr *exec.ExitError
@@ -305,6 +311,9 @@ func coverageFor(coverage domain.Coverage, root, dir, source string) domain.File
 	return coverage[key]
 }
 
+// goSummary names what failed: the failing tests and packages, panics, and
+// the go command's own errors (`go: …`), which say why a package's setup
+// failed, such as a module cache it cannot write.
 func goSummary(out string, code int) string {
 	if code == 0 {
 		return "all tests passed"
@@ -312,7 +321,7 @@ func goSummary(out string, code int) string {
 	var failing []string
 	for _, line := range strings.Split(out, "\n") {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "--- FAIL") || strings.HasPrefix(trimmed, "FAIL") || strings.HasPrefix(trimmed, "panic:") {
+		if strings.HasPrefix(trimmed, "--- FAIL") || strings.HasPrefix(trimmed, "FAIL") || strings.HasPrefix(trimmed, "panic:") || strings.HasPrefix(trimmed, "go: ") {
 			failing = append(failing, trimmed)
 		}
 	}

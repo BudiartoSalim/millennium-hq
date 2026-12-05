@@ -98,7 +98,7 @@ func buildConfig(t *testing.T, mypy bool) domain.Config {
 func runBuild(t *testing.T, cfg domain.Config, tools *fakeBuildTools, files ...domain.ChangedFile) []domain.Finding {
 	t.Helper()
 	finder := fakeFinder{"services/game/api": "go.mod", "web": "tsconfig.json"}
-	findings, err := NewBuild(tools, finder).Run(t.Context(), port.GateInput{Config: cfg, Changes: domain.ChangeSet{Files: files}})
+	findings, err := NewBuild(tools, finder, writableGoCache()).Run(t.Context(), port.GateInput{Config: cfg, Changes: domain.ChangeSet{Files: files}})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
