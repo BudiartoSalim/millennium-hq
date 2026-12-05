@@ -3,6 +3,129 @@
 User-facing changes to millennium and its engine, `millennium-code-qc`.
 Releases of the engine are tagged `code-qc/vX.Y.Z` (see docs/releasing.md).
 
+## Unreleased
+
+From two field reports on 0.4.0. Aimed at good results when every role, the
+lead included, runs on a smaller model, at fewer agent runs and less context
+per run, and at the blockers that were not safeguards. The spec is
+`docs/specs/small-model-quality-and-tokens.md`; its decisions and evidence
+are in `docs/specs/small-model-quality-and-tokens.decisions.md`.
+
+### Breaking
+
+- **`security-engineer` is replaced by three agents**, each preloading only
+  what its mode needs: `threat-modeler` (threat-model), `security-reviewer`
+  (review-protocol, security-review; no web tools) and
+  `security-researcher` (review-protocol, security-research). Anything that
+  starts `security-engineer` by name (your own instructions, a pi call to
+  `millennium_agent`) must name one of them instead; pi refuses
+  `security-engineer` as an unknown agent.
+- **The performance reviewer runs in its own worktree, without Edit or
+  Write.** It writes benchmarks and measurement scripts through the shell,
+  in that worktree only, never as part of the change, and reports each
+  number with the command that produced it. The lead never merges its
+  branch.
+- **`.git/config` and `.git/hooks` are protected paths.** No agent may write
+  them through Edit, Write or the shell guard, matched like the other
+  protected paths (anywhere in the path, any case, as named and resolved),
+  the common git directory that worktrees share included. An agent that
+  installed git hooks or set git config by writing these files must leave
+  that to you.
+
+### Agents and skills
+
+- **Risk tiers.** The spec's Risk section carries `Tier: low` or
+  `Tier: standard`, proposed by the lead and confirmed by you. `low` is for
+  a change only trusted users reach (one user, a LAN or the local machine)
+  that handles no secrets but its own credentials, no money and no other
+  people's data, cannot lose data you cannot recreate, and names no scale
+  beyond one client. In `low`, the qa-tester runs the acceptance tests
+  without exploratory testing, and tests cover the criteria, the security
+  requirements and the error paths a trusted client can reach. Unit tests,
+  coverage, the threat model and the security review are the same in both
+  tiers.
+- **The performance reviewer runs only when its triggers hold**, in both
+  tiers: constraints that name a size or budget, or a diff that changes a
+  named hot path, data access, a loop over outside data, or concurrency.
+- **The lead runs the smoke check itself**: the acceptance tests, then the
+  software's start command and main path, as `tests/acceptance/README.md`
+  describes. qa-tester keeps its smoke mode for direct use.
+- **Fixes are batched**: one engineer per owning area takes every fix
+  finding for that area. Only fixes of medium or higher findings, or fixes
+  that rewrite a significant part of the change, get a fresh reviewer; the
+  lead checks the rest against the gates, the tests and the diff.
+- **The decision log leaves the spec.** Your decisions, the research
+  evidence and the decision log live in `<spec dir>/<slug>.decisions.md`.
+  Reviewers get the spec and are told not to open `*.decisions.md`.
+- **Planning.** A criterion that rests on an experiment quotes the measured
+  output word for word and links its evidence; an engineer who finds a
+  criterion that does not match its evidence reports it instead of building
+  either version. Specs gain a Re-checks section (project checks a kind of
+  change triggers), which work packages and fix packages carry and the lead
+  runs before merging. Packages name their exclusive resources (an outside
+  service, device or port only one may use at a time) and those run in
+  sequence; when the session's model serves one request at a time, the lead
+  starts one agent at a time. When the change serves a client, solution
+  design asks which protocols and integration points the client already
+  supports, so the options can avoid custom client work.
+- **Run hygiene.**
+  - Preflight fetches the default branch's remote and asks you before
+    branching from a local branch that is behind.
+  - After you apply a proposal, the lead commits it on the feature branch in
+    its own commit, staging and committing in separate commands so the
+    shell guard lets them through.
+  - A stopped agent (a usage limit, an error) is resumed, not replaced, and
+    its worktree is checked before integration.
+  - After the review panel, the lead checks that its checkout and `HEAD` are
+    unchanged; any difference blocks.
+  - A worktree or branch the lead cannot remove (the sandbox makes
+    `.git/worktrees` read-only, or the harness holds a lock) is recorded,
+    and the summary ends with the commands to remove them, each name
+    single-quoted; a name with unexpected characters is reported instead.
+  - What could not be run is a checklist: the check, the environment it
+    needs, the command to run, and the decision that depends on it.
+
+### Fixed
+
+- **An unwritable Go build cache blocks with a fix, not a puzzle.** Before
+  running a Go tool, the engine checks that the cache `go env GOCACHE`
+  reports (a `go env -w` setting included) can be written. When it cannot,
+  the finding names `GOCACHE` and its location and gives the line to run:
+  `export GOCACHE="$TMPDIR/go-cache" GOMODCACHE="$TMPDIR/go-mod"
+  GOPATH="$TMPDIR/go"`. A Go tool that fails on an unwritable module cache
+  or `GOPATH` gets the same line. The engine never sets or changes a Go
+  environment variable. See docs/install.md (the sandbox) and
+  docs/checks.md.
+
+### Changed
+
+- **The shell guard's refusals say how to proceed.** A refused command that
+  names a protected path is told which path, that the command must be
+  provably read-only, and to run the part that names the path on its own,
+  made only of read-only commands with no `$`, `<`, `>` or redirection, and
+  the rest separately. What the guard allows and denies is unchanged apart
+  from `.git/config` and `.git/hooks`.
+
+### Added
+
+- **An eval harness, `evals/`.** `node evals/src/main.ts --endpoint URL
+  --model NAME` runs each role's cases against an OpenAI-compatible
+  endpoint, one request at a time, and reports each case's pass rate per
+  check (text, or JSON with `--format json`). The system prompt is built
+  from the agent file and its skills as pi builds it. Checks read only the
+  reply's content; a reasoning field is measured, never scored. Cases cover
+  every role. The harness never runs or writes model output, caps replies
+  at 1 MiB, times requests out after 300 s, takes its key only from
+  `MILLENNIUM_EVAL_API_KEY` and strips terminal controls from what it
+  prints. See docs/evals.md.
+- **An end-to-end pilot**, `evals/pilot/`: a fixture project and a request
+  for running `/skill:tech-lead` in pi on your own model, with the steps and
+  what to bring back in docs/evals.md.
+- **pi**: `millennium_agent` starts the three security agents and gives the
+  performance reviewer its own worktree without edit or write tools.
+  docs/pi.md notes that pi agents, having no sandbox, can write your real
+  Go caches.
+
 ## 0.4.0
 
 From the field feedback of a `/millennium:tech-lead` run on 0.3.1. The spec
