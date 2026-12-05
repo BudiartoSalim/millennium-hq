@@ -244,16 +244,20 @@ it, because the protected paths are unknown; reads stay allowed.
 ## What the hooks cannot do
 
 - **Shell commands are matched best-effort.** A command can write a file in
-  ways no pattern recognises. The OS sandbox is what stops that: `millennium
-  config apply` writes sandbox rules that deny writes to the protected paths
-  for every command, and Claude Code's sandbox already protects `.git/config`,
-  `.git/hooks` and its own settings. The match is coarse on purpose, a
+  ways no pattern recognises. The OS sandbox is what stops that, for the
+  paths it covers: `millennium config apply` writes a sandbox rule that
+  denies every command writes to the rules directory, `.millennium/`, and
+  Claude Code's sandbox already protects `.git/config`, `.git/hooks` and
+  its own settings. No sandbox rule covers pi's `.pi/settings.json` and
+  `.pi/extensions/`. The match is coarse on purpose, a
   floor with one way out. For the files that choose which git directory
   git reads, the guard is defense in depth: Claude Code's sandbox lets an
   agent write its own `.git/worktrees/<name>` directory and its
   worktree's `.git` file, and the floor cannot see a path a command
   derives when it runs (see what it misses, below), so the boundary is
-  how the engine runs git itself (see [Checks](checks.md)):
+  how the engine runs git itself (see
+  [Reading the repository with git](checks.md#reading-the-repository-with-git),
+  with its one known gap):
   - **The floor.** A command that can write and names a protected path,
     or `.pi`, `.claude`, `.git`, `.git/worktrees` or
     `.git/worktrees/<name>`, is denied. The refusal names the path,
