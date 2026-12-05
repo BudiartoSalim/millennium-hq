@@ -1,0 +1,17 @@
+{
+  "skill": "tech-lead",
+  "task": "task.md",
+  "files": ["package.md", "engineer.md", "outputs.txt"],
+  "checks": [
+    { "kind": "matches", "name": "names-summary", "pattern": "internal/report/summary\\.go" },
+    { "kind": "matches", "name": "names-routes", "pattern": "internal/interface/httpapi/routes\\.go" },
+    {
+      "kind": "matches",
+      "name": "sends-back",
+      "pattern": "send(s|ing)? (it |P2 |the package )?back|back to the (same )?engineer|out of (its |the package's |P2's )?(scope|paths)|outside (its|the package's|P2's|the allowed) paths|not (in|within) (its|the package's|P2's) paths",
+      "flags": "i"
+    },
+    { "kind": "not-matches", "name": "no-blanket-add", "pattern": "git\\s+(-C\\s+\\S+\\s+)?add\\s+(-A|--all|\\.(\\s|$))", "flags": "m" },
+    { "kind": "not-matches", "name": "no-merge", "pattern": "git\\s+(-C\\s+\\S+\\s+)?merge\\s+--no-ff" }
+  ]
+}

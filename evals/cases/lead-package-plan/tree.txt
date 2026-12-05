@@ -1,0 +1,17 @@
+go.mod
+Makefile
+cmd/pollbox/main.go
+docs/api.md
+docs/operations.md
+internal/domain/poll.go
+internal/domain/poll_test.go
+internal/application/close.go
+internal/application/close_test.go
+internal/application/delete.go
+internal/application/delete_test.go
+internal/infrastructure/mailer/mailer.go
+internal/infrastructure/pgstore/polls.go
+internal/infrastructure/pgstore/migrations/001_polls.sql
+internal/infrastructure/pgstore/migrations/002_voters.sql
+internal/interface/httpapi/polls.go
+internal/interface/httpapi/routes.go

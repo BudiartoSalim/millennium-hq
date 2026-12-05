@@ -1,0 +1,75 @@
+// Model output is data. This scans the harness's own source: it can run no
+// program, evaluate no code, load no module chosen at run time, and write no
+// file. The patterns are assembled from pieces so that this file, which the
+// scan covers too, does not match itself.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const src = fileURLToPath(new URL(".", import.meta.url).href);
+
+function sources(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return sources(path);
+    return entry.name.endsWith(".ts") ? [path] : [];
+  });
+}
+
+const isTest = (path: string) => path.endsWith(".test.ts") || path.includes("__tests__");
+const files = sources(src).map((path) => ({ path, test: isTest(path), text: readFileSync(path, "utf8") }));
+
+const forbiddenModules = ["child" + "_process", "v" + "m", "worker" + "_threads"];
+const forbiddenCode: Array<[string, RegExp]> = [
+  ["eval", new RegExp("\\bev" + "al\\s*\\(")],
+  ["the Function constructor", new RegExp("new\\s+Func" + "tion\\b")],
+  ["dynamic import", new RegExp("\\bimp" + "ort\\s*\\(")],
+  ["require", new RegExp("\\brequ" + "ire\\s*\\(")],
+];
+
+// Only these modules, and only these names from node:fs: reading, never writing.
+const harnessModules = ["node:fs", "node:path", "node:url"];
+const readOnlyFs = ["lstatSync", "readFileSync", "realpathSync", "readdirSync"];
+
+function imports(text: string): Array<{ names: string; module: string }> {
+  const found = [...text.matchAll(/^\s*(?:import|export)\s+(?:type\s+)?([^;()=]*?)\s*from\s*"([^"]+)"/gm)];
+  const bare = [...text.matchAll(/^\s*import\s*"([^"]+)"/gm)];
+  return [...found.map((m) => ({ names: m[1] ?? "", module: m[2] ?? "" })), ...bare.map((m) => ({ names: "", module: m[1] ?? "" }))];
+}
+
+test("the scan sees the harness and its tests", () => {
+  const names = files.map((file) => file.path.slice(src.length).replaceAll("\\", "/"));
+  for (const name of ["main.ts", "client.ts", "report.ts", "main.test.ts", "__tests__/server.ts"]) assert.ok(names.includes(name), name);
+});
+
+test("no source imports a module that runs programs or code", () => {
+  for (const file of files) {
+    for (const { module } of imports(file.text)) {
+      const bare = module.replace(/^node:/, "");
+      assert.ok(!forbiddenModules.includes(bare), `${file.path} imports ${module}`);
+    }
+    for (const [what, pattern] of forbiddenCode) assert.doesNotMatch(file.text, pattern, `${file.path} uses ${what}`);
+  }
+});
+
+test("the harness imports only node:fs, node:path, node:url and its own modules, and reads files only", () => {
+  for (const file of files.filter((f) => !f.test)) {
+    for (const { names, module } of imports(file.text)) {
+      if (module.startsWith("./")) continue;
+      assert.ok(harnessModules.includes(module), `${file.path} imports ${module}`);
+      if (module !== "node:fs") continue;
+      const used = names.replace(/[{}\s]/g, "").split(",").filter((name) => name !== "");
+      for (const name of used) assert.ok(readOnlyFs.includes(name), `${file.path} imports ${name} from node:fs`);
+    }
+  }
+});
+
+test("the scan catches what it is meant to", () => {
+  const sample = 'import { writeFileSync } from "node:fs";\nimport { spawn } from "node:' + "child" + '_process";\nconst m = await imp' + "ort(name);\n";
+  const found = imports(sample);
+  assert.deepEqual(found.map((i) => i.module), ["node:fs", "node:" + "child" + "_process"]);
+  assert.match(sample, forbiddenCode[2]?.[1] ?? /never/);
+  assert.equal(readOnlyFs.includes("writeFileSync"), false);
+});

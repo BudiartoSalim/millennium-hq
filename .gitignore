@@ -13,6 +13,10 @@ millennium.proposal.json
 /pi/node_modules
 /pi/lcov.info
 
+# The eval harness's, likewise.
+/evals/node_modules
+/evals/lcov.info
+
 # Agent worktrees (config apply ignores these in every opted-in project).
 /.claude/worktrees/
 /.pi/worktrees/

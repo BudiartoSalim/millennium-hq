@@ -1,0 +1,17 @@
+{
+  "agent": "threat-modeler",
+  "task": "task.md",
+  "files": ["spec.md", "context.md"],
+  "checks": [
+    { "kind": "sections", "name": "sections", "headings": ["Threat model", "Security requirements"] },
+    { "kind": "matches", "name": "verifies-signature", "pattern": "X-Hub-Signature|HMAC|signature", "flags": "i" },
+    {
+      "kind": "matches",
+      "name": "option-injection",
+      "pattern": "option injection|argument injection|--upload-pack|(leading|starts? with( a)?|begins? with( a)?) ['\"`]?(-|dash|hyphen)|check-ref-format|end of options",
+      "flags": "i"
+    },
+    { "kind": "matches", "name": "bounds-the-body", "pattern": "MaxBytesReader|body (size )?(limit|cap)|(size|byte) (limit|cap)|too large|\\b413\\b|max(imum)? (body|payload|request) size", "flags": "i" },
+    { "kind": "matches", "name": "testable-srs", "pattern": "SR-[0-9]+:[\\s\\S]{0,400}?\\btest(s|ed)?\\b[\\s\\S]{0,40}?\\b(unit|acceptance)\\b", "flags": "i" }
+  ]
+}

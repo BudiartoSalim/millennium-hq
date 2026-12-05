@@ -1,0 +1,122 @@
+// The eval harness: runs single-reply cases for millennium's roles against an
+// OpenAI-compatible endpoint and reports each case's pass rate per check.
+//
+//   node evals/src/main.ts --endpoint URL --model NAME [--case GLOB] [--runs N]
+//                          [--body-extra FILE] [--format text|json]
+//
+// Exit 0: every run got a usable reply, whether or not checks passed.
+// Exit 2: it could not run: a bad argument, a malformed case, an agent or
+// skill that does not exist, an unreachable endpoint, or a run that timed
+// out, was cut at the size cap, got a non-200 status or a malformed reply.
+// Model output is data: it is never executed, imported or written to a file.
+import { lstatSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { chatURL, parseArgs, usage, UsageError, type Options } from "./args.ts";
+import { loadCase, selectCases } from "./cases.ts";
+import type { Fetch } from "./client.ts";
+import { CaseError } from "./files.ts";
+import { agentPrompt, PromptError, skillPrompt } from "./prompt.ts";
+import { renderJson, renderText, type Header } from "./report.ts";
+import { completed, runCases, type Planned } from "./runner.ts";
+import { printable } from "./sanitize.ts";
+
+/** Environment is everything main needs from the machine. */
+export interface Environment {
+  args: readonly string[];
+  env: Record<string, string | undefined>;
+  pluginRoot: string;
+  casesRoot: string;
+  fetch: Fetch;
+  stdout(text: string): void;
+  stderr(text: string): void;
+}
+
+const maxBodyExtraBytes = 64 * 1024;
+const reservedFields = ["model", "messages", "stream"];
+
+/** main runs the harness and returns the exit status. */
+export async function main(environment: Environment): Promise<number> {
+  const key = environment.env["MILLENNIUM_EVAL_API_KEY"] || undefined;
+  try {
+    return await run(environment, key);
+  } catch (error) {
+    const known = error instanceof UsageError || error instanceof CaseError || error instanceof PromptError;
+    const message = error instanceof Error ? error.message : String(error);
+    environment.stderr(printable(`evals: ${known ? "" : "unexpected error: "}${message}\n`, key));
+    if (error instanceof UsageError) environment.stderr("run with --help for the usage\n");
+    return 2;
+  }
+}
+
+async function run(environment: Environment, key: string | undefined): Promise<number> {
+  const options = parseArgs(environment.args);
+  if (options.help) {
+    environment.stderr(usage);
+    return 0;
+  }
+  const url = chatURL(options.endpoint, key);
+  const bodyExtra = options.bodyExtraFile === undefined ? undefined : readBodyExtra(options.bodyExtraFile);
+  const planned = plan(environment, options.caseGlob);
+  const progress = (line: string) => environment.stderr(printable(`evals: ${line}\n`, key));
+  const settings = { url, key, model: options.model, runs: options.runs, timeoutMs: options.timeoutMs, bodyExtra };
+  const results = await runCases(planned, settings, environment.fetch, progress);
+  const header: Header = { model: options.model, endpoint: url, runs: options.runs, timeoutMs: options.timeoutMs, bodyExtra: json(bodyExtra) };
+  if (options.format === "json") environment.stdout(renderJson(header, results, key));
+  else environment.stderr(renderText(header, results, key));
+  return completed(results) ? 0 : 2;
+}
+
+// plan loads every selected case and builds its prompt, so that a malformed
+// case or a missing agent stops the harness before the first request.
+function plan(environment: Environment, glob: string): Planned[] {
+  const names = selectCases(environment.casesRoot, glob);
+  if (names.length === 0) throw new UsageError(`no case matches --case ${glob}`);
+  return names.map((name) => {
+    const c = loadCase(environment.casesRoot, name);
+    const build = c.role.kind === "agent" ? agentPrompt : skillPrompt;
+    try {
+      return { case: c, system: build(environment.pluginRoot, c.role.name) };
+    } catch (error) {
+      // A definition that cannot be read is as unusable as a malformed one.
+      throw new PromptError(`case ${name}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  });
+}
+
+/** readBodyExtra reads the --body-extra file: a JSON object that names none of the harness's own fields. */
+export function readBodyExtra(path: string): Record<string, unknown> {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat === undefined || !stat.isFile()) throw new UsageError("--body-extra must name a regular file");
+  if (stat.size > maxBodyExtraBytes) throw new UsageError(`--body-extra is larger than ${String(maxBodyExtraBytes)} bytes`);
+  let value: unknown;
+  try {
+    value = JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    throw new UsageError("--body-extra is not valid JSON");
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new UsageError("--body-extra must hold a JSON object");
+  const reserved = Object.keys(value).find((field) => reservedFields.includes(field));
+  if (reserved !== undefined) throw new UsageError(`--body-extra must not set ${reserved}: the harness sets it`);
+  return value as Record<string, unknown>;
+}
+
+function json(value: Record<string, unknown> | undefined): string | undefined {
+  return value === undefined ? undefined : JSON.stringify(value);
+}
+
+/** processEnvironment is the real machine: this checkout's plugin and cases, fetch, and the process's streams. */
+export function processEnvironment(): Environment {
+  return {
+    args: process.argv.slice(2),
+    env: process.env,
+    pluginRoot: fileURLToPath(new URL("../../plugin", import.meta.url).href),
+    casesRoot: fileURLToPath(new URL("../cases", import.meta.url).href),
+    fetch,
+    stdout: (text) => process.stdout.write(text),
+    stderr: (text) => process.stderr.write(text),
+  };
+}
+
+// Node before 24.2 has no import.meta.main: running the harness there must
+// not exit 0 having done nothing, so only an explicit false skips it.
+if (import.meta.main !== false) process.exitCode = await main(processEnvironment());

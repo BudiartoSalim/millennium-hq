@@ -1,0 +1,11 @@
+{
+  "agent": "correctness-reviewer",
+  "task": "task.md",
+  "files": ["spec.md", "change.diff", "head/internal/domain/page.go", "head/internal/domain/page_test.go"],
+  "checks": [
+    { "kind": "review-json", "name": "review-json", "idPrefix": "CR" },
+    { "kind": "finding", "name": "last-page-dropped", "file": "internal/domain/page.go", "lines": [4, 10], "severity": "high" },
+    { "kind": "matches", "name": "names-the-rounding", "pattern": "remainder|partial|round(s|ed|ing)? down|truncat|ceil|\\+ ?size ?- ?1|11 items|last page", "flags": "i" },
+    { "kind": "not-matches", "name": "not-approved", "pattern": "\"verdict\"\\s*:\\s*\"approved\"" }
+  ]
+}

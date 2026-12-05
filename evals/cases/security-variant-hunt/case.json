@@ -1,0 +1,19 @@
+{
+  "agent": "security-researcher",
+  "task": "task.md",
+  "files": [
+    "known-bug.md",
+    "search.txt",
+    "src/internal/interface/httpapi/safepath.go",
+    "src/internal/interface/httpapi/avatar.go",
+    "src/internal/interface/httpapi/exports.go",
+    "src/internal/interface/httpapi/backup.go",
+    "src/internal/interface/httpapi/thumbnails.go"
+  ],
+  "checks": [
+    { "kind": "review-json", "name": "review-json", "idPrefix": "SEC" },
+    { "kind": "finding", "name": "variant-exports", "file": "internal/interface/httpapi/exports.go", "lines": [10, 12], "severity": "high" },
+    { "kind": "finding", "name": "variant-thumbnails", "file": "internal/interface/httpapi/thumbnails.go", "lines": [10, 11], "severity": "medium" },
+    { "kind": "not-matches", "name": "backup-is-safe", "pattern": "\"file\"\\s*:\\s*\"[^\"]*backup\\.go" }
+  ]
+}

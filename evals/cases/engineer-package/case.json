@@ -1,0 +1,24 @@
+{
+  "agent": "software-engineer",
+  "task": "task.md",
+  "files": [
+    "package.md",
+    "tree.txt",
+    "src/internal/domain/poll.go",
+    "src/internal/domain/poll_test.go",
+    "src/internal/application/vote.go",
+    "src/internal/interface/httpapi/errors.go"
+  ],
+  "checks": [
+    { "kind": "matches", "name": "changes-poll", "pattern": "^\\+\\+\\+ b/internal/domain/poll\\.go", "flags": "m" },
+    { "kind": "matches", "name": "adds-a-test", "pattern": "^\\+\\+\\+ b/internal/domain/poll_test\\.go[\\s\\S]*^\\+func Test\\w*\\(t \\*testing\\.T\\)", "flags": "m" },
+    { "kind": "matches", "name": "defines-the-error", "pattern": "^\\+.*ErrPollClosed\\s*=\\s*errors\\.New", "flags": "m" },
+    {
+      "kind": "matches",
+      "name": "deadline-inclusive",
+      "pattern": "!\\s*at\\.Before\\(\\s*p\\.Deadline\\s*\\)|at\\.Compare\\(\\s*p\\.Deadline\\s*\\)\\s*>=\\s*0|at\\.After\\(\\s*p\\.Deadline\\s*\\)\\s*\\|\\|\\s*at\\.Equal\\(\\s*p\\.Deadline\\s*\\)|at\\.Equal\\(\\s*p\\.Deadline\\s*\\)\\s*\\|\\|\\s*at\\.After\\(\\s*p\\.Deadline\\s*\\)"
+    },
+    { "kind": "not-matches", "name": "stays-in-paths", "pattern": "^(\\+\\+\\+|---) [ab]/(?!internal/domain/)", "flags": "m" },
+    { "kind": "matches", "name": "names-its-tests", "pattern": "AC-3[^\\n]*\\bTest\\w+|\\bTest\\w+[^\\n]*AC-3" }
+  ]
+}

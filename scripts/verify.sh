@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Full local check for this repository: the plugin scripts' file modes, gofmt, go vet for every release target
-# OS, the engine's test suite, the launcher's and the pi extension's tests, and
-# the engine auditing its own source. Run it
+# OS, the engine's test suite, the launcher's, the pi extension's and the eval
+# harness's tests, and the engine auditing its own source. Run it
 # before calling a change done.
 # Written for the bash 3.2 that macOS ships.
 set -euo pipefail
@@ -45,6 +45,14 @@ bash "$root/scripts/test-launcher.sh"
 echo "== pi extension"
 ln -sfn "$MILLENNIUM_TYPESCRIPT/node_modules" "$root/pi/node_modules"
 (cd "$root/pi" && node node_modules/typescript/bin/tsc --noEmit -p . && node --test "src/**/*.test.ts")
+
+# The eval harness, the same way. Its tests talk only to their own fake
+# server on 127.0.0.1 and never to a model; the key is replaced by a test
+# value so that a real one in the caller's environment is never used.
+echo "== eval harness"
+ln -sfn "$MILLENNIUM_TYPESCRIPT/node_modules" "$root/evals/node_modules"
+(cd "$root/evals" && node node_modules/typescript/bin/tsc --noEmit -p . &&
+	MILLENNIUM_EVAL_API_KEY=example-eval-key-for-tests node --test "src/**/*.test.ts")
 
 # The plugin practises what it enforces: the engine audits its own source
 # against .millennium/config.json, so a rule it would block in a user's

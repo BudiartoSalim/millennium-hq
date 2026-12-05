@@ -1,0 +1,11 @@
+go.mod
+cmd/pollbox/main.go
+internal/domain/poll.go
+internal/domain/poll_test.go
+internal/application/vote.go
+internal/application/vote_test.go
+internal/infrastructure/memstore/store.go
+internal/infrastructure/memstore/store_test.go
+internal/interface/httpapi/errors.go
+internal/interface/httpapi/polls.go
+internal/interface/httpapi/polls_test.go
