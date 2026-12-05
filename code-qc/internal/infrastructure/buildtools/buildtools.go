@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -81,12 +82,28 @@ func (t *Tools) Gofmt(ctx context.Context, files []string) ([]string, error) {
 	return unformatted, nil
 }
 
+// goVetArgs run go vet on every package. A flag on the command line takes
+// precedence over GOFLAGS, so these hold whatever GOFLAGS says, while the
+// user's other GOFLAGS (build tags, for one) still apply: -mod=readonly
+// keeps go vet from changing go.mod, and the others keep it printing its
+// issues as lines the engine reads. With -json it prints them as JSON and
+// exits 0, with -n it prints the commands it would run and runs none, and
+// with -fix (Go 1.26) it applies their fixes and prints nothing.
+var goVetArgs = []string{"vet", "-mod=readonly", "-json=false", "-n=false", "-fix=false", "./..."}
+
+// fixUndefined starts what a go vet older than Go 1.26, which has no -fix,
+// prints for -fix=false, before it reads any package. Such a go vet cannot
+// take -fix from GOFLAGS either, since GOFLAGS sets only the flags the
+// command defines, so it runs again without -fix=false.
+const fixUndefined = "flag provided but not defined: -fix\n"
+
 // GoVet runs go vet on the module in dir. Compile errors come back the same
-// way and are issues too. -mod=readonly on the command line, which takes
-// precedence over GOFLAGS, keeps it from changing go.mod while the user's
-// other GOFLAGS still apply.
+// way and are issues too.
 func (t *Tools) GoVet(ctx context.Context, dir string) ([]domain.LintIssue, error) {
-	out, err := t.run(ctx, dir, "go", "vet", "-mod=readonly", "./...")
+	out, err := t.run(ctx, dir, "go", goVetArgs...)
+	if err == nil && out.exitCode != 0 && strings.HasPrefix(out.stderr, fixUndefined) {
+		out, err = t.run(ctx, dir, "go", slices.DeleteFunc(slices.Clone(goVetArgs), func(arg string) bool { return arg == "-fix=false" })...)
+	}
 	if err != nil {
 		return nil, toolFailure("go vet", out, err)
 	}
@@ -242,16 +259,28 @@ func atoi(s string) int {
 	return n
 }
 
+// goEnvNames are the settings that decide how the go command fetches and
+// verifies modules.
+var goEnvNames = []string{"GOSUMDB", "GONOSUMDB", "GONOSUMCHECK", "GOINSECURE", "GOFLAGS"}
+
 // GoEnv returns the settings that decide how the go command fetches and
-// verifies modules, for the module in dir.
+// verifies modules, for the module in dir. go env prints every name it is
+// asked for, unset ones as "", unless GOFLAGS holds -changed, which leaves
+// out each one at its default: a name missing from its output is an error,
+// not an empty setting.
 func (t *Tools) GoEnv(ctx context.Context, dir string) (map[string]string, error) {
-	out, err := t.run(ctx, dir, "go", "env", "-json", "GOSUMDB", "GONOSUMDB", "GONOSUMCHECK", "GOINSECURE", "GOFLAGS")
+	out, err := t.run(ctx, dir, "go", append([]string{"env", "-json"}, goEnvNames...)...)
 	if err != nil || out.exitCode != 0 {
 		return nil, toolFailure("go env", out, err)
 	}
 	env := map[string]string{}
 	if err := json.Unmarshal([]byte(out.stdout), &env); err != nil {
 		return nil, fmt.Errorf("read go env: %w", err)
+	}
+	for _, name := range goEnvNames {
+		if _, ok := env[name]; !ok {
+			return nil, fmt.Errorf("go env left %s out of its output, as it does with -changed in GOFLAGS; remove -changed from GOFLAGS (go env -w GOFLAGS=... or the environment)", name)
+		}
 	}
 	return env, nil
 }

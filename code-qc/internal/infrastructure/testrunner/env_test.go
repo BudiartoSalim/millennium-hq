@@ -104,9 +104,46 @@ func TestGoTestHonoursGOFLAGS(t *testing.T) {
 	}
 }
 
-// A failing suite's summary names the go command's own errors, which say
-// why a package's setup failed.
+// Fail closed: a failing test fails the suite whatever GOFLAGS says. With
+// -json go test would print JSON, and with -n, -c or -list it would run no
+// test and exit 0, unless the command line turns them off.
+func TestGoTestRunsTheTestsWhateverGOFLAGSSays(t *testing.T) {
+	root := repoWith(t, map[string]string{
+		"go.mod":      "module m\n\ngo 1.25\n",
+		"lib.go":      "package m\n\nfunc F() int { return 1 }\n",
+		"lib_test.go": "package m\n\nimport \"testing\"\n\nfunc TestF(t *testing.T) { t.Fatal(\"F ran\") }\n",
+	})
+	for _, goflags := range []string{"-json", "-n", "-c", "-list=.", "-json -n=true -c=true -list=TestF"} {
+		t.Run(goflags, func(t *testing.T) {
+			t.Setenv("GOFLAGS", goflags)
+			result, err := New(root, nil).GoTest(t.Context(), "")
+			if err != nil || !result.Failed || !strings.HasPrefix(result.Summary, "--- FAIL: TestF") {
+				t.Fatalf("GoTest = %+v, %v; want TestF to run and fail with GOFLAGS=%s, and the summary to start with it", result, err, goflags)
+			}
+		})
+	}
+}
+
+// setupFailure is go1.26.10's go test output for a module whose package a
+// imports a module it cannot download into a read-only GOMODCACHE, and
+// whose package b does not compile (the temporary directory shortened).
+const setupFailure = `go: downloading example.com/dep v1.0.0
+# example.com/m/a
+a/a.go:3:8: mkdir /tmp/x/mod/cache: permission denied
+FAIL	example.com/m/a [setup failed]
+# example.com/m/b
+b/b.go:3:174: cannot use "x" (untyped string constant) as int value in return statement
+# example.com/m/b [example.com/m/b.test]
+b/b.go:3:174: cannot use "x" (untyped string constant) as int value in return statement
+FAIL	example.com/m/b [build failed]
+FAIL
+`
+
+// A failing suite's summary names the failing tests and packages, the go
+// command's own errors, and why a package's setup failed: the lines under
+// its header, at most five of them.
 func TestGoSummary(t *testing.T) {
+	sixErrors := "# example.com/m/a\na.go:1:1: e1\na.go:2:1: e2\na.go:3:1: e3\na.go:4:1: e4\na.go:5:1: e5\na.go:6:1: e6\nFAIL\texample.com/m/a [setup failed]\n"
 	tests := []struct {
 		name, out string
 		code      int
@@ -114,8 +151,10 @@ func TestGoSummary(t *testing.T) {
 	}{
 		{"passed", "ok  \tm\t0.1s\n", 0, "all tests passed"},
 		{"a failing test", "--- FAIL: TestX (0.00s)\nFAIL\tm\t0.1s\n", 1, "--- FAIL: TestX (0.00s); FAIL\tm\t0.1s"},
-		{"a setup failure", "go: downloading x v1\ngo: writing go.mod cache: mkdir /c: permission denied\n# m\nm.go:3:8: mkdir /c: permission denied\nFAIL\tm [setup failed]\nFAIL\n", 1,
-			"go: downloading x v1; go: writing go.mod cache: mkdir /c: permission denied; FAIL\tm [setup failed]; FAIL"},
+		{"a setup failure beside a build failure", setupFailure, 1,
+			"go: downloading example.com/dep v1.0.0; a/a.go:3:8: mkdir /tmp/x/mod/cache: permission denied; FAIL\texample.com/m/a [setup failed]; FAIL\texample.com/m/b [build failed]; FAIL"},
+		{"a setup failure with many errors", sixErrors, 1, "a.go:1:1: e1; a.go:2:1: e2; a.go:3:1: e3; a.go:4:1: e4; a.go:5:1: e5; FAIL\texample.com/m/a [setup failed]"},
+		{"a setup failure without a header", "FAIL\texample.com/m/a [setup failed]\n", 1, "FAIL\texample.com/m/a [setup failed]"},
 		{"nothing recognisable", "boom\n", 2, "boom"},
 	}
 	for _, tt := range tests {

@@ -189,10 +189,17 @@ Runs each language's own tools on the modules and projects a change touches.
 | `go-cache` | The go command cannot write the build cache it would use, so no Go tool ran (see [Go caches](#go-caches)). | Run the line the message gives, then run the gate again. |
 
 TypeScript is checked with the project's own compiler from its `node_modules`,
-or a parent's in a workspace that hoists it; `go vet` runs with
-`-mod=readonly` on its command line, which wins over `GOFLAGS`, so it cannot
-change `go.mod`, while the rest of your `GOFLAGS` (build tags, for one)
-applies.
+or a parent's in a workspace that hoists it. `go vet` runs as
+`go vet -mod=readonly -json=false -n=false -fix=false ./...`. A flag on the
+command line wins over `GOFLAGS`, so whatever your `GOFLAGS` says, `go vet`
+cannot change `go.mod`, and it prints its issues as lines the engine reads
+rather than as JSON (`-json`), the commands it would run (`-n`) or nothing
+while it applies their fixes (`-fix`); the rest of your `GOFLAGS` (build
+tags, for one) applies. A go older than 1.26, whose `go vet` has no `-fix`,
+refuses `-fix=false`, and cannot take `-fix` from `GOFLAGS` either: the
+engine runs it again without that flag. The `deps` gate reads `go env`; a
+`GOFLAGS` with `-changed`, which makes `go env` leave out every value at its
+default, blocks it with `registry-failed`: remove `-changed`.
 
 ### Go caches
 
@@ -214,11 +221,15 @@ read-only; run the line in the shell the agents use (see
 [Installation: Go caches in the sandbox](install.md#keep-the-sandbox-on)).
 A cache under the session's `TMPDIR` is shared with every agent of that
 session. When `go env` itself fails, the gate blocks with `tool-failed`
-and go env's error. When a Go tool fails and its output names the module
-cache, `GOPATH` or the build cache as unwritable (permission denied, a
-read-only file system, an operation not permitted, access denied), as when
-a module or a toolchain must be downloaded, the finding gives the same
-line.
+and go env's error, and when that error says a directory cannot be written
+(a toolchain go.mod asks for is downloaded into the module cache), it gives
+the same line. When a Go tool fails and its output names the module cache,
+`GOPATH` or the build cache as unwritable (permission denied, a read-only
+file system, an operation not permitted, access denied), as when a module
+or a toolchain must be downloaded, the finding names that cache and gives
+the same line. For `go test`, the lines that say why a package's setup
+failed (`a/a.go:3:8: mkdir …/pkg/mod/cache: permission denied` before
+`FAIL … [setup failed]`) stay in the finding, at most five per package.
 
 The engine never sets, overrides or appends a Go variable: every Go tool
 runs with exactly the environment you gave the engine.
@@ -281,7 +292,7 @@ How each language's suite runs:
 
 | Language | Runner | Coverage |
 |---|---|---|
-| Go | `go test -mod=readonly -count=1 -coverpkg=./... ./...` per touched module, once the build cache is known to be writable (see [Go caches](#go-caches)) | the coverage profile |
+| Go | `go test -mod=readonly -json=false -n=false -c=false -list= -count=1 -coverpkg=./... ./...` per touched module, once the build cache is known to be writable (see [Go caches](#go-caches)). These flags win over `GOFLAGS`, so whatever it says, the tests run and print their results as lines the engine reads (not JSON, and not just the commands, a built binary or a list of tests); the rest of your `GOFLAGS` (build tags, for one) applies. | the coverage profile |
 | Python | `unittest` discovery from the component root (`tests/` when present), through a helper | `sys.monitoring` on Python 3.12+, coverage.py below |
 | TypeScript, or any component with a `test` recipe | the recipe's command | the lcov report it writes |
 

@@ -36,16 +36,26 @@ func GoCacheUnwritable(location string, reason error) string {
 }
 
 // GoCacheHint is what to add to the message of a failed Go tool whose
-// output names one of the caches as unwritable: the line that fixes it,
-// or "" when the output names none. Caches whose locations are all unknown,
-// as when `go env` itself failed (it downloads a toolchain go.mod asks for
-// into the module cache), match any line that says a directory cannot be
-// written.
+// output names one of the caches as unwritable: which cache, and the line
+// that fixes it, or "" when the output names none. A cache whose location
+// is unknown (empty) is never named; see GoEnvFailureHint for when all are.
 func (c GoCaches) GoCacheHint(output string) string {
-	if !c.namedUnwritable(output) {
+	name := c.unwritable(output)
+	if name == "" {
 		return ""
 	}
-	return "; the go command cannot write its module cache or GOPATH: give it caches it can write, for this session: " + GoCacheFix
+	return "; the go command cannot write its " + name + ": give it caches it can write, for this session: " + GoCacheFix
+}
+
+// GoEnvFailureHint is what to add to the message of a `go env` that failed
+// while asked where the caches are (it downloads a toolchain go.mod asks
+// for into the module cache): where they are is unknown, so any line that
+// says a directory cannot be written gets the line that fixes it.
+func GoEnvFailureHint(output string) string {
+	if !slices.ContainsFunc(strings.Split(output, "\n"), saysUnwritable) {
+		return ""
+	}
+	return "; the go command cannot write one of its caches: give it caches it can write, for this session: " + GoCacheFix
 }
 
 // unwritableReasons are how the go command reports a directory it cannot
@@ -53,29 +63,42 @@ func (c GoCaches) GoCacheHint(output string) string {
 // file modes, a sandbox policy) and Windows'.
 var unwritableReasons = []string{"read-only file system", "permission denied", "operation not permitted", "access is denied"}
 
-// namedUnwritable reports whether a line of output names one of the
-// caches' locations together with a reason it cannot be written.
-func (c GoCaches) namedUnwritable(output string) bool {
-	locations := c.locations()
-	for _, line := range strings.Split(output, "\n") {
-		named := len(locations) == 0 || containsAny(line, locations)
-		if named && containsAny(strings.ToLower(line), unwritableReasons) {
-			return true
-		}
-	}
-	return false
+// saysUnwritable reports whether line gives a reason a directory cannot be
+// written.
+func saysUnwritable(line string) bool {
+	return containsAny(strings.ToLower(line), unwritableReasons)
 }
 
-// locations are the caches' directories, each GOPATH entry on its own; an
-// empty one names nothing.
-func (c GoCaches) locations() []string {
-	var locations []string
-	for _, location := range append([]string{c.Build, c.Modules}, filepath.SplitList(c.Path)...) {
-		if location != "" {
-			locations = append(locations, location)
+// goCache is a cache's name, as the hint gives it, and its location.
+type goCache struct{ name, location string }
+
+// unwritable is the name of the cache that a line of output names together
+// with a reason it cannot be written, "" for none. The module cache lies
+// inside GOPATH by default, so a line naming both names the most specific
+// location, the longest.
+func (c GoCaches) unwritable(output string) string {
+	var found goCache
+	for _, line := range strings.Split(output, "\n") {
+		if !saysUnwritable(line) {
+			continue
+		}
+		for _, cache := range c.known() {
+			if strings.Contains(line, cache.location) && len(cache.location) > len(found.location) {
+				found = cache
+			}
 		}
 	}
-	return locations
+	return found.name
+}
+
+// known are the caches whose location go env gave, each GOPATH entry on
+// its own.
+func (c GoCaches) known() []goCache {
+	caches := []goCache{{"build cache (GOCACHE)", c.Build}, {"module cache (GOMODCACHE)", c.Modules}}
+	for _, entry := range filepath.SplitList(c.Path) {
+		caches = append(caches, goCache{"GOPATH", entry})
+	}
+	return slices.DeleteFunc(caches, func(cache goCache) bool { return cache.location == "" })
 }
 
 // containsAny reports whether s contains any of subs.
