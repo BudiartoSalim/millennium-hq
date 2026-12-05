@@ -39,7 +39,8 @@ this directory; the engineer cannot change it.
   trusted client can reach (a missing or mistyped value, a dependency
   down). Input only an attacker would send (oversized, crafted, malformed on
   purpose) gets a test in `low` only where an SR asks for it; in
-  `standard`, the exploratory pass also tries it.
+  `standard`, the exploratory pass also tries it. Unit tests and coverage
+  stay required in both tiers; the tier changes only this depth.
 - Exercise only public interfaces, as a user or client would. No imports of
   the project's internal packages.
 - Use the project's own test tooling where it fits (`go test`, `node:test`,
