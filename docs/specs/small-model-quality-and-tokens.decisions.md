@@ -114,6 +114,53 @@ Threats; the SR numbers are those of the revised spec.
 | T-29 | A reviewer blocked by the gate on its own benchmark files | note in the performance-review skill |
 | T-30 | Shell injection through names in the printed removal commands | SR-19 |
 
+### E-6: integration notes (2026-12-05)
+
+- P2's worktree started at `eed0665` (the default branch), not at the
+  dispatch commit `7813e18`, although `.claude/settings.json` sets
+  `worktree.baseRef: "head"`. The engineer noticed and fast-forwarded
+  before any edit. P1 and P4, dispatched in the same message, started at
+  `7813e18`. P5, dispatched alone from `712840e`, also started at `eed0665`
+  and fast-forwarded. Since `eed0665` was an ancestor both times, nothing
+  was lost, and step 6.1's ancestor check would catch any other start.
+  Follow-up: find out when Claude Code ignores `baseRef: head`.
+- P5 reported 59 pi tests; the integrated branch has 56 `test(`
+  declarations, all passing, with pi identical to P5's branch. A miscount
+  in the report, not a lost test.
+- P1 and P4 stopped on the account's usage limit before reporting (P1 in
+  its docs, P4 before its cases). Both were resumed with SendMessage to the
+  same agent, as AC-17 says, not replaced. Their worktrees' start commits
+  are checked again at integration.
+- This repository holds 40 agent worktrees, 5 of them prunable, most from
+  earlier sessions: the pile field report 1 describes, here too.
+- The tech-lead skill grew from 16,949 to 22,569 bytes (+33%) with P2:
+  explicit conditions for smaller models. Phase 2 measures whether a small
+  model handles it whole, or whether it should load per step.
+- Removal list (AC-16): worktree `.claude/worktrees/agent-a526117b4e3a31c01`,
+  branch `worktree-agent-a526117b4e3a31c01` (P2); worktree
+  `.claude/worktrees/agent-a44c46cb996717210`, branch
+  `worktree-agent-a44c46cb996717210` (P5); worktree
+  `.claude/worktrees/agent-a6e04f527d4d8a39d`, branch
+  `worktree-agent-a6e04f527d4d8a39d` (P1). `git worktree remove` failed in
+  the sandbox ("Device or resource busy") after deleting the files.
+
+### E-7: P1's side effects (2026-12-05)
+
+- Making `.git` a leading part of the shell floor (as `.pi` and `.claude`
+  are) newly denies commands that name `.git` and are not provably
+  read-only, for example `grep -rn foo --exclude-dir=.git . > "$TMPDIR/x"`,
+  `find . -path ./.git -prune -o -name '*.go' -print > "$TMPDIR/f"`,
+  `rsync -a --exclude .git ./ "$TMPDIR/copy/"`, `rm -rf "$TMPDIR/x/.git"`
+  and `mv .git .git.bak`. A literal redirect target (`> /tmp/out.txt`) is
+  still allowed, and so are `cat .git/config` and
+  `echo '*.log' >> .git/info/exclude`.
+- Removing the engine's `GOFLAGS=-mod=readonly` (AC-2) passes the user's
+  own `GOFLAGS` to `go vet` and `go test`; `-mod=readonly` moved to the
+  command line, which still overrides a `-mod` in `GOFLAGS`.
+- One expected refusal reason changed without its verdict:
+  `git -C sub --git-dir x/.git rm -r --cached .claude` is still denied,
+  now naming `.git` first.
+
 ## Rejected options
 
 | option | reason |
@@ -140,4 +187,7 @@ Threats; the SR numbers are those of the revised spec.
 | SEC-5 | threat model | low | pi's `systemPrompt` does not validate skill names and puts absolute paths in the prompt | defer | pre-existing; the harness does both (SR-5, SR-8); follow-up for pi | - |
 | P-5 | threat model | low | Reviewers without a worktree have sandboxed Bash in the lead's checkout | fix (partly) | SR-18 detects changes after the panel | - |
 | P-6 | threat model | low | Agents with web tools that read untrusted content can leak data through URLs | defer | pre-existing; the split removes web access from the security reviewer; follow-up | - |
+| P1-1 | software-engineer (P1) | low | `.git` as a leading part of the shell floor newly denies commands that name `.git` with a `$` or a program off the allowlist (E-7) | reject (keep) | The floor's own rule (`docs/design.md`, round 7): `mv evil .git` would replace the hooks wholesale. The refusal now says how to split the command (AC-4). The user can overrule. | `TestShellGuardConverges` |
+| P1-2 | software-engineer (P1) | n/a | An expected refusal reason changed from ".claude" to ".git" in one round-6 test; the verdict is unchanged | accept | AC-6 forbids changing verdicts, not wording; the command names `.git` first | `TestGuardShellStillDeniesReplacingWhatHoldsProtectedPaths` |
+| P1-3 | software-engineer (P1) | low | `git config core.hooksPath x` changes `.git/config` without naming it; git directories not named `.git` (bare `repo.git`, `--separate-git-dir`, `config.worktree`) are unprotected; Edit and Write can create a gitfile named `.git` | defer | Documented limits in `docs/hooks.md`; Claude Code's sandbox covers the git config commands; follow-up | - |
 | L-1 | tech lead | low | `config apply` added `.claude/worktrees/`, `.pi/worktrees/` and `millennium.proposal/` to `.gitignore` although the root-anchored `/.claude/worktrees/` and `/.pi/worktrees/` were already there: it only recognises an exact copy of the line. Harmless duplicates. | defer | pre-existing; follow-up: recognise equivalent anchored patterns | - |
