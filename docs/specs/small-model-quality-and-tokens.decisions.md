@@ -27,6 +27,8 @@ file.
 | U-9 | `--body-extra` (for example, thinking off) is kept as an optional knob for faster runs and for telling skill quality from the model's reasoning. Thinking on stays the realistic setting. | 2026-12-05 |
 | U-10 | R1-SEC-2: the engine neutralises every configured git filter driver (`-c filter.<name>.clean= ... .smudge= ... .process= ... .required=false`) on its git calls that read the working tree, and blocks when it cannot list them or a name is unusable. Not refusing repo-local filters, which would block nbstripout or `git lfs install --local` users. | 2026-12-05 |
 | U-11 | R1-SEC-1: the guard also protects the files that choose which git directory and config git reads: `.git/worktrees/*/commondir`, `gitdir` and `config.worktree`, everything under `.git/modules/`, and any file named `.git`. Not all of `.git/`. | 2026-12-05 |
+| U-12 | Files under a git filter, once the engine blanks the filters, may show as changed with every line new: accepted and documented (fails closed, with noise). Follow-up: keep drivers from the user's global or system config running exactly. | 2026-12-05 |
+| U-13 | Minimum git 2.31, blocking below it; on git older than 2.45, block only repositories that are partial clones; `safe.bareRepository` takes effect from 2.38, documented. | 2026-12-05 |
 
 ## Evidence
 
@@ -219,3 +221,18 @@ Threats; the SR numbers are those of the revised spec.
 | R1-CR-3 | correctness-reviewer | medium | SR-19's tech-lead eval case for the removal commands is missing | fix | SR-19 names the test | the new case |
 | R1-CR-4 | correctness-reviewer | low | Preflight fetches only with an upstream; AC-15 says whenever the default branch has a remote | fix | AC-15 | - |
 | R1-CR-5 | correctness-reviewer | low | qa-testing does not say unit tests and coverage stay required in both tiers | fix | AC-9 | - |
+| TM2-1 | threat model (A, B) | medium | `-c` misreads a filter name holding `=`; git runs the driver | fix | SR-20, SR-21: env channel | SR-20 test |
+| TM2-2 | threat model | high | Listing filters and running the diff discover the git dir separately; a background process can swap it between them (reproduced) | fix | SR-25 | SR-25 test |
+| TM2-3 | threat model | high (pre-existing) | The working-tree diff runs `git status` in nested repositories, with their own filters (reproduced) | fix | same code-execution class as R1-SEC-2 (U-10); SR-23 | SR-23 test |
+| TM2-4 | threat model | high (pre-existing) | Lazy fetch in a partial clone runs config-named programs (reproduced) | fix | U-13, SR-24 | SR-24 test |
+| TM2-5 | threat model | medium | Neutralised filters report filtered files as changed, every line new | accept | U-12: fails closed; documented; follow-up for global drivers | - |
+| TM2-6 | threat model | high | U-11 omitted the main `.git/commondir` and `.git/config.worktree` (reproduced) | fix | SR-28 | SR-28 test |
+| TM2-7 | threat model | medium (pre-existing) | The shell floor cannot see derived git-dir paths, and the sandbox lets an agent write its own admin dir and gitfile | fix (docs) | the guard is defense in depth, the engine's git calls the boundary (spec Runtime, docs/hooks.md); engine-side layout check deferred: follow-up, needs a trusted project anchor | - |
+| TM2-8 | threat model | medium (pre-existing) | Bare-layout discovery from the agent's cwd points the gate at a decoy | fix | SR-26 | SR-26 test |
+| TM2-9 | threat model | medium | The new protections silently do nothing on older git | fix | U-13, SR-27 | SR-27 test |
+| TM2-10 | threat model | low (pre-existing) | 8.3 short names (`GIT~1`) not folded | fix | in SR-28, same code | SR-28 row |
+| TM2-11 | threat model | n/a (pre-existing) | `info/exclude`, `core.excludesFile`, `assume-unchanged`/`skip-worktree` hide changes from the gate; the gate follows the agent's cwd | defer | integrity, nothing runs; follow-up | - |
+| F1a-1 | software-engineer (F1a) | low | `goenv.GoCaches` under `GOFLAGS=-changed` gets `{}` and blocks with a misleading "GOCACHE is not set" | fix | same missing-name check as GoEnv; in F1b | test in F1b |
+| F1a-2 | software-engineer (F1a) | n/a | GOFLAGS that choose tests or swap tools (`-run`, `-skip`, `-short`, `-vettool`, `-toolexec`, `-exec`, analyzer switches) still apply | defer | the user's own settings; under Claude Code the GOENV file is in the read-only home and hooks do not see an agent's shell variables; under pi an agent can already run code. Follow-up: a policy for test-selecting GOFLAGS | - |
+| F2-1 | software-engineer (F2) | low | SR-19's `'\''` escape can never apply, since `'` is outside the allowed set | fix | spec SR-19 and the tech-lead skill trimmed | - |
+| F2-2 | software-engineer (F2) | n/a | Bounds of 100 package blocks and 1000 paths, and a parse fix in plan.ts beyond the finding | accept | measured: 38 ms / 129 MiB at the cap, from a crash | checks.test.ts, plan.test.ts |

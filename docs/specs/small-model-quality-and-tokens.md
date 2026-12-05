@@ -301,6 +301,14 @@ commit; engine, pi and eval criteria by named tests.
   Only commands outside the sandbox can reach it.
 - Terminals can act on C1 controls and OSC 52 (clipboard writes), and bidi
   controls reorder what is shown.
+- git: the engine's protections need git 2.31 or later (`GIT_CONFIG_COUNT`);
+  `safe.bareRepository` takes effect from 2.38 and `GIT_NO_LAZY_FETCH` from
+  2.45. Ubuntu 22.04 ships 2.34, 24.04 ships 2.43, Debian 12 ships 2.39;
+  the dev box has 2.53. The repository the hooks audit is found from the
+  agent's `cwd`. Claude Code's sandbox lets an agent write its own
+  `.git/worktrees/<id>` directory and its worktree's `.git` gitfile, so
+  for those only the guard stands in the way: the guard is defense in
+  depth, and the engine's own git calls are the boundary.
 
 ## Risk
 
@@ -451,10 +459,65 @@ From the threat model (decisions file, T-1 to T-30).
   `git rev-parse HEAD` equals the head commit it gave the reviewers. Any
   difference is a blocking finding. Test: read the skill.
 - SR-19 (AC-16): The removal commands in the summary use the names recorded
-  from the dispatch results, single-quoting each path and branch (`'` as
-  `'\''`). A name with characters outside `[A-Za-z0-9._/-]` is not printed
-  as a command; it is reported for the user to inspect. Test: read the
+  from the dispatch results, single-quoting each path and branch. A name
+  that starts with `-` or has a character outside `[A-Za-z0-9._/-]` is not
+  printed as a command; it is reported for the user to inspect. Test: read the
   skill, plus a tech-lead eval case.
+
+- SR-20 (R1-SEC-2, U-10): every filter driver the pinned effective config
+  names is neutralised (`clean=`, `smudge=`, `process=` empty,
+  `required=false`) through `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/
+  `GIT_CONFIG_VALUE_n`, appended after any inherited count, which carries
+  any subsection name (`-c` misreads a name holding `=`). Test (gitrepo,
+  real git): drivers named `a=b`, `-x` and `A.B`, each with a
+  marker-touching `clean` and `process`, `.gitattributes`, and stat-dirty
+  same-size files: `Changes` and `ChangedLines` succeed and no marker
+  exists; dropping any one override makes its marker appear.
+- SR-21: the listing is `git config --null --get-regexp '^filter\.'` (or
+  `config list -z`), split as git splits keys (section to the first dot,
+  variable after the last). A key it cannot split, a listing error, or more
+  drivers than a cap blocks with the reason. Test: a parser table, and a
+  malformed config that makes `Changes` return the reason.
+- SR-22: `required=false` is set for every listed driver. Test: a
+  `required=true` driver, neutralised, passes; without the override it
+  fails with git's "clean filter ... failed".
+- SR-23: both working-tree diffs pass `--ignore-submodules=dirty`, so git
+  starts no `git status` in a nested repository. Test: a gitlink to a nested
+  repository whose own config has a marker filter and a stat-dirty file: no
+  marker; a change of the gitlink's commit still shows.
+- SR-24 (U-13): every git call runs with `GIT_NO_LAZY_FETCH=1`; on git older
+  than 2.45 the engine blocks a repository that is a partial clone (a
+  promisor remote or `extensions.partialClone`). Test: a `file://` partial
+  clone with a marker `remote.origin.uploadpack`: reading a missing blob
+  errors and leaves no marker; the old-git check is a unit test with a fake
+  version.
+- SR-25: one `rev-parse` pins the git dir, common dir and top level; the
+  listing and every later call run with `GIT_DIR`, `GIT_COMMON_DIR` and
+  `GIT_WORK_TREE` set to them. Test: open a worktree, rewrite its gitfile to
+  a git dir whose commondir has a marker filter, call `Changes`: no marker,
+  and the root is unchanged.
+- SR-26: every git call passes `-c safe.bareRepository=explicit`. Test:
+  opening a bare-layout directory with `core.worktree` elsewhere errors
+  instead of returning the decoy; a linked worktree still opens.
+- SR-27 (U-13): the engine checks git's version once and blocks below 2.31
+  with a message. Test: fake version strings at and below the bound.
+- SR-28 (R1-SEC-1, U-11): Edit, Write and the shell floor deny, everywhere,
+  case-folded, read as Win32 reads names (8.3 `git~1` included), as named and
+  as resolved: `.git/commondir`, `.git/config.worktree`,
+  `.git/worktrees/*/{commondir,gitdir,config.worktree}`, everything under
+  `.git/modules/`, and any path whose final segment is `.git`. Test: a
+  `guard_test.go` table: denied `.GIT/Worktrees/x/CommonDir`,
+  `.git./commondir`, `.git/worktrees/x/gitdir::$DATA`, `sub/.Git.`,
+  `.git/modules/s/config`, `.git/commondir`, `.git/config.worktree`, a
+  symlink resolving to `sub/.git`, `GIT~1/config`; allowed
+  `.git/objects/ab/cd`, `.git/worktrees/x/HEAD`, `.gitignore`, `.github/x`,
+  `x.git`; removing any entry fails its row.
+- SR-29: the shell floor denies writing commands that name the SR-28 paths
+  or their leads (`echo x > .git/worktrees/a/commondir`,
+  `cd .git/worktrees/a && echo x > commondir`, `ln -s /e sub/.git`,
+  `echo x > ../.GIT/modules/s/config`) and still allows
+  `cat .git/worktrees/a/commondir`. Test: `guardshellfloor_test.go`;
+  `TestShellGuardConverges` changes only by these denials (AC-6).
 
 ## Re-checks
 
