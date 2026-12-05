@@ -71,12 +71,21 @@ from the same files as in Claude Code (`plugin/agents/*.md`): each process
 gets the agent's instructions and preloaded skills as an appended system
 prompt, the pi tools matching the agent's Claude Code tools, and its role.
 
+The tool starts software-engineer, correctness-reviewer,
+maintainability-reviewer, performance-reviewer, threat-modeler,
+security-reviewer, security-researcher and qa-tester. Any other name,
+including the former `security-engineer`, is refused as an unknown agent.
+
 - **Fresh context.** An agent sees only the task text.
 - **Parallel.** Up to 4 tasks in one call run at once.
-- **Worktrees.** The agents Claude Code isolates (software-engineer,
-  correctness-reviewer, qa-tester) get a git worktree at
-  `.pi/worktrees/<id>` on a branch `millennium/<id>`, created from `HEAD`.
-  Commit before starting them; `config apply` git-ignores `.pi/worktrees/`.
+- **Worktrees.** The agents whose definition says `isolation: worktree`
+  (software-engineer, correctness-reviewer, performance-reviewer, qa-tester)
+  get a git worktree at `.pi/worktrees/<id>` on a branch `millennium/<id>`,
+  created from `HEAD`. Commit before starting them; `config apply`
+  git-ignores `.pi/worktrees/`. The others work in your session's directory.
+- **Tools.** maintainability-reviewer, performance-reviewer and the three
+  security agents get no `edit` or `write` tool. The performance reviewer
+  writes its benchmarks through `bash`, in its worktree.
 - **Roles.** Each process carries `MILLENNIUM_AGENT` and `MILLENNIUM_AGENT_ID`
   in its environment, and the guard applies that role's rules: the engineer
   cannot change acceptance tests; the qa-tester cannot read code.
@@ -116,6 +125,14 @@ millennium's off.
   `docs/containerization.md`). The tech lead's final full gate
   (`millennium-code-qc gate --tier full --require-config`) still decides
   whether work is done.
+- **Your real Go caches.** With no sandbox, every agent's shell commands,
+  and the gates the extension runs for them, use your own Go build cache
+  (`go env GOCACHE`, such as `~/.cache/go-build` on Linux) and module cache
+  (`go env GOMODCACHE`, by default `~/go/pkg/mod`). An agent can write
+  there, and what it writes is used by the gates and by your own builds
+  afterwards. Agents inherit pi's environment, so to keep them out of your
+  caches, start pi with `GOCACHE` and `GOMODCACHE` pointing at scratch
+  directories, or run pi in a container.
 - **Your own extensions and settings.** An extension you install runs inside
   pi with full access and can change any tool call after the guard has
   checked it. Files outside the repository, such as `~/.pi/agent/`, are not

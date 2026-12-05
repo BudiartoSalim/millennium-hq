@@ -86,7 +86,7 @@ test("tasks run in parallel and fail one by one", async () => {
     fakeContext(),
   );
   const text = result.content[0]?.text ?? "";
-  assert.match(text, /## Task 1\nagent performance-reviewer, id performance-reviewer-\w+, in \/repo\n\nok/);
+  assert.match(text, /## Task 1\nagent performance-reviewer, id performance-reviewer-\w+, in worktree \/repo\/\.pi\/worktrees\/performance-reviewer-\w+ \(branch millennium\/performance-reviewer-\w+\)\n\nok/);
   assert.match(text, /## Task 2\nagent qa-tester, id qa-tester-\w+, in worktree .*\nFAILED: the agent exited with status 1\. model error\nLast answer:\n\(none\)/);
   assert.match(text, /## Task 3\nfailed: unknown agent "tech-lead"/);
   assert.match(text, /## Task 4\nfailed: no agent with id "nobody" was started in this session/);
@@ -107,10 +107,36 @@ test("an agent works on one task at a time", async () => {
 
 test("resuming an agent as another kind is refused", async () => {
   const { tool } = agentTool((call) => streamed(call, "ok"));
-  const first = await tool.execute({ tasks: [{ agent: "security-engineer", task: "threat model" }] }, undefined, fakeContext());
-  const id = /id (security-engineer-\w+)/.exec(first.content[0]?.text ?? "")?.[1] ?? "";
+  const first = await tool.execute({ tasks: [{ agent: "threat-modeler", task: "threat model" }] }, undefined, fakeContext());
+  const id = /id (threat-modeler-\w+)/.exec(first.content[0]?.text ?? "")?.[1] ?? "";
   const second = await tool.execute({ tasks: [{ agent: "qa-tester", resume: id, task: "x" }] }, undefined, fakeContext());
-  assert.match(second.content[0]?.text ?? "", new RegExp(`failed: agent ${id} is a security-engineer, not a qa-tester`));
+  assert.match(second.content[0]?.text ?? "", new RegExp(`failed: agent ${id} is a threat-modeler, not a qa-tester`));
+});
+
+test("the security agents run read-only in the session's directory, the performance reviewer read-only in a worktree", async () => {
+  const { tool, calls } = agentTool((call) => streamed(call, "ok"));
+  const tasks = ["threat-modeler", "security-reviewer", "security-researcher", "performance-reviewer"].map((agent) => ({ agent, task: "t" }));
+  const result = await tool.execute({ tasks }, undefined, fakeContext());
+  const text = result.content[0]?.text ?? "";
+  for (const agent of ["threat-modeler", "security-reviewer", "security-researcher"]) {
+    assert.match(text, new RegExp(`agent ${agent}, id ${agent}-[0-9a-f]{8}, in /repo\\n\\nok`));
+  }
+  assert.match(text, /agent performance-reviewer, id (performance-reviewer-[0-9a-f]{8}), in worktree \/repo\/\.pi\/worktrees\/\1 \(branch millennium\/\1\)\n\nok/);
+  const pi = calls.filter((c) => c.command === "/usr/bin/node");
+  assert.equal(pi.length, 4);
+  for (const call of pi) {
+    const tools = call.args[call.args.indexOf("--tools") + 1];
+    assert.equal(tools, "read,grep,find,ls,bash", String(call.options.env["MILLENNIUM_AGENT"]));
+  }
+  assert.equal(calls.filter((c) => c.command === "git" && c.args.includes("worktree")).length, 1);
+});
+
+test("security-engineer is refused as an unknown agent", async () => {
+  const { tool, calls } = agentTool((call) => streamed(call, "ok"));
+  const result = await tool.execute({ tasks: [{ agent: "security-engineer", task: "review" }] }, undefined, fakeContext());
+  assert.match(result.content[0]?.text ?? "", /^## Task 1\nfailed: unknown agent "security-engineer"; use one of .*threat-modeler, security-reviewer, security-researcher/);
+  assert.equal(calls.length, 0);
+  assert.doesNotMatch(JSON.stringify(tool.definition().parameters), /security-engineer/);
 });
 
 test("a hung or silent agent is reported as such", async () => {
