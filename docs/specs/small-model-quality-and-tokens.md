@@ -172,7 +172,12 @@ commit; engine, pi and eval criteria by named tests.
   case's pass rate per check: text to stderr, and JSON to stdout with
   `--format json`. It exits 0 when every run completed, whether or not
   checks failed. It exits 2 when it could not run: the endpoint is
-  unreachable, an argument is bad, or a case is malformed.
+  unreachable (no connection could be made: refused, no route, no such
+  host), an argument is bad, or a case is malformed. A request that times
+  out, at the connection, before the headers or during the body, fails
+  its run and the harness goes on with the next run (U-17): a model that
+  thinks for too long, or without end, is an accepted risk the report
+  shows as a timeout.
 - AC-24: Checks read only the reply's `content`. A separate reasoning field
   (llama.cpp's `reasoning_content`) is never scored. The report gives its
   length per run, beside the content's length and the request's duration.
@@ -293,7 +298,17 @@ commit; engine, pi and eval criteria by named tests.
   `pi/src/worktree.ts`; no sandbox; WebFetch and WebSearch map to curl).
 - Evals: Node 24 on the dev box (type stripping on by default since Node
   23.6 and 22.18); undici `fetch` follows redirects and decompresses by
-  default.
+  default, and has its own 300 s headers and body timeouts, which only the
+  `undici` package (not the standard library) can change: a non-streamed
+  reply slower than 300 s failed as "fetch failed: Headers Timeout Error"
+  whatever `--timeout` said (E2E-1). `node:http` and `node:https` have no
+  such timeouts.
+- The model, from 2026-12-06: llama-server serving
+  `C:\models\qwen4\Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf` (a
+  mixture of experts, about 3B active, Q4_K_XL, `n_ctx` 262144), measured
+  at about 1.7 tokens/s: one request can take tens of minutes. It may
+  think long or without end (U-17). It has no web search or other tools,
+  so a skill run on it cannot research (U-18).
 - The model server, checked 2026-12-05 with `GET /v1/models`, has the
   shape of llama.cpp's `llama-server`: model
   `qwen3.8-flash-next-unsloth-ud-iq4_xs`, `n_ctx` 262144, one request at a
