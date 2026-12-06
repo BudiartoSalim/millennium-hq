@@ -487,17 +487,23 @@ From the threat model (decisions file, T-1 to T-30).
   starts no `git status` in a nested repository. Test: a gitlink to a nested
   repository whose own config has a marker filter and a stat-dirty file: no
   marker; a change of the gitlink's commit still shows.
-- SR-24 (U-15, replacing U-13's partial-clone rule): every git call runs
-  with `GIT_ALLOW_PROTOCOL=` (empty: no transport, overriding every
-  `protocol.*.allow` the config sets) and `GIT_NO_LAZY_FETCH=1`, so no
-  call fetches on any supported git, whatever makes a remote a promisor
-  (`remote.<r>.promisor`, `extensions.partialClone`,
-  `remote.<r>.partialclonefilter`). Test: a `file://` blobless clone whose
-  only promisor setting is `partialclonefilter`, with
-  `protocol.allow=always`, `protocol.file.allow=always` and a marker
-  `remote.origin.uploadpack`: reading a missing blob errors and leaves no
-  marker, with `GIT_NO_LAZY_FETCH` removed too; removing
-  `GIT_ALLOW_PROTOCOL` makes the marker appear.
+- SR-24 (U-15, U-16): every git call runs with `GIT_ALLOW_PROTOCOL=%`
+  and `GIT_NO_LAZY_FETCH=1`, so no call fetches on any supported git,
+  whatever makes a remote a promisor (`remote.<r>.promisor`,
+  `extensions.partialClone`, `remote.<r>.partialclonefilter`) or names its
+  transport. The allowlist holds one word, `%`: an empty value is the list
+  of one empty name, which allows a remote helper named `` (from
+  `remote.<r>.vcs` = empty or a `::x` URL) and so a repository alias
+  `alias.remote-`; `%` cannot be an alias name (git refuses the key) and
+  names no helper git ships. Test: a `file://` blobless clone whose only
+  promisor setting is `partialclonefilter`, with `protocol.allow=always`,
+  `protocol.file.allow=always` and a marker `remote.origin.uploadpack`;
+  and, separately, `remote.origin.vcs` set to empty, to `none` and to `%`,
+  and `remote.origin.url` set to `::x`, each with a matching
+  `alias.remote-<name>` that drops a marker where git accepts the key:
+  with `GIT_NO_LAZY_FETCH` removed, reading a missing blob errors and
+  leaves no marker; with the empty allowlist, the empty-helper cases leave
+  the marker.
 - SR-25: one `rev-parse` pins the git dir, common dir and top level; the
   listing and every later call run with `GIT_DIR`, `GIT_COMMON_DIR` and
   `GIT_WORK_TREE` set to them. Test: open a worktree, rewrite its gitfile to
