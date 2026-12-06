@@ -301,9 +301,11 @@ commit; engine, pi and eval criteria by named tests.
   Only commands outside the sandbox can reach it.
 - Terminals can act on C1 controls and OSC 52 (clipboard writes), and bidi
   controls reorder what is shown.
-- git: the engine's protections need git 2.31 or later (`GIT_CONFIG_COUNT`);
-  `safe.bareRepository` takes effect from 2.38 and `GIT_NO_LAZY_FETCH` from
-  2.45. Ubuntu 22.04 ships 2.34, 24.04 ships 2.43, Debian 12 ships 2.39;
+- git: checking an opted-in repository needs git 2.31 or later
+  (`GIT_CONFIG_COUNT`, `--path-format`); a repository that is not opted in
+  works with any git (SR-30). `GIT_ALLOW_PROTOCOL` (2.12) blocks every
+  transport on every supported git; `safe.bareRepository` takes effect
+  from 2.38 and `GIT_NO_LAZY_FETCH` from 2.45. Ubuntu 22.04 ships 2.34, 24.04 ships 2.43, Debian 12 ships 2.39;
   the dev box has 2.53. The repository the hooks audit is found from the
   agent's `cwd`. Claude Code's sandbox lets an agent write its own
   `.git/worktrees/<id>` directory and its worktree's `.git` gitfile, so
