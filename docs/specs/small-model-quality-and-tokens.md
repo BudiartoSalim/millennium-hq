@@ -394,7 +394,8 @@ From the threat model (decisions file, T-1 to T-30).
   - The key comes only from `MILLENNIUM_EVAL_API_KEY`, never a flag, and is
     sent only in `Authorization`.
   - Its value is removed from everything printed.
-  - Requests use `redirect: "error"`.
+  - No redirect is followed: a 3xx fails the run and nothing is sent to
+    its target (`node:http` follows none).
   - The endpoint is `http:` or `https:`, with no userinfo.
   - With a key, it must be https or a loopback host. Otherwise the harness
     exits 2 before connecting.
