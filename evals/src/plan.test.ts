@@ -86,6 +86,19 @@ test("pathPatterns reads both formats on a line that mixes them, in order", () =
   for (const [value, want] of cases) assert.deepEqual(pathPatterns(value), want, value);
 });
 
+test("pathPatterns takes no prose abbreviation for a path, and still reads short file names", () => {
+  const cases: Array<[string, string[]]> = [
+    ["`a/**` and its tests (e.g. `a/a_test.go`)", ["a/**", "a/a_test.go"]],
+    ["a/**, i.e. the whole package", ["a/**"]],
+    ["a/** (e.g.: a/x.go)", ["a/**", "a/x.go"]],
+    ["a/** and docs etc. vs. b/**", ["a/**", "b/**"]],
+    ["U.S.) a.k.a. E.G. `e.g.`", []],
+    ["a.c and x/b.h.", ["a.c", "x/b.h"]],
+    ["`a.c`, eg.go", ["a.c", "eg.go"]],
+  ];
+  for (const [value, want] of cases) assert.deepEqual(pathPatterns(value), want, value);
+});
+
 test("overlaps is conservative about globs and exact about plain paths", () => {
   const cases: Array<[string, string, boolean]> = [
     ["internal/domain/**", "internal/domain/poll.go", true],

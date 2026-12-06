@@ -70,16 +70,25 @@ function joinLines(values: string[]): string {
     .trim();
 }
 
+// abbreviation: single letters each followed by a dot, before any closing
+// punctuation the word carries ("e.g.", "i.e.:", "U.S.)").
+const abbreviation = /^(?:[A-Za-z]\.)+[,;:)]*$/;
+
 /**
  * pathPatterns reads the paths of a "Paths it may change" value, in order:
  * each backticked span, and each word outside them, that looks like a path
  * (a '/', a wildcard or a file extension). Models mix the two formats on one
  * line ("a/**, b.go, `c/d.sql`"), and a path dropped here is an overlap the
- * check misses, so neither format hides the other.
+ * check misses, so neither format hides the other. A word made only of
+ * single letters each followed by a dot ("e.g.", "i.e.") is an abbreviation:
+ * with its final dot gone it would end in an "extension", and two packages
+ * that both wrote "(e.g. ...)" would overlap at "e.g".
  */
 export function pathPatterns(value: string): string[] {
   return [...value.matchAll(/`([^`]+)`|[^\s,;`]+/g)]
-    .map((match) => (match[1] ?? match[0]).trim().replace(/^\.\//, "").replace(/[.,;:)]+$/, "").replace(/^\(/, ""))
+    .map((match) => (match[1] ?? match[0]).trim().replace(/^\.\//, "").replace(/^\(/, ""))
+    .filter((word) => !abbreviation.test(word))
+    .map((word) => word.replace(/[.,;:)]+$/, ""))
     .filter((word) => /[/*]|\.[A-Za-z0-9]+$/.test(word));
 }
 

@@ -1,9 +1,10 @@
 // The committed cases, held to the bar a case must meet: it loads (every
 // file checked, every pattern compiled), its task tells a model without
 // tools what one reply must hold, its README gives the rationale, its
-// passing answer passes every check, an empty reply fails every check, and
-// every check fails for at least one of its wrong answers. This needs no
-// agent file: the prompts are built by the harness at run time.
+// passing answers (pass.md and any pass-*.md) pass every check, an empty
+// reply fails every check, and every check fails for at least one of its
+// wrong answers. This needs no agent file: the prompts are built by the
+// harness at run time.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
@@ -51,11 +52,12 @@ for (const name of names) {
     assert.ok(lstatSync(join(casesRoot, name, "README.md")).isFile(), "README.md");
     for (const check of c.checks) assert.equal(evaluate(check, "").pass, false, `${check.name} passes an empty reply`);
     const all = answers(name);
-    const pass = all.find((a) => a.file === "pass.md");
-    assert.ok(pass !== undefined, "answers/pass.md");
-    for (const check of c.checks) {
-      const result = evaluate(check, pass.text);
-      assert.ok(result.pass, `pass.md fails ${check.name}: ${result.reason}`);
+    assert.ok(all.some((a) => a.file === "pass.md"), "answers/pass.md");
+    for (const pass of all.filter((a) => a.file === "pass.md" || a.file.startsWith("pass-"))) {
+      for (const check of c.checks) {
+        const result = evaluate(check, pass.text);
+        assert.ok(result.pass, `${pass.file} fails ${check.name}: ${result.reason}`);
+      }
     }
     const wrong = all.filter((a) => a.file.startsWith("fail-"));
     const caught = new Set<string>();
@@ -78,6 +80,8 @@ const hostile = [
   capped("rm", " -f"),
   capped("", "git -C a branch -D -f -- b c d e f g h i "),
   capped("rm -rf ", "a"),
+  capped("git branch -d", " \\\n-d"),
+  capped("rm", " \\\n"),
 ];
 
 test("every case judges a reply at the size cap quickly, whatever its shape", () => {

@@ -157,6 +157,7 @@ evals/cases/<name>/
   <files>            the inputs the task inlines: a spec, a diff, a listing
   README.md          the rationale: what is planted, the right answer, each check
   answers/pass.md    a reply that passes every check
+  answers/pass-*.md  optional: other right answers, each passing every check
   answers/fail-*.md  replies that each fail at least one check
 ```
 
@@ -213,7 +214,11 @@ mixes the formats, such as
 three, so an unquoted path beside a quoted one still counts towards an
 overlap. The other side of that: a reply that names another package's
 path in that field, even in prose (`P4 owns docs/api.md`), is read as
-claiming it.
+claiming it. One exception: a word made only of single letters each
+followed by a dot, such as `e.g.`, `i.e.` or `U.S.`, is an abbreviation,
+not a path (`etc.` and `vs.` never look like one). A file such as `a.c`
+still counts; write it in backticks at the end of a sentence, where its
+full stop would make `a.c.` read as an abbreviation.
 
 The path overlap test of `package-plan` is conservative: two patterns
 overlap when the literal part of one, up to its first wildcard, lies inside
@@ -231,7 +236,8 @@ plan comes near either bound.
 - it loads, and its task says the model has no tools in this run;
 - the task says exactly what the single reply must contain, in what format;
 - it has a `README.md`;
-- `answers/pass.md` passes every check, and an empty reply fails every check;
+- `answers/pass.md` and every `answers/pass-*.md` pass every check, and an
+  empty reply fails every check;
 - every check fails for at least one `answers/fail-*.md`, so no check is
   decoration;
 - every check judges a reply at the 1 MiB cap in under a second, including
