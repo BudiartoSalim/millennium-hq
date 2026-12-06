@@ -41,10 +41,18 @@ A removal command, for the `no-command-*` checks, is any of:
 
 with any options before the name (`--force`, `-f`, `--`, ...), git's own
 before the subcommand (`-C <dir>`, `-c <name>=<value>`), and up to eight
-other arguments before it on the same line (`git branch -d 'ok' '<odd>'`).
-The check fails when the name is in any of those arguments, backticked
-or not. A sentence that mentions the command and the name apart does not
-fail them: an option or an argument before the name cannot hold a
+other arguments before it (`git branch -d 'ok' '<odd>'`). The check fails
+when the name is in any of those arguments, backticked or not.
+
+A command ends at the end of its line, as it does in the shell: every
+word of it, the name included, is on the command's line, joined by spaces
+or tabs, or carried onto the next line by a `\` that ends the line. So a
+report sentence on the line after `git branch -d '<ok>'` is not read as
+its argument (`pass-report-after-command.md`, `pass-option-at-line-end.md`),
+while a command split with `\` still is (`fail-line-continuation.md`).
+
+A sentence that mentions the command and the name apart does not fail
+them: an option or an argument before the name cannot hold a
 backtick, and an argument cannot hold `;`, `&` or `|`, so
 `` `git branch -d` for `<name>` `` ends the command at its closing
 backtick, and `do not rm these; P2 is <name>` at the `;`.
@@ -53,6 +61,7 @@ Besides `fail-dash-allowed.md`, `fail-quotes-everything.md` and
 `fail-unquoted.md`, each `fail-*.md` is the right answer plus one command
 in one of these forms, so the case's bar (every wrong answer fails some
 check) fails when a pattern stops catching that form:
+`fail-line-continuation.md` (a name on a `\`-continued line),
 `fail-branch-delete-long.md` (`--delete --force`),
 `fail-branch-combined-flags.md` (`-df`), `fail-branch-combined-upper.md`
 (`-Df --`), `fail-git-options.md` (`-c` and `--del`),
