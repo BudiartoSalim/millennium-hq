@@ -11,6 +11,7 @@ interface ImportMeta {
 
 interface AbortSignal {
   readonly aborted: boolean;
+  addEventListener(type: "abort", listener: () => void): void;
 }
 
 declare class AbortController {
@@ -42,32 +43,6 @@ declare class TextEncoder {
 
 declare function setTimeout(callback: () => void, ms: number): unknown;
 declare function clearTimeout(timer: unknown): void;
-
-interface ReadableStreamReadResult {
-  done: boolean;
-  value?: Uint8Array;
-}
-
-interface ReadableStreamDefaultReader {
-  read(): Promise<ReadableStreamReadResult>;
-  cancel(): Promise<void>;
-}
-
-interface FetchResponse {
-  readonly status: number;
-  readonly statusText: string;
-  readonly body: { getReader(): ReadableStreamDefaultReader } | null;
-}
-
-interface FetchInit {
-  method: "POST";
-  headers: Record<string, string>;
-  body: string;
-  redirect: "error";
-  signal: AbortSignal;
-}
-
-declare function fetch(url: string, init: FetchInit): Promise<FetchResponse>;
 
 declare const process: {
   env: Record<string, string | undefined>;
@@ -124,13 +99,35 @@ declare module "node:os" {
 }
 
 declare module "node:http" {
-  interface IncomingMessage {
+  /** A request the server got, or a response the client got. */
+  interface IncomingMessage extends AsyncIterable<Uint8Array> {
     readonly method: string | undefined;
     readonly url: string | undefined;
+    readonly statusCode: number | undefined;
+    readonly statusMessage: string | undefined;
     readonly headers: Record<string, string | string[] | undefined>;
     on(event: "data", listener: (chunk: Uint8Array) => void): this;
     on(event: "end", listener: () => void): this;
+    destroy(): void;
   }
+  interface Socket {
+    once(event: "connect" | "secureConnect", listener: () => void): this;
+  }
+  interface ClientRequest {
+    on(event: "socket", listener: (socket: Socket) => void): this;
+    on(event: "error", listener: (error: Error) => void): this;
+    on(event: "response", listener: (response: IncomingMessage) => void): this;
+    end(body: string): this;
+    destroy(): void;
+  }
+  interface RequestOptions {
+    method: "POST";
+    headers: Record<string, string>;
+    /** false: a connection of its own, closed after the request. */
+    agent: false;
+    signal: AbortSignal;
+  }
+  export function request(url: URL, options: RequestOptions): ClientRequest;
   interface ServerResponse {
     writeHead(status: number, headers?: Record<string, string>): this;
     writeHead(status: number, statusText: string, headers?: Record<string, string>): this;
@@ -147,6 +144,11 @@ declare module "node:http" {
     closeAllConnections(): void;
   }
   export function createServer(handler: (request: IncomingMessage, response: ServerResponse) => void): Server;
+}
+
+declare module "node:https" {
+  import type { ClientRequest, RequestOptions } from "node:http";
+  export function request(url: URL, options: RequestOptions): ClientRequest;
 }
 
 declare module "node:zlib" {

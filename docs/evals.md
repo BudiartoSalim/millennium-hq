@@ -30,24 +30,62 @@ node evals/src/main.ts --endpoint http://127.0.0.1:8080 --model qwen3-coder
 | `--runs N` | 3 | Runs per case, 1 to 100. A model's answers vary; one run says little. |
 | `--body-extra FILE` | none | A JSON object merged into every request body (below). |
 | `--format text\|json` | `text` | The text report goes to stderr; `json` prints the JSON report to stdout instead. |
-| `--timeout SECONDS` | 300 | Per request, from connecting to the last byte of the body. |
+| `--timeout SECONDS` | 300 | Per request, from connecting to the last byte of the body; up to 3 decimals, at most 86400 (24 hours). |
 
 Requests go one at a time, in case-name order. Each reply is read up to
-1 MiB of decoded bytes; a longer one is cut off and its run fails.
+1 MiB; a longer one is cut off and its run fails.
 
 **The key.** If the endpoint needs one, set `MILLENNIUM_EVAL_API_KEY`. It
 is sent only as `Authorization: Bearer <key>`, never taken from a flag or a
 case, and removed from everything the harness prints. With a key, the
 endpoint must be `https:` or a loopback address (`localhost`, `127.x.x.x`,
 `[::1]`), so the key never crosses a network in clear text. Redirects are
-refused, so the key goes nowhere but the endpoint you named.
+not followed: a `3xx` answer fails the run like any other status that is
+not 200, so the request and the key go nowhere but the endpoint you named.
+
+### Requests and timeouts
+
+Each request is a plain `POST` with Node's `node:http` or `node:https`, on
+a connection of its own that is closed after it. The harness does not use
+Node's `fetch`: it gives up on its own after 300 s without headers or
+without body data, whatever `--timeout` says, and a server such as
+llama-server sends no headers for a non-streamed reply until the whole
+reply is written. A model that takes tens of minutes per reply needs a
+`--timeout` above that time, and gets it.
+
+`--timeout` is the only time limit. One timer starts when the request
+does and covers making the connection, waiting for the headers, and
+reading the whole body; when it fires the request is aborted, and the
+run fails with `timed out after N s`. A slow model may answer late, or
+think without end: set `--timeout` to what you are willing to wait for one
+reply (for example `--timeout 3600` for an hour), up to 24 hours.
+
+The request asks for an unencoded body (`Accept-Encoding: identity`). A
+response that is compressed anyway (any `Content-Encoding` other than
+`identity`) fails its run unread: the harness does not decompress what a
+server sends, so the 1 MiB cap is a cap on what it reads, whatever
+`Content-Length` says.
+
+What happens to the run when a request goes wrong:
+
+| What happened | The run | The harness |
+|---|---|---|
+| No connection could be made: refused, no route, no such host, a failed TLS handshake | `could not reach the endpoint: ...` | Stops at once, exit 2. The partial report is still printed. |
+| The timeout fired, at any stage | fails: `timed out after N s` | Goes on with the next run. |
+| A status other than 200, a redirect included | fails: `status N ...` | Goes on. |
+| The body passed 1 MiB, or came compressed | fails | Goes on. |
+| The body is not a chat completion | fails | Goes on. |
+| The connection broke off after it was made (reset, closed early) | fails: `the request failed: ...` or `the response broke off: ...` | Goes on. |
+
+A failed run fails every check, `not-matches` included, and makes the
+harness exit 2 once every run is done.
 
 ### Exit status
 
 | Status | Meaning |
 |---|---|
 | 0 | Every run got a usable reply, whether or not its checks passed. Read the report for the scores. |
-| 2 | A bad argument, a malformed case or an unknown agent or skill, before any request; the endpoint unreachable or redirecting, which stops the run at once (the partial report is still printed); or a run without a usable reply (timed out, cut off at 1 MiB, a non-200 status, a body that is not a chat completion). Such a run fails every check, `not-matches` included. |
+| 2 | A bad argument, a malformed case or an unknown agent or skill, before any request; an endpoint no connection could be made to, which stops the run at once (the partial report is still printed); or at least one run without a usable reply (timed out, cut off at 1 MiB, a compressed body, a status other than 200, a body that is not a chat completion, a connection that broke off). Such a run fails every check, `not-matches` included, and the runs after it still happen. |
 
 ### The report
 

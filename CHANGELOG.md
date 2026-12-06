@@ -191,9 +191,14 @@ docs/checks.md, "Reading the repository with git".
   system prompt is built from the agent file and its skills as pi builds
   it. Checks read only the reply's content; a reasoning field is measured,
   never scored. The harness never runs or writes model output, caps replies
-  at 1 MiB, times requests out after 300 s, takes its key only from
-  `MILLENNIUM_EVAL_API_KEY` and strips terminal controls from what it
-  prints.
+  at 1 MiB, takes its key only from `MILLENNIUM_EVAL_API_KEY` and strips
+  terminal controls from what it prints. Requests go out with `node:http`,
+  not `fetch` (whose own 300 s limits cut off a slow model's replies), so
+  `--timeout` (default 300 s, up to 24 hours) is the only time limit, from
+  connecting to the last byte. A timeout, a non-200 status (a redirect
+  included), a compressed or oversized body or a connection that breaks
+  off fails that run and the harness goes on; only an endpoint no
+  connection can be made to stops it.
 - **pi**: `millennium_agent` starts the three security agents and gives the
   performance reviewer its own worktree without edit or write tools.
   docs/pi.md notes that pi agents, having no sandbox, can write your real

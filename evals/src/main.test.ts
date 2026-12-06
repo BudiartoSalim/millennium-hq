@@ -3,20 +3,21 @@ import { test } from "node:test";
 import { symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { cases, plugin, reviewCase, tempDir, writeTree } from "./__tests__/fixtures.ts";
-import { answer, recordingFetch, startServer, testKey, type FakeServer, type Handler } from "./__tests__/server.ts";
+import { answer, held, recordingTransport, startServer, testKey, type FakeServer, type Handler } from "./__tests__/server.ts";
 import { main, processEnvironment, readBodyExtra, type Environment } from "./main.ts";
+import { nodeTransport } from "./transport.ts";
 
 interface Outcome {
   code: number;
   stdout: string;
   stderr: string;
-  fetched: string[];
+  requested: string[];
 }
 
 // harness runs main against a fixture plugin and cases, collecting its output
-// and every URL it fetched. env defaults to no key.
+// and every URL it sent a request to. env defaults to no key.
 async function harness(args: string[], options: { casesRoot?: string; env?: Record<string, string>; pluginRoot?: string } = {}): Promise<Outcome> {
-  const { fetch, urls } = recordingFetch();
+  const { transport, urls } = recordingTransport();
   let stdout = "";
   let stderr = "";
   const environment: Environment = {
@@ -24,12 +25,12 @@ async function harness(args: string[], options: { casesRoot?: string; env?: Reco
     env: options.env ?? {},
     pluginRoot: options.pluginRoot ?? plugin(),
     casesRoot: options.casesRoot ?? cases({ review: reviewCase }),
-    fetch,
+    transport,
     stdout: (text) => (stdout += text),
     stderr: (text) => (stderr += text),
   };
   const code = await main(environment);
-  return { code, stdout, stderr, fetched: urls };
+  return { code, stdout, stderr, requested: urls };
 }
 
 async function withServer(handler: Handler, body: (server: FakeServer) => Promise<void>): Promise<void> {
@@ -120,12 +121,13 @@ test("readBodyExtra wants a small JSON object that leaves the harness's fields a
   for (const [name, want] of cases) assert.throws(() => readBodyExtra(join(dir, name)), want, name);
 });
 
-test("a run that fails (status, timeout, cap, malformed) counts as failed and the harness exits 2", async () => {
+test("a run that fails (status, timeout, cap, malformed, reset) counts as failed, the next run still happens, and the harness exits 2", async () => {
   const handlers: Array<[Handler, RegExp]> = [
     [(_q, r) => (r.writeHead(500, { "content-type": "text/plain" }), r.end("server error")), /failed: status 500/],
     [() => undefined, /failed: timed out after 0\.2 s/],
     [(_q, r) => (r.writeHead(200), r.end("x".repeat((1 << 20) + 10))), /failed: the response exceeded 1048576 bytes/],
     [(_q, r) => (r.writeHead(200), r.end("{}")), /failed: the response has no choices\[0\]\.message\.content/],
+    [(_q, r) => r.destroy(), /failed: the request failed: socket hang up/],
   ];
   for (const [handler, want] of handlers) {
     await withServer(handler, async (server) => {
@@ -134,8 +136,22 @@ test("a run that fails (status, timeout, cap, malformed) counts as failed and th
       assert.equal(server.received.length, 2);
       assert.match(result.stderr, want);
       assert.match(result.stderr, /  says-ok  0\/2     0%\n/);
+      assert.doesNotMatch(result.stderr, /stopped early/);
     });
   }
+});
+
+test("headers held past --timeout fail that run as a timeout, and the next run still gets its reply", async () => {
+  let requests = 0;
+  const firstHeld: Handler = (request, response) => (++requests === 1 ? held(1000, answer("OK")) : answer("OK"))(request, response);
+  await withServer(firstHeld, async (server) => {
+    const result = await harness(run(server, "--timeout", "0.3"));
+    assert.equal(result.code, 2, result.stderr);
+    assert.equal(server.received.length, 2);
+    assert.match(result.stderr, /evals: review run 1\/2: 0\.[3-9] s, failed: timed out after 0\.3 s\nevals: review run 2\/2: [0-9.]+ s\n/);
+    assert.match(result.stderr, /  says-ok  1\/2     50%\n/);
+    assert.doesNotMatch(result.stderr, /stopped early/);
+  });
 });
 
 test("an oversized reply fails a case whose only check is not-matches", async () => {
@@ -160,8 +176,8 @@ test("an endpoint that is down stops the harness with exit 2", async () => {
   await server.close();
   const result = await harness(run(server));
   assert.equal(result.code, 2);
-  assert.equal(result.fetched.length, 1);
-  assert.match(result.stderr, /stopped early: could not reach the endpoint: fetch failed/);
+  assert.equal(result.requested.length, 1);
+  assert.match(result.stderr, /stopped early: could not reach the endpoint: connect ECONNREFUSED 127\.0\.0\.1:[0-9]+\n/);
 });
 
 test("a malformed case, a bad file or a missing agent exits 2 before any request", async () => {
@@ -186,7 +202,7 @@ test("a malformed case, a bad file or a missing agent exits 2 before any request
       assert.equal(result.code, 2, result.stderr);
       assert.match(result.stderr, want);
       assert.match(result.stderr, /^evals: /);
-      assert.deepEqual(result.fetched, []);
+      assert.deepEqual(result.requested, []);
     }
     assert.equal(server.received.length, 0);
   });
@@ -207,7 +223,7 @@ test("bad arguments exit 2 before any request, and --help exits 0", async () => 
       assert.equal(result.code, 2, args.join(" "));
       assert.match(result.stderr, want);
       assert.match(result.stderr, /run with --help for the usage\n$/);
-      assert.deepEqual(result.fetched, []);
+      assert.deepEqual(result.requested, []);
     }
     assert.equal(server.received.length, 0);
   });
@@ -230,7 +246,7 @@ test("with a key, a plain-http endpoint off this machine exits 2 without connect
   const result = await harness(["--endpoint", "http://192.0.2.10:8080", "--model", "m"], { env: { MILLENNIUM_EVAL_API_KEY: testKey } });
   assert.equal(result.code, 2);
   assert.match(result.stderr, /must be https or a loopback address/);
-  assert.deepEqual(result.fetched, []);
+  assert.deepEqual(result.requested, []);
 });
 
 test("a 401 that echoes the key leaks it to neither stream", async () => {
@@ -256,9 +272,10 @@ test("a redirect fails the run and the second server gets nothing", async () => 
       async (first) => {
         const result = await harness(run(first), { env: { MILLENNIUM_EVAL_API_KEY: testKey } });
         assert.equal(result.code, 2);
-        assert.equal(first.received.length, 1);
+        assert.equal(first.received.length, 2);
         assert.equal(second.received.length, 0);
-        assert.match(result.stderr, /stopped early: could not reach the endpoint: fetch failed: unexpected redirect/);
+        assert.deepEqual(result.requested, [`${first.url}/v1/chat/completions`, `${first.url}/v1/chat/completions`]);
+        assert.match(result.stderr, /evals: review run 1\/2: [0-9.]+ s, failed: status 302 Found\n/);
       },
     );
   });
@@ -294,8 +311,9 @@ test("an unexpected error is reported and exits 2", async () => {
   assert.match(result.stderr, /^evals: unexpected error: ENOENT/);
 });
 
-test("processEnvironment points at this checkout's plugin and cases", () => {
+test("processEnvironment points at this checkout's plugin and cases, and sends with node:http", () => {
   const environment = processEnvironment();
+  assert.equal(environment.transport, nodeTransport);
   assert.match(environment.pluginRoot, /[/\\]plugin$/);
   assert.match(environment.casesRoot, /[/\\]evals[/\\]cases$/);
   assert.deepEqual(environment.args, process.argv.slice(2));

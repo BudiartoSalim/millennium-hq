@@ -27,6 +27,17 @@ test("parseArgs reads every flag", () => {
   assert.equal(options.timeoutMs, 250);
 });
 
+test("--timeout takes hours, up to 24, for a slow model", () => {
+  const cases: Array<[string, number]> = [
+    ["0.001", 1],
+    ["900", 900_000],
+    ["14400", 14_400_000],
+    ["86400", 86_400_000],
+  ];
+  for (const [value, ms] of cases) assert.equal(parseArgs([...minimal, "--timeout", value]).timeoutMs, ms, value);
+  assert.throws(() => parseArgs([...minimal, "--timeout", "86400.001"]), /--timeout must be a number of seconds above 0, at most 86400/);
+});
+
 test("parseArgs answers --help whatever else is given", () => {
   assert.equal(parseArgs(["--help"]).help, true);
   assert.equal(parseArgs(["-h", "--bogus"]).help, true);

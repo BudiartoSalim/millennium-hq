@@ -2,23 +2,26 @@
 // OpenAI-compatible endpoint and reports each case's pass rate per check.
 //
 //   node evals/src/main.ts --endpoint URL --model NAME [--case GLOB] [--runs N]
-//                          [--body-extra FILE] [--format text|json]
+//                          [--body-extra FILE] [--format text|json] [--timeout SECONDS]
 //
 // Exit 0: every run got a usable reply, whether or not checks passed.
 // Exit 2: it could not run: a bad argument, a malformed case, an agent or
-// skill that does not exist, an unreachable endpoint, or a run that timed
-// out, was cut at the size cap, got a non-200 status or a malformed reply.
+// skill that does not exist, or an endpoint no connection could be made to,
+// which stops the harness at once; or a run that timed out, was cut at the
+// size cap, got a non-200 status or a malformed reply, or broke off, which
+// fails that run while the harness goes on with the next.
 // Model output is data: it is never executed, imported or written to a file.
 import { lstatSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chatURL, parseArgs, usage, UsageError, type Options } from "./args.ts";
 import { loadCase, selectCases } from "./cases.ts";
-import type { Fetch } from "./client.ts";
+import type { Transport } from "./client.ts";
 import { CaseError } from "./files.ts";
 import { agentPrompt, PromptError, skillPrompt } from "./prompt.ts";
 import { renderJson, renderText, type Header } from "./report.ts";
 import { completed, runCases, type Planned } from "./runner.ts";
 import { printable } from "./sanitize.ts";
+import { nodeTransport } from "./transport.ts";
 
 /** Environment is everything main needs from the machine. */
 export interface Environment {
@@ -26,7 +29,7 @@ export interface Environment {
   env: Record<string, string | undefined>;
   pluginRoot: string;
   casesRoot: string;
-  fetch: Fetch;
+  transport: Transport;
   stdout(text: string): void;
   stderr(text: string): void;
 }
@@ -59,7 +62,7 @@ async function run(environment: Environment, key: string | undefined): Promise<n
   const planned = plan(environment, options.caseGlob);
   const progress = (line: string) => environment.stderr(printable(`evals: ${line}\n`, key));
   const settings = { url, key, model: options.model, runs: options.runs, timeoutMs: options.timeoutMs, bodyExtra };
-  const results = await runCases(planned, settings, environment.fetch, progress);
+  const results = await runCases(planned, settings, environment.transport, progress);
   const header: Header = { model: options.model, endpoint: url, runs: options.runs, timeoutMs: options.timeoutMs, bodyExtra: json(bodyExtra) };
   if (options.format === "json") environment.stdout(renderJson(header, results, key));
   else environment.stderr(renderText(header, results, key));
@@ -110,14 +113,14 @@ function json(value: Record<string, unknown> | undefined): string | undefined {
   return value === undefined ? undefined : JSON.stringify(value);
 }
 
-/** processEnvironment is the real machine: this checkout's plugin and cases, fetch, and the process's streams. */
+/** processEnvironment is the real machine: this checkout's plugin and cases, the node:http transport, and the process's streams. */
 export function processEnvironment(): Environment {
   return {
     args: process.argv.slice(2),
     env: process.env,
     pluginRoot: fileURLToPath(new URL("../../plugin", import.meta.url).href),
     casesRoot: fileURLToPath(new URL("../cases", import.meta.url).href),
-    fetch,
+    transport: nodeTransport,
     stdout: (text) => process.stdout.write(text),
     stderr: (text) => process.stderr.write(text),
   };

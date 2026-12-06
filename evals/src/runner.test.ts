@@ -2,22 +2,23 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { completion } from "./__tests__/server.ts";
 import type { Case } from "./cases.ts";
-import type { Fetch } from "./client.ts";
+import { Unreachable, type Transport } from "./client.ts";
 import { chars, completed, requestBody, runCases, userMessage, type Settings } from "./runner.ts";
 
-// fakeFetch answers from a script, no network: a status and body, or a rejection.
-function fakeFetch(script: Array<[number, string] | Error>): { fetch: Fetch; bodies: string[] } {
+// fakeTransport answers from a script, no network: a status and body, or a rejection.
+function fakeTransport(script: Array<[number, string] | Error>): { transport: Transport; bodies: string[] } {
   const bodies: string[] = [];
-  const fetch: Fetch = (_url, init) => {
-    bodies.push(init.body);
+  const transport: Transport = (outgoing) => {
+    bodies.push(outgoing.body);
     const next = script.shift();
     if (next === undefined || next instanceof Error) return Promise.reject(next ?? new Error("script ran out"));
     const [status, text] = next;
-    const chunks = [new TextEncoder().encode(text)];
-    const reader = { read: () => Promise.resolve(chunks.length > 0 ? { done: false, value: chunks.shift() } : { done: true }), cancel: () => Promise.resolve() };
-    return Promise.resolve({ status, statusText: "", body: { getReader: () => reader } });
+    const body = (async function* () {
+      yield new TextEncoder().encode(text);
+    })();
+    return Promise.resolve({ status, statusText: "", body });
   };
-  return { fetch, bodies };
+  return { transport, bodies };
 }
 
 const kase: Case = {
@@ -57,13 +58,13 @@ test("requestBody puts the extra fields first and keeps the harness's own", () =
 });
 
 test("runCases runs each case N times in order and judges each reply's content only", async () => {
-  const { fetch, bodies } = fakeFetch([
+  const { transport, bodies } = fakeTransport([
     [200, completion("OK, no LGTM")],
     [200, completion("", { reasoning_content: "OK" })],
     [200, completion("OK")],
   ]);
   const progress: string[] = [];
-  const results = await runCases([{ case: kase, system: "sys" }], settings, fetch, (line) => progress.push(line));
+  const results = await runCases([{ case: kase, system: "sys" }], settings, transport, (line) => progress.push(line));
   assert.equal(bodies.length, 3);
   assert.equal(results.stopped, undefined);
   const [result] = results.cases;
@@ -86,13 +87,13 @@ test("runCases runs each case N times in order and judges each reply's content o
 
 test("a run without a usable reply fails every check, not-matches included", async () => {
   const big = "x".repeat((1 << 20) + 1);
-  const { fetch } = fakeFetch([
+  const { transport } = fakeTransport([
     [500, "boom"],
     [200, big],
     [200, "not json"],
   ]);
   const progress: string[] = [];
-  const results = await runCases([{ case: kase, system: "sys" }], settings, fetch, (line) => progress.push(line));
+  const results = await runCases([{ case: kase, system: "sys" }], settings, transport, (line) => progress.push(line));
   const runs = results.cases[0]?.runs ?? [];
   assert.deepEqual(
     runs.map((run) => [run.outcome, run.failure]),
@@ -112,12 +113,25 @@ test("a run without a usable reply fails every check, not-matches included", asy
 });
 
 test("an unreachable endpoint stops the run at once", async () => {
-  const { fetch, bodies } = fakeFetch([[200, completion("OK")], new Error("connect ECONNREFUSED")]);
-  const results = await runCases([{ case: kase, system: "s" }, { case: { ...kase, name: "second" }, system: "s" }], settings, fetch, () => undefined);
+  const { transport, bodies } = fakeTransport([[200, completion("OK")], new Unreachable("connect ECONNREFUSED 127.0.0.1:1")]);
+  const results = await runCases([{ case: kase, system: "s" }, { case: { ...kase, name: "second" }, system: "s" }], settings, transport, () => undefined);
   assert.equal(bodies.length, 2);
-  assert.equal(results.stopped, "could not reach the endpoint: connect ECONNREFUSED");
+  assert.equal(results.stopped, "could not reach the endpoint: connect ECONNREFUSED 127.0.0.1:1");
   assert.deepEqual(results.cases.map((c) => c.runs.map((run) => run.outcome)), [["reply", "unreachable"]]);
   assert.equal(results.cases[0]?.runs[1]?.text, "");
+  assert.equal(completed(results), false);
+});
+
+test("a connection that breaks off fails its run and the harness goes on", async () => {
+  const { transport, bodies } = fakeTransport([new Error("socket hang up"), [200, completion("OK")], [200, completion("OK")], [200, completion("OK")]]);
+  const second = { case: { ...kase, name: "second", checks: [] }, system: "s" };
+  const results = await runCases([{ case: kase, system: "s" }, second], { ...settings, runs: 2 }, transport, () => undefined);
+  assert.equal(bodies.length, 4);
+  assert.equal(results.stopped, undefined);
+  assert.deepEqual(results.cases.map((c) => c.runs.map((run) => [run.outcome, run.failure])), [
+    [["failed", "the request failed: socket hang up"], ["reply", undefined]],
+    [["reply", undefined], ["reply", undefined]],
+  ]);
   assert.equal(completed(results), false);
 });
 
