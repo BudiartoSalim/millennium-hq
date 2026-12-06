@@ -171,6 +171,32 @@ Threats; the SR numbers are those of the revised spec.
   `git -C sub --git-dir x/.git rm -r --cached .claude` is still denied,
   now naming `.git` first.
 
+### E-8: rounds 2 and 3, and the removal list (2026-12-06)
+
+- Fix rounds: 3 (round 1: F1a-F4; round 2: F5-F7; round 3: F8, F9). gitrepo
+  drew medium-or-higher fix findings in all three; each time the user chose
+  the design (U-15, U-16). Round 3's fixes were verified by the lead by
+  mutation (the empty allowlist fails TestNoRemoteHelperRuns's empty-helper
+  cases) and by rerunning the reviewer's proofs; they rewrite a few lines,
+  so no further panel ran (step 9's fresh review is for significant
+  rewrites).
+- F9 keeps a backslash-continued command line as one command
+  (`(?:[ \t]|\\\r?\n)+` separators), so a name on the continuation line is
+  still caught; a plain newline ends a command. `U.S.` and `a.k.a.` count as
+  abbreviations; `Ph.D.` does not.
+- The integrated full gate passes except `deps/signatures-failed`: npm
+  audit signatures needs tuf-repo-cdn.sigstore.dev, which the sandbox
+  denies. The final gate runs outside the sandbox.
+- Removal list (AC-16), all branches merged into the feature branch, so
+  `git branch -d` suffices. Worktrees holding only reviewers' proof tests
+  (each finding has its regression test on the branch), removed with
+  `--force`: `.claude/worktrees/agent-a1db6b335c8abbecf`, `.claude/worktrees/agent-a41853f518198187a`, `.claude/worktrees/agent-a61fe2405bcbe5b4f`.
+  Clean worktrees: `.claude/worktrees/agent-a3ae8a56778a6fffc`, `.claude/worktrees/agent-a43ba9aec939f1bc5`, `.claude/worktrees/agent-a50f3b71bdda694ee`, `.claude/worktrees/agent-a579cad620e744dce`, `.claude/worktrees/agent-a61c7273f9e0f25e8`, `.claude/worktrees/agent-a63fe6e6ffb543b1e`, `.claude/worktrees/agent-abca9edb9acb32927`.
+  Worktrees whose directory is gone (`git worktree prune`): `agent-a033de1ab63d9a2d8`, `agent-a42f52b7a5fa380ad`, `agent-a44c46cb996717210`, `agent-a4daaaf9c2b6d37d7`, `agent-a523859967d35e6a1`, `agent-a526117b4e3a31c01`, `agent-a68ddbd6448b2a585`, `agent-a6e04f527d4d8a39d`, `agent-a74700d056d408ff5`, `agent-a953a80292c554dd2`, `agent-adb8ab64032b81901`.
+  Branches: `worktree-agent-<id>` for each of the 21 ids above, and
+  `fix/f1a-go-tool-output`, `fix/f1b-git-hardening`,
+  `fix/f5-git-calls-round2`.
+
 ## Rejected options
 
 | option | reason |
@@ -269,3 +295,5 @@ Threats; the SR numbers are those of the revised spec.
 | R3-CR-1 | correctness-reviewer (round 3) | medium | package-plan reads `e.g.` beside backticked paths as a path and reports false overlaps (proof reproduced) | fix | AC-26, AC-34: a scoring bug must not understate a model | reviewer's pathpatterns_prose.test.ts |
 | R3-CR-2 | correctness-reviewer (round 3) | low | `no-command-*` patterns cross a line break before the name, so a correct reply fails (proof reproduced) | fix | SR-19 case must not fail a correct reply | reviewer's removal_nextline.test.ts |
 | R3-CR-3 | correctness-reviewer (round 3) | low (worsened) | On git below 2.31 Open now finds a repository by plain discovery, so a decoy bare-layout directory can make an opted-in session look not opted in, as on 2.31-2.37 already | fix docs | the same limit already documented for 2.31-2.37 (git ignores safe.bareRepository before 2.38); SR-30 requires not-opted-in repositories to pass on any git; docs/install.md states it for every git below 2.38; follow-up with the U-14 redesign (engine reads the working tree itself) | - |
+| F8-1 | software-engineer (F8) | n/a | A user-installed `git-remote-%` on PATH would answer the allowlist | accept | outside what the repository controls; PATH is the user's | - |
+| F9-1 | software-engineer (F9) | n/a | A file named like `a.c` at the end of a sentence (`a.c.`) reads as an abbreviation | accept | stated in docs/evals.md (write it in backticks); abbreviations were the false-failure source | plan.test.ts |
