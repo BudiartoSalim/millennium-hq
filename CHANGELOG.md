@@ -126,9 +126,11 @@ docs/checks.md, "Reading the repository with git".
 - **No fetch.** In a partial clone, reading an object the clone lacks
   fetched it from the remote, running `remote.<name>.uploadpack`,
   `core.sshCommand` or a credential helper. The engine's git calls now
-  allow no transport at all (`GIT_ALLOW_PROTOCOL` empty, which overrides
-  the config's `protocol.*.allow`), so it is an error on every git
-  version, whatever makes the remote a promisor.
+  allow no transport the repository can reach (`GIT_ALLOW_PROTOCOL=%`,
+  which overrides the config's `protocol.*.allow`; an empty value would
+  allow a remote helper with an empty name, which a repository alias
+  `alias.remote-` answers), so it is an error on every git version,
+  whatever makes the remote a promisor.
 - **The repository is pinned.** The git directory, common directory and
   working tree are found once, and every later git call names them, so a
   worktree's `.git` file or `commondir` file rewritten during a run cannot

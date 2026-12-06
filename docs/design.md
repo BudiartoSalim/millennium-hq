@@ -318,17 +318,23 @@ Additional rules:
   defense in depth. Every git call runs without a shell, refuses
   revisions that look like options, and passes `-c core.fsmonitor=false`,
   `-c safe.bareRepository=explicit` (a directory laid out as a bare
-  repository is not discovered; git 2.38 and later), `GIT_ALLOW_PROTOCOL`
-  empty and `GIT_NO_LAZY_FETCH=1`. A partial clone fetches missing objects,
+  repository is not discovered; git 2.38 and later), `GIT_ALLOW_PROTOCOL=%`
+  and `GIT_NO_LAZY_FETCH=1`. A partial clone fetches missing objects,
   running the remote's programs, and the repository's config decides what
   makes a remote a promisor (`remote.<r>.partialclonefilter` alone does), so
   the engine does not try to recognise one: git's documentation makes a set
   `GIT_ALLOW_PROTOCOL` behave as `protocol.allow=never` with only the
-  listed protocols allowed, overriding the config, and empty it lists none,
-  while any word would name a protocol (a remote helper reached by
-  `word::` URLs). No call can use a transport, on every git (user decision
-  U-15, replacing U-13's partial-clone rule); `GIT_NO_LAZY_FETCH` (2.45)
-  stops the fetch before it starts. `Open` asks git its version, then runs
+  listed protocols allowed, overriding the config. The list cannot be
+  empty: git splits an empty value into the list of one empty name, which
+  allows the remote helper named `` (an empty `remote.<r>.vcs`, or a `::x`
+  URL), run as `git remote-` and so answered by a repository alias
+  `alias.remote-` (review round 3, R3-SEC-1). Nor can it be a word, since
+  `remote.<r>.vcs` names any helper and `alias.remote-<word>` answers it.
+  It holds `%`, which git refuses as an alias key and which names no
+  helper git ships (user decision U-16, refining U-15). No call can use a
+  transport the repository can reach, on every git (U-15, replacing U-13's
+  partial-clone rule); `GIT_NO_LAZY_FETCH` (2.45) stops the fetch before it
+  starts, and below 2.45 the allowlist is the only barrier. `Open` asks git its version, then runs
   one `rev-parse` for the absolute git
   directory, common directory and top level (`--path-format=absolute`,
   2.31; an older git is asked for the top level, then, there, for the two

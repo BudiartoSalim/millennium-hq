@@ -199,17 +199,8 @@ func TestDiffsRunNothingInANestedRepository(t *testing.T) {
 // with GIT_NO_LAZY_FETCH turned off, as git before 2.45 ignores it. The
 // same read as a user runs it fetches, which shows the clone would.
 func TestNoCallFetches(t *testing.T) {
-	src := newRepo(t)
 	m := newMarkers(t)
-	write(t, src, "a.go", "package a\n")
-	commitAll(t, src, "base")
-	gitT(t, src, "config", "uploadpack.allowFilter", "true")
-	clone := filepath.Join(t.TempDir(), "clone")
-	gitT(t, src, "clone", "-q", "--filter=blob:none", "--no-checkout", "file://"+src, clone)
-	gitT(t, clone, "config", "--unset", "remote.origin.promisor")
-	gitT(t, clone, "config", "--get", "remote.origin.partialclonefilter")
-	gitT(t, clone, "config", "protocol.allow", "always")
-	gitT(t, clone, "config", "protocol.file.allow", "always")
+	clone, blob := bloblessClone(t)
 	script := filepath.Join(t.TempDir(), "upload-pack")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\n"+m.command("uploadpack", `exec git-upload-pack "$@"`)+"\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -220,22 +211,115 @@ func TestNoCallFetches(t *testing.T) {
 	if data, found, err := repo.ReadAt(t.Context(), "HEAD", "a.go"); err == nil {
 		t.Fatalf("ReadAt = %q, %v; want an error for a blob the clone lacks", data, found)
 	}
-	blob, err := repo.git(t.Context(), "rev-parse", "HEAD:a.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	lazy := repo.pinned()
-	lazy.env = append(lazy.env, "GIT_NO_LAZY_FETCH=0")
-	if data, err := lazy.output(t.Context(), "cat-file", "blob", trimLine(blob)); err == nil {
-		t.Fatalf("with GIT_NO_LAZY_FETCH off: cat-file = %q; want an error for a blob the clone lacks", data)
-	}
+	assertLazyReadFails(t, repo, blob)
 	m.assertNone(t)
 
-	if out, err := exec.Command("git", "-C", clone, "cat-file", "blob", trimLine(blob)).CombinedOutput(); err != nil {
+	if out, err := exec.Command("git", "-C", clone, "cat-file", "blob", blob).CombinedOutput(); err != nil {
 		t.Fatalf("git's defaults did not fetch the blob: %v\n%s", err, out)
 	}
 	if _, err := os.Stat(filepath.Join(string(m), "uploadpack")); err != nil {
 		t.Fatalf("git's defaults fetched without running uploadpack: %v", err)
+	}
+}
+
+// SR-24 (U-16): the transport allowlist names no helper a repository can
+// answer. The promisor's transport may be a remote helper, which git runs
+// as `git remote-<name>` and a repository alias answers: one named empty
+// (an empty remote.origin.vcs, or a "::x" URL), which an empty allowlist
+// allows as the list of one empty name; one named "none", which an
+// allowlist of that word allows; and one named "%", the engine's
+// allowlist, whose alias git refuses as a key, so it is written as an
+// [alias "remote-%"] section. Each alias leaves a marker. With
+// GIT_NO_LAZY_FETCH off, as git before 2.45 ignores it, the engine's read
+// of a missing blob fails and leaves none; the same read under the
+// allowlist that names the helper leaves it, which shows the alias runs.
+func TestNoRemoteHelperRuns(t *testing.T) {
+	tests := []struct {
+		name     string
+		remote   func(t *testing.T, clone, alias string)
+		allowing []string
+	}{
+		{"an empty vcs", func(t *testing.T, clone, alias string) {
+			gitT(t, clone, "config", "remote.origin.vcs", "")
+			gitT(t, clone, "config", "alias.remote-", alias)
+		}, []string{""}},
+		{"a ::x url", func(t *testing.T, clone, alias string) {
+			gitT(t, clone, "config", "remote.origin.url", "::x")
+			gitT(t, clone, "config", "alias.remote-", alias)
+		}, []string{""}},
+		{"the vcs none", func(t *testing.T, clone, alias string) {
+			gitT(t, clone, "config", "remote.origin.vcs", "none")
+			gitT(t, clone, "config", "alias.remote-none", alias)
+		}, []string{"none"}},
+		// Not named after "%": t.TempDir() takes the test's name, and the
+		// file:// URL would read a "%" in it as an escape.
+		{"the vcs percent", func(t *testing.T, clone, alias string) {
+			gitT(t, clone, "config", "remote.origin.vcs", "%")
+			appendConfig(t, clone, "[alias \"remote-%\"]\n\tcommand = \""+alias+"\"\n")
+		}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := newMarkers(t)
+			clone, blob := bloblessClone(t)
+			tt.remote(t, clone, "!"+m.command("helper", "false"))
+
+			assertLazyReadFails(t, open(t, clone), blob)
+			m.assertNone(t)
+
+			for _, allow := range tt.allowing {
+				assertHelperRuns(t, clone, blob, allow, m)
+			}
+		})
+	}
+}
+
+// assertHelperRuns reads blob as git does with GIT_ALLOW_PROTOCOL set to
+// allow and lazy fetches on, and fails the test unless the read fails and
+// the helper's alias left its marker.
+func assertHelperRuns(t *testing.T, clone, blob, allow string, m markers) {
+	t.Helper()
+	cmd := exec.Command("git", "-C", clone, "cat-file", "blob", blob)
+	cmd.Env = append(os.Environ(), "GIT_ALLOW_PROTOCOL="+allow, "GIT_NO_LAZY_FETCH=0")
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("GIT_ALLOW_PROTOCOL=%q: the read fetched the blob: %s", allow, out)
+	}
+	if _, err := os.Stat(filepath.Join(string(m), "helper")); err != nil {
+		t.Fatalf("GIT_ALLOW_PROTOCOL=%q did not run the helper's alias: %v", allow, err)
+	}
+}
+
+// bloblessClone clones a repository holding a.go without its blobs, over
+// file://, and returns the clone and a.go's blob. Only
+// remote.origin.partialclonefilter makes origin a promisor, and the
+// clone's config allows every protocol.
+func bloblessClone(t *testing.T) (clone, blob string) {
+	t.Helper()
+	src := newRepo(t)
+	write(t, src, "a.go", "package a\n")
+	commitAll(t, src, "base")
+	gitT(t, src, "config", "uploadpack.allowFilter", "true")
+	clone = filepath.Join(t.TempDir(), "clone")
+	gitT(t, src, "clone", "-q", "--filter=blob:none", "--no-checkout", "file://"+src, clone)
+	gitT(t, clone, "config", "--unset", "remote.origin.promisor")
+	gitT(t, clone, "config", "--get", "remote.origin.partialclonefilter")
+	gitT(t, clone, "config", "protocol.allow", "always")
+	gitT(t, clone, "config", "protocol.file.allow", "always")
+	out, err := exec.Command("git", "-C", src, "rev-parse", "HEAD:a.go").Output()
+	if err != nil {
+		t.Fatalf("git rev-parse HEAD:a.go: %v", err)
+	}
+	return clone, trimLine(out)
+}
+
+// assertLazyReadFails reads blob through the engine's git call with
+// GIT_NO_LAZY_FETCH off, and fails the test unless the read errors.
+func assertLazyReadFails(t *testing.T, repo *Repository, blob string) {
+	t.Helper()
+	lazy := repo.pinned()
+	lazy.env = append(lazy.env, "GIT_NO_LAZY_FETCH=0")
+	if data, err := lazy.output(t.Context(), "cat-file", "blob", blob); err == nil {
+		t.Fatalf("with GIT_NO_LAZY_FETCH off: cat-file = %q; want an error for a blob the clone lacks", data)
 	}
 }
 

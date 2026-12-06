@@ -289,14 +289,19 @@ func (c gitCall) limited(ctx context.Context, limit int, args ...string) ([]byte
 // core.sshCommand, credential helpers), and whatever makes a remote a
 // promisor, git's config decides. GIT_ALLOW_PROTOCOL, a colon-separated
 // list, makes git behave as if protocol.allow were never and only the
-// listed protocols always, overriding the config: empty, it lists none,
-// while any word would name a protocol (a remote helper, for "word::"
-// URLs). GIT_NO_LAZY_FETCH, from git 2.45, stops the fetch before it
-// starts. The environment's last value of a variable wins, so env
+// listed protocols always, overriding the config. It cannot be empty: git
+// splits "" into the list of one empty name, which allows the remote
+// helper named "" (remote.<r>.vcs empty, or a "::x" URL), run as
+// `git remote-`, which a repository alias "remote-" answers. Nor can it be
+// a word such as "none": remote.<r>.vcs names any helper, and
+// alias.remote-<word> answers it. It is "%", which git refuses as an alias
+// key and which names no helper git ships. GIT_NO_LAZY_FETCH, from git
+// 2.45, stops the fetch before it starts; below, the allowlist is the only
+// barrier. The environment's last value of a variable wins, so env
 // overrides what the engine inherited.
 func (c gitCall) command(ctx context.Context, args []string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit", "-C", c.dir}, args...)...)
-	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_ALLOW_PROTOCOL=", "GIT_NO_LAZY_FETCH=1"), c.env...)
+	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_ALLOW_PROTOCOL=%", "GIT_NO_LAZY_FETCH=1"), c.env...)
 	return cmd
 }
 
