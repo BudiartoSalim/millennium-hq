@@ -311,8 +311,8 @@ func TestPreToolUseResolvesEachPathOnce(t *testing.T) {
 func locationsOf(roots ...string) []string {
 	var locations []string
 	for _, root := range roots {
-		for _, protected := range domain.ProtectedPaths() {
-			locations = append(locations, filepath.Join(root, filepath.FromSlash(protected)))
+		for _, relative := range domain.ProtectedLocations() {
+			locations = append(locations, filepath.Join(root, filepath.FromSlash(relative)))
 		}
 	}
 	return locations

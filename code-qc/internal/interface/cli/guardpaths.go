@@ -178,9 +178,9 @@ func (t tree) locationSpellings(deps Deps, targets []string) ([]string, error) {
 	}
 	var spellings []string
 	var unknown []error
-	for _, protected := range domain.ProtectedPaths() {
-		location := t.named + "/" + protected
-		lead, err := deps.ResolveLocation(filepath.FromSlash(t.resolved), protected)
+	for _, relative := range domain.ProtectedLocations() {
+		location := t.named + "/" + relative
+		lead, err := deps.ResolveLocation(filepath.FromSlash(t.resolved), relative)
 		if err != nil {
 			unknown = append(unknown, fmt.Errorf("cannot resolve the protected location %s, so every write is blocked until it can be: %w; restore access to it (such as with chmod), fix or remove the link it leads through, or, if %s is a linked worktree you no longer need, remove it (`git worktree remove --force %s`)", location, err, t.named, t.named))
 		}

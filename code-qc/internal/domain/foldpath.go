@@ -107,19 +107,82 @@ func segmentMatchesFold(pattern, name string) bool {
 	return pattern == "*" || strings.EqualFold(pattern, name) || isShortNameFold(name, pattern)
 }
 
-// shortNameStems are the stems of the 8.3 short names Windows may give
-// a segment of a protected path, which open it as its long name does: on
-// a volume that makes them, `.git` is also `GIT~1`, or `GIT~2` and so on
-// when another name took that one first. After four such names Windows
-// makes up the stem from a hash, which no list can hold.
-var shortNameStems = map[string]string{".git": "git~"}
-
 // isShortNameFold reports whether name is an 8.3 short name of long, a
-// segment of a protected path: its stem (see shortNameStems) without
-// regard to case, then one or more digits.
+// segment of a protected path (see shortNames): its stem, `~`, one or
+// more digits, then its extension after a dot if it has one, without
+// regard to case.
 func isShortNameFold(name, long string) bool {
-	stem, ok := shortNameStems[long]
-	return ok && len(name) > len(stem) && strings.EqualFold(name[:len(stem)], stem) && isDigits(name[len(stem):])
+	short, ok := shortNames[long]
+	tilde := strings.LastIndexByte(name, '~')
+	if !ok || tilde < 0 {
+		return false
+	}
+	number, ext, _ := strings.Cut(name[tilde+1:], ".")
+	return strings.EqualFold(name[:tilde], short.stem) && isDigits(number) && strings.EqualFold(ext, short.ext)
+}
+
+// shortName is the form of the 8.3 short names Windows may give a name
+// that is not a valid 8.3 name itself, each of which opens it as the long
+// name does: a stem, `~` and a number, then a dot and an extension if the
+// long name has one (`SETTIN~1.JSO` of `settings.json`).
+type shortName struct{ stem, ext string }
+
+// shortNameOf is the form of long's short names by Windows' rule: leading
+// dots dropped, the rest split at its last dot into a base and an
+// extension, each without the characters a short name cannot hold (see
+// shortChars), the stem the base's first six characters and the extension
+// its first three (`.git` is `GIT~1`, `config.worktree` `CONFIG~1.WOR`,
+// `settings.local.json` `SETTIN~1.JSO`). On a volume that makes short
+// names the number is 1, or up to 4 when other names took the lower ones;
+// after those Windows makes the stem up from a hash, which no rule can
+// derive.
+func shortNameOf(long string) shortName {
+	base, ext := strings.TrimLeft(long, "."), ""
+	if dot := strings.LastIndexByte(base, '.'); dot >= 0 {
+		base, ext = base[:dot], base[dot+1:]
+	}
+	return shortName{stem: firstChars(shortChars(base), 6), ext: firstChars(shortChars(ext), 3)}
+}
+
+// shortChars is s as a short name holds it: without dots and spaces, and
+// with each of `+,;=[]`, which a long name may hold and a short one may
+// not, replaced by `_`. Case is left as it is, since names are matched
+// without regard to it.
+func shortChars(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '.' || r == ' ':
+			return -1
+		case strings.ContainsRune("+,;=[]", r):
+			return '_'
+		}
+		return r
+	}, s)
+}
+
+// firstChars is the first n characters of s.
+func firstChars(s string, n int) string {
+	if runes := []rune(s); len(runes) > n {
+		return string(runes[:n])
+	}
+	return s
+}
+
+// isValidShortName reports whether name is a valid 8.3 name, which
+// Windows gives no other short name: a base of one to eight characters
+// and, after a dot, an extension of one to three, each of letters, digits
+// and the punctuation a short name allows. Any other name, one outside
+// ASCII included, may have short names (see shortNameOf).
+func isValidShortName(name string) bool {
+	base, ext, dotted := strings.Cut(name, ".")
+	return base != "" && len(base) <= 8 && len(ext) <= 3 && (ext != "" || !dotted) &&
+		!strings.ContainsFunc(base+ext, func(r rune) bool { return !isShortNameChar(r) })
+}
+
+// isShortNameChar reports whether r may stand in a valid 8.3 name: an
+// ASCII letter or digit, or one of `!#$%&'()-@^_`{}~`.
+func isShortNameChar(r rune) bool {
+	return r <= unicode.MaxASCII && (unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune("!#$%&'()-@^_`{}~", r))
 }
 
 // win32Name is the name Win32 opens for a path segment: it cuts the

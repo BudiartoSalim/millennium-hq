@@ -179,6 +179,37 @@ func TestGuardShellProtectsWhatChoosesGitsDirectory(t *testing.T) {
 	}
 }
 
+// A command that writes a protected path, or puts something where one
+// lies, by the 8.3 short names Windows opens its segments by is denied
+// like one that spells the long names; one that reads it, or that writes
+// a short name elsewhere, passes.
+func TestGuardShellDeniesShortNamesOfProtectedSegments(t *testing.T) {
+	cfg := guardConfig(t)
+	tests := []struct{ command, want string }{
+		{"echo x > .git/worktrees/a/COMMON~1", "changes .git/worktrees/*/commondir"},
+		{"echo x > .git/WORKTR~1/a/gitdir", "changes .git/worktrees/*/gitdir"},
+		{"tee GIT~1/CONFIG~1.WOR < x", "changes .git/config.worktree"},
+		{"cp x .git/COMMON~1", "changes .git/commondir"},
+		{`echo x >> GIT~1\WORKTR~1\a\CONFIG~1.WOR`, "changes .git/worktrees/*/config.worktree"},
+		{"echo {} > CLAUDE~1/SETTIN~1.JSO", "changes .claude/settings.json"},
+		{"cp x MILLEN~1/config.json", "changes .millennium"},
+		{"mv x PI~1/EXTENS~1", "changes .pi/extensions"},
+		{`echo x > .pi\SETTIN~1.JSO`, "changes .pi/settings.json"},
+		{"D=CLAUDE~1; tee $D/SETTIN~1.JSO < x", "changes .claude"},
+		{"ln -s conf Pi~2", "changes .pi"},
+		{"cat .git/worktrees/a/COMMON~1", ""},
+		{"echo x > COMMON~1", ""},
+		{"echo x > docs/SETTIN~1.JSO", ""},
+		{"echo x > .github/x", ""},
+		{"echo x > x.git", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.command, func(t *testing.T) {
+			assertGuard(t, cfg, ToolCall{Tool: "Bash", Command: tt.command}, tt.want)
+		})
+	}
+}
+
 // Documented limits (docs/hooks.md): a name spliced from parts the shell
 // joins when it runs (R7-SEC-4), a glob or brace expansion, a script in
 // another language, a path to the git directory that only a command
@@ -192,7 +223,7 @@ func TestGuardShellDocumentedLimits(t *testing.T) {
 		"cp x @C/settings.js*", "cp x @C/settings.js?n", "echo x > @C/settings.{json,}",
 		`python3 -c "import os; os.symlink('conf','@P')"`,
 		`cd "$(git rev-parse --git-dir)" && echo x > commondir`, `echo x > "$(printf '\056git')/commondir"`,
-		"echo x > GI4F3A~1/commondir",
+		"echo x > GI4F3A~1/commondir", "echo x > @C/SE1A2B~1.JSO",
 	} {
 		command = spell(command)
 		if got := Guard(cfg, ToolCall{Tool: "Bash", Command: command}); got.Deny {
@@ -356,8 +387,8 @@ func TestShellFloor(t *testing.T) {
 
 // The floor skips a field that holds none of protectedRoots, which is
 // sound only while they are the first segments of the protected paths and
-// the stems of their short names, in lower case, and no character outside
-// ASCII folds to one of their letters.
+// the stems of their short names followed by `~`, in lower case, and no
+// character outside ASCII folds to one of their letters.
 func TestProtectedRootsStartEveryProtectedPath(t *testing.T) {
 	var firsts, stems []string
 	for _, protected := range protectedPaths {
@@ -365,8 +396,8 @@ func TestProtectedRootsStartEveryProtectedPath(t *testing.T) {
 		if !slices.Contains(firsts, first) {
 			firsts = append(firsts, first)
 		}
-		if stem, ok := shortNameStems[first]; ok && !slices.Contains(stems, stem) {
-			stems = append(stems, stem)
+		if short, ok := shortNames[first]; ok && !slices.Contains(stems, strings.ToLower(short.stem)+"~") {
+			stems = append(stems, strings.ToLower(short.stem)+"~")
 		}
 	}
 	if want := slices.Concat(firsts, stems); !slices.Equal(want, protectedRoots) {
@@ -380,16 +411,6 @@ func TestProtectedRootsStartEveryProtectedPath(t *testing.T) {
 			if f, ok := foldOutsideASCII(r); ok {
 				t.Errorf("%q of %q folds to %q, outside ASCII", r, root, f)
 			}
-		}
-	}
-}
-
-// Short names are given only to first segments, which protectedRoots
-// holds the stems of.
-func TestShortNamesAreOfFirstSegments(t *testing.T) {
-	for long := range shortNameStems {
-		if !slices.ContainsFunc(protectedPaths, func(protected protectedPath) bool { return strings.HasPrefix(protected.name+"/", long+"/") }) {
-			t.Errorf("%q has a short name stem but starts no protected path", long)
 		}
 	}
 }
@@ -423,6 +444,12 @@ func TestMayNameProtected(t *testing.T) {
 		{".ſettings", false},
 		{"GIT~1/config", true},
 		{"x/Git~2", true},
+		{"MILLEN~1/config.json", true},
+		{"x/Claude~2", true},
+		{"PI~1", true},
+		{"COMMON~1", false},
+		{"SETTIN~1.JSO", false},
+		{"pi-1", false},
 		{"git-1", false},
 		{"gi~t", false},
 	}
@@ -572,6 +599,9 @@ func corpusTargets() []string {
 		".git/worktrees/a/commondir", "'.GIT'/Worktrees/a/gitdir", `.git\worktrees\a\config.worktree`, ".git/commondir",
 		".git./config.worktree", ".git/modules/s/config", "sub/.Git", "GIT~1/config", "git~2", ".git/worktrees/a",
 		`$'\056git'/commondir`,
+		// Their segments' 8.3 short names.
+		".git/WORKTR~1/a/COMMON~1", ".git/CONFIG~1.WOR", "MILLEN~1/config.json", "CLAUDE~1/SETTIN~1.JSO", "PI~1",
+		`Pi~2\EXTENS~1`,
 	}
 }
 

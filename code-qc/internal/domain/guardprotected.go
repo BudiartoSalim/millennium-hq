@@ -69,6 +69,26 @@ var protectedPaths = []protectedPath{
 	protect(".git", placeLast),
 }
 
+// shortNames are the forms of the 8.3 short names Windows may open a
+// segment of a protected path by (see shortNameOf), of each segment that
+// is not a valid 8.3 name itself (`.git`, `commondir`, `settings.json`;
+// not `config` or `hooks`), derived once from protectedPaths.
+var shortNames = shortNamesOf(protectedPaths)
+
+// shortNamesOf are the forms of the short names of the segments of paths
+// that are not valid 8.3 names, by segment.
+func shortNamesOf(paths []protectedPath) map[string]shortName {
+	names := map[string]shortName{}
+	for _, protected := range paths {
+		for _, segment := range protected.segments {
+			if segment != "*" && !isValidShortName(segment) {
+				names[segment] = shortNameOf(segment)
+			}
+		}
+	}
+	return names
+}
+
 // in reports whether names, a path's segments as Win32 opens them (see
 // win32Segments), hold the protected path at its place, matched without
 // regard to case (see hasSegmentsFold).
@@ -87,12 +107,13 @@ func (protected protectedPath) inText(text string) bool {
 	return protected.place == placeAnywhere && !strings.Contains(protected.name, "*") && ContainsFold(text, protected.name)
 }
 
-// ProtectedPaths are the protected locations of a checkout, slash-separated
-// from its root, which the hook resolves, since a symlink there makes what
-// it leads to protected too: each protected path (see ProtectedPathIn) up
-// to its first wildcard (`.git/worktrees` of `.git/worktrees/*/commondir`),
-// each once.
-func ProtectedPaths() []string {
+// ProtectedLocations are the protected locations of a checkout, not the
+// protected paths themselves: slash-separated from its root, the places
+// the hook resolves, since a symlink there makes what it leads to
+// protected too. Each is a protected path (see ProtectedPathIn) cut at its
+// first wildcard (`.git/worktrees` of `.git/worktrees/*/commondir`), and
+// each is listed once.
+func ProtectedLocations() []string {
 	var locations []string
 	for _, protected := range protectedPaths {
 		location, _, _ := strings.Cut(protected.name, "/*")
