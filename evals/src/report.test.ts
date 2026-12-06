@@ -82,9 +82,9 @@ test("renderText shows a failing run's output marked as model output, capped", (
 });
 
 test("renderText says when the harness stopped early", () => {
-  const text = renderText(header, results([], "could not reach the endpoint: fetch failed"), undefined);
+  const text = renderText(header, results([], "could not reach the endpoint: connect ECONNREFUSED 127.0.0.1:8080"), undefined);
   assert.match(text, /\n  says-ok  0\/0     0%\n/);
-  assert.match(text, /\n\nstopped early: could not reach the endpoint: fetch failed\n1 cases, 0 runs, 0 without a usable reply\n$/);
+  assert.match(text, /\n\nstopped early: could not reach the endpoint: connect ECONNREFUSED 127\.0\.0\.1:8080\n1 cases, 0 runs, 0 without a usable reply\n$/);
 });
 
 test("both formats escape terminal and bidi controls and redact the key", () => {

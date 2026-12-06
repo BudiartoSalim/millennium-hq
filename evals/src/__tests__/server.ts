@@ -1,10 +1,11 @@
 // A fake OpenAI-compatible endpoint for the tests: node:http on 127.0.0.1,
-// port 0. The tests never contact anything else: recordingFetch refuses any
+// port 0. The tests never contact anything else: recordingTransport refuses any
 // URL that is not this loopback address, and the key the process might have
 // inherited is replaced by a test value before any test runs.
 import assert from "node:assert/strict";
 import { createServer, type ServerResponse } from "node:http";
-import type { Fetch } from "../client.ts";
+import type { Transport } from "../client.ts";
+import { nodeTransport } from "../transport.ts";
 
 /** testKey is the key the tests use: never a real one. */
 export const testKey = "example-eval-key-for-tests";
@@ -73,13 +74,21 @@ export function answer(content: string | null, more: Record<string, unknown> = {
   };
 }
 
-/** recordingFetch is the real fetch, limited to the loopback test server, recording each URL. */
-export function recordingFetch(): { fetch: Fetch; urls: string[] } {
-  const urls: string[] = [];
-  const recording: Fetch = (url, init) => {
-    urls.push(url);
-    assert.match(url, /^http:\/\/127\.0\.0\.1:[0-9]+\//, "tests contact only the loopback fake endpoint");
-    return fetch(url, init);
+/** held is a handler that holds the headers for ms, then answers as the given one. */
+export function held(ms: number, handler: Handler): Handler {
+  return (request, response) => {
+    const timer = setTimeout(() => handler(request, response), ms);
+    response.on("close", () => clearTimeout(timer));
   };
-  return { fetch: recording, urls };
+}
+
+/** recordingTransport is the real transport, limited to the loopback test server, recording each URL. */
+export function recordingTransport(): { transport: Transport; urls: string[] } {
+  const urls: string[] = [];
+  const recording: Transport = (outgoing) => {
+    urls.push(outgoing.url);
+    assert.match(outgoing.url, /^https?:\/\/127\.0\.0\.1:[0-9]+\//, "tests contact only the loopback fake endpoint");
+    return nodeTransport(outgoing);
+  };
+  return { transport: recording, urls };
 }

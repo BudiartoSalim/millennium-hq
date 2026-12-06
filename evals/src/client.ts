@@ -1,16 +1,42 @@
 // One chat completion request to an OpenAI-compatible endpoint, bounded in
-// time and size. The timeout covers the connection, the headers and the
-// whole body; the size cap counts the bytes as they arrive after fetch has
-// decoded them, so neither Content-Length nor Content-Encoding can make the
-// harness hold more than the cap. Redirects are refused: following one
-// would send the request, and the key, to another server.
+// time and size. The timeout is the only time limit: one timer covers the
+// connection, the headers and the whole body, so a slow model that sends
+// nothing until its reply is done gets all of it. The size cap counts the
+// bytes as they arrive, so Content-Length cannot make the harness hold more
+// than the cap; the request asks for an unencoded body, and the transport
+// refuses any other. No redirect is followed: following one would send the
+// request, and the key, to another server.
 import { prop } from "./review.ts";
 
-/** maxResponseBytes caps a response body, decoded. */
+/** maxResponseBytes caps a response body. */
 export const maxResponseBytes = 1 << 20;
 
-/** Fetch is the fetch the client uses; tests pass a recording one. */
-export type Fetch = (url: string, init: FetchInit) => Promise<FetchResponse>;
+/** Outgoing is the POST a transport sends. */
+export interface Outgoing {
+  url: string;
+  headers: Record<string, string>;
+  body: string;
+  /** Aborts the exchange at whatever stage it is in. */
+  signal: AbortSignal;
+}
+
+/** Incoming is a response whose headers are in: its status line, and its body as it arrives, unencoded. */
+export interface Incoming {
+  status: number;
+  statusText: string;
+  body: AsyncIterable<Uint8Array>;
+}
+
+/**
+ * Transport sends one request and resolves once the response's headers are
+ * in. It follows no redirect and has no time limit of its own. It rejects
+ * with Unreachable when no connection could be made, and with any other
+ * error when the exchange broke off after that. Tests pass a recording one.
+ */
+export type Transport = (request: Outgoing) => Promise<Incoming>;
+
+/** Unreachable is a connection that could not be made: refused, no route, no such host, a failed TLS handshake. */
+export class Unreachable extends Error {}
 
 /** Request is one request to send. */
 export interface Request {
@@ -31,48 +57,45 @@ export interface Reply {
 
 /**
  * Outcome is how a request ended. "failed" is a run that got no usable
- * reply (timeout, size cap, non-200 status, malformed body); "unreachable"
- * means no response came at all, and the harness stops.
+ * reply (timeout, size cap, non-200 status, malformed body, a connection
+ * that broke off); "unreachable" means no connection could be made, and
+ * the harness stops.
  */
 export type Outcome =
   | { kind: "reply"; durationMs: number; reply: Reply }
   | { kind: "failed"; durationMs: number; reason: string; body: string }
   | { kind: "unreachable"; durationMs: number; reason: string };
 
+interface State {
+  stopped: string | undefined;
+}
+
 /** send makes one request and never throws. */
-export async function send(fetcher: Fetch, request: Request): Promise<Outcome> {
+export async function send(transport: Transport, request: Request): Promise<Outcome> {
   const started = Date.now();
   const controller = new AbortController();
-  const state: { stopped: string | undefined } = { stopped: undefined };
+  const state: State = { stopped: undefined };
   const timer = setTimeout(() => stop(state, controller, `timed out after ${String(request.timeoutMs / 1000)} s`), request.timeoutMs);
   try {
-    return await exchange(fetcher, request, controller, state, started);
+    return await exchange(transport, request, controller, state, started);
   } finally {
     clearTimeout(timer);
   }
 }
 
-function stop(state: { stopped: string | undefined }, controller: AbortController, why: string): void {
+function stop(state: State, controller: AbortController, why: string): void {
   state.stopped ??= why;
   controller.abort();
 }
 
-async function exchange(
-  fetcher: Fetch,
-  request: Request,
-  controller: AbortController,
-  state: { stopped: string | undefined },
-  started: number,
-): Promise<Outcome> {
-  let response: FetchResponse;
+async function exchange(transport: Transport, request: Request, controller: AbortController, state: State, started: number): Promise<Outcome> {
+  let response: Incoming;
   try {
-    response = await fetcher(request.url, init(request, controller.signal));
+    response = await transport(outgoing(request, controller.signal));
   } catch (error) {
-    const durationMs = Date.now() - started;
-    if (state.stopped !== undefined) return { kind: "failed", durationMs, reason: state.stopped, body: "" };
-    return { kind: "unreachable", durationMs, reason: `could not reach the endpoint: ${describe(error)}` };
+    return unanswered(error, state, Date.now() - started);
   }
-  const body = await readBody(response, controller, state);
+  const body = await readBody(response.body, controller, state);
   const durationMs = Date.now() - started;
   if (state.stopped !== undefined || body.error !== undefined) {
     return { kind: "failed", durationMs, reason: state.stopped ?? body.error ?? "", body: body.text };
@@ -85,31 +108,36 @@ async function exchange(
   return { kind: "reply", durationMs, reply };
 }
 
-function init(request: Request, signal: AbortSignal): FetchInit {
-  const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json" };
+// unanswered classifies a request that got no response. The timeout comes
+// first: a connection still being made when it fires fails the run like any
+// other timeout, and only a connection that could not be made stops the
+// harness.
+function unanswered(error: unknown, state: State, durationMs: number): Outcome {
+  if (state.stopped !== undefined) return { kind: "failed", durationMs, reason: state.stopped, body: "" };
+  if (error instanceof Unreachable) return { kind: "unreachable", durationMs, reason: `could not reach the endpoint: ${error.message}` };
+  return { kind: "failed", durationMs, reason: `the request failed: ${describe(error)}`, body: "" };
+}
+
+function outgoing(request: Request, signal: AbortSignal): Outgoing {
+  const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json", "accept-encoding": "identity" };
   if (request.key !== undefined) headers["authorization"] = `Bearer ${request.key}`;
-  return { method: "POST", headers, body: request.body, redirect: "error", signal };
+  return { url: request.url, headers, body: request.body, signal };
 }
 
 // readBody reads the body up to the cap. A body cut short by the timeout or
 // the cap comes back with what had arrived, for the report.
-async function readBody(
-  response: FetchResponse,
-  controller: AbortController,
-  state: { stopped: string | undefined },
-): Promise<{ text: string; error?: string }> {
+async function readBody(chunks: AsyncIterable<Uint8Array>, controller: AbortController, state: State): Promise<{ text: string; error?: string }> {
   const decoder = new TextDecoder();
   let text = "";
   let size = 0;
   try {
-    const reader = response.body?.getReader();
-    for (let chunk = await reader?.read(); chunk !== undefined && !chunk.done; chunk = await reader?.read()) {
-      size += chunk.value?.byteLength ?? 0;
+    for await (const chunk of chunks) {
+      size += chunk.byteLength;
       if (size > maxResponseBytes) {
         stop(state, controller, `the response exceeded ${String(maxResponseBytes)} bytes`);
         break;
       }
-      text += decoder.decode(chunk.value, { stream: true });
+      text += decoder.decode(chunk, { stream: true });
     }
   } catch (error) {
     return { text, error: `the response broke off: ${describe(error)}` };
@@ -117,12 +145,8 @@ async function readBody(
   return { text: text + decoder.decode() };
 }
 
-// describe names an error and its cause: fetch reports "fetch failed" and
-// puts the reason (refused, unexpected redirect, DNS) in the cause.
 function describe(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  const cause = error instanceof Error ? error.cause : undefined;
-  return cause instanceof Error ? `${message}: ${cause.message}` : message;
+  return error instanceof Error ? error.message : String(error);
 }
 
 /** parseReply reads a chat completion response field by field; a string is why it is malformed. */

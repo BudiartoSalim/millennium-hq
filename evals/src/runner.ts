@@ -2,7 +2,7 @@
 // request at a time, and a second one would only queue and skew durations.
 import type { Case } from "./cases.ts";
 import { evaluate, failAll, type CheckResult } from "./checks.ts";
-import { send, type Fetch, type Outcome } from "./client.ts";
+import { send, type Outcome, type Transport } from "./client.ts";
 
 /** Planned is a loaded case with its system prompt. */
 export interface Planned {
@@ -53,8 +53,8 @@ export interface Results {
   stopped: string | undefined;
 }
 
-/** runCases runs each case settings.runs times, in order, and stops at an unreachable endpoint. */
-export async function runCases(planned: readonly Planned[], settings: Settings, fetcher: Fetch, progress: (line: string) => void): Promise<Results> {
+/** runCases runs each case settings.runs times, in order. It stops at an unreachable endpoint; a failed run, a timeout included, does not stop it. */
+export async function runCases(planned: readonly Planned[], settings: Settings, transport: Transport, progress: (line: string) => void): Promise<Results> {
   const cases: CaseResult[] = [];
   for (const { case: c, system } of planned) {
     const user = userMessage(c);
@@ -69,7 +69,7 @@ export async function runCases(planned: readonly Planned[], settings: Settings, 
     cases.push(result);
     const body = requestBody(settings, system, user);
     for (let run = 1; run <= settings.runs; run++) {
-      const outcome = await send(fetcher, { url: settings.url, key: settings.key, body, timeoutMs: settings.timeoutMs });
+      const outcome = await send(transport, { url: settings.url, key: settings.key, body, timeoutMs: settings.timeoutMs });
       result.runs.push(judge(c, run, outcome));
       progress(`${c.name} run ${String(run)}/${String(settings.runs)}: ${summary(outcome)}`);
       if (outcome.kind === "unreachable") return { cases, stopped: outcome.reason };

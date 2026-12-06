@@ -30,7 +30,8 @@ const forbiddenCode: Array<[string, RegExp]> = [
 ];
 
 // Only these modules, and only these names from node:fs: reading, never writing.
-const harnessModules = ["node:fs", "node:path", "node:url"];
+// node:http and node:https send the requests (transport.ts).
+const harnessModules = ["node:fs", "node:http", "node:https", "node:path", "node:url"];
 const readOnlyFs = ["lstatSync", "readFileSync", "realpathSync", "readdirSync"];
 
 function imports(text: string): Array<{ names: string; module: string }> {
@@ -54,7 +55,7 @@ test("no source imports a module that runs programs or code", () => {
   }
 });
 
-test("the harness imports only node:fs, node:path, node:url and its own modules, and reads files only", () => {
+test("the harness imports only node:fs, node:http, node:https, node:path, node:url and its own modules, and reads files only", () => {
   for (const file of files.filter((f) => !f.test)) {
     for (const { names, module } of imports(file.text)) {
       if (module.startsWith("./")) continue;
@@ -64,6 +65,17 @@ test("the harness imports only node:fs, node:path, node:url and its own modules,
       for (const name of used) assert.ok(readOnlyFs.includes(name), `${file.path} imports ${name} from node:fs`);
     }
   }
+});
+
+// Node's fetch has 300 s limits of its own on the headers and the body,
+// which --timeout cannot lift (E2E-1): no source, test helpers included,
+// sends a request with it.
+const fetchCall = new RegExp("\\bfet" + "ch\\s*\\(");
+
+test("no source sends a request with fetch", () => {
+  for (const file of files) assert.doesNotMatch(file.text, fetchCall, `${file.path} calls fetch`);
+  assert.match("return fet" + "ch(url, init);", fetchCall);
+  assert.doesNotMatch("git fetches; recordingTransport(", fetchCall);
 });
 
 // An invisible bidi control in the source reorders what a reviewer sees; the

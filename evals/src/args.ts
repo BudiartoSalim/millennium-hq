@@ -28,7 +28,7 @@ export const usage = `usage: node evals/src/main.ts --endpoint URL --model NAME 
   --runs N            runs per case, 1 to 100; default 3
   --body-extra FILE   a JSON object merged into every request body
   --format text|json  text on stderr (default), or JSON on stdout
-  --timeout SECONDS   per request, connection to last byte; default 300
+  --timeout SECONDS   per request, connection to last byte; default 300, at most 86400 (24 h)
 
 The key, if the endpoint needs one, comes from MILLENNIUM_EVAL_API_KEY.
 `;
