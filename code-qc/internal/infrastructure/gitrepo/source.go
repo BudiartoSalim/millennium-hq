@@ -236,7 +236,7 @@ func (r *Repository) ChangedLines(ctx context.Context, rev, p string) (domain.Li
 	if _, err := checkedPath(p); err != nil {
 		return domain.LineSet{}, err
 	}
-	out, err := r.git(ctx, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", rev, "--", p)
+	out, err := r.diffWorkingTree(ctx, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", rev, "--", p)
 	if err != nil {
 		return domain.LineSet{}, fmt.Errorf("diff %s against %s: %w", p, rev, err)
 	}

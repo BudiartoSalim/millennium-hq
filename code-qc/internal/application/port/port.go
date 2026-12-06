@@ -92,6 +92,11 @@ type Repository interface {
 	// Tracked reports whether path exists in revision rev. A repository
 	// without commits tracks nothing.
 	Tracked(ctx context.Context, rev, path string) (bool, error)
+	// Supported reports why the repository cannot be checked safely here,
+	// such as a version control tool too old for the protections Changes
+	// relies on, or nil. Tracked works either way, so whether a repository
+	// is opted in can always be told.
+	Supported() error
 }
 
 // SourceReader reads file contents for analysis.

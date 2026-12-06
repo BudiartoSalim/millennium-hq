@@ -145,13 +145,14 @@ func TestInheritedConfigEntriesStand(t *testing.T) {
 }
 
 // SR-21: what the listing cannot read blocks with the reason: a filter key
-// without a driver, and a config git cannot parse.
-func TestChangesBlocksOnAnUnreadableFilterListing(t *testing.T) {
+// without a driver, and a config git cannot parse. ChangedLines lists the
+// filters before any other call, which the broken config would stop first.
+func TestDiffsBlockOnAnUnreadableFilterListing(t *testing.T) {
 	tests := []struct {
 		name, config, want string
 	}{
 		{"a key without a driver", "[filter]\n\tclean = cat\n", `"filter.clean", which names no filter driver`},
-		{"a config git cannot parse", "[filter \"x\"\n", "list the filter drivers and promisor remotes"},
+		{"a config git cannot parse", "[filter \"x\"\n", "list the filter drivers in git's config"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -159,16 +160,9 @@ func TestChangesBlocksOnAnUnreadableFilterListing(t *testing.T) {
 			write(t, dir, "a.txt", "a\n")
 			commitAll(t, dir, "base")
 			repo := open(t, dir)
-			f, err := os.OpenFile(filepath.Join(dir, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, err = f.WriteString(tt.config)
-			if closeErr := f.Close(); err != nil || closeErr != nil {
-				t.Fatal(err, closeErr)
-			}
-			if _, err := repo.Changes(t.Context(), ""); err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("Changes: err = %v, want %q", err, tt.want)
+			appendConfig(t, dir, tt.config)
+			if _, err := repo.ChangedLines(t.Context(), "HEAD", "a.txt"); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("ChangedLines: err = %v, want %q", err, tt.want)
 			}
 		})
 	}
@@ -198,9 +192,13 @@ func TestDiffsRunNothingInANestedRepository(t *testing.T) {
 	assertChanges(t, changes(t, repo, ""), domain.ChangedFile{Path: "sub", Kind: domain.ChangeModified})
 }
 
-// SR-24: a partial clone does not fetch the objects it lacks, which would
-// run remote.<r>.uploadpack: reading one fails instead.
-func TestAPartialCloneFetchesNothing(t *testing.T) {
+// SR-24: no git call can use a transport, so none fetches, whatever makes
+// a remote a promisor: here remote.origin.partialclonefilter alone, in a
+// config that allows every protocol. A partial clone fetches the objects it
+// lacks, running the remote's uploadpack; reading one fails instead, even
+// with GIT_NO_LAZY_FETCH turned off, as git before 2.45 ignores it. The
+// same read as a user runs it fetches, which shows the clone would.
+func TestNoCallFetches(t *testing.T) {
 	src := newRepo(t)
 	m := newMarkers(t)
 	write(t, src, "a.go", "package a\n")
@@ -208,6 +206,10 @@ func TestAPartialCloneFetchesNothing(t *testing.T) {
 	gitT(t, src, "config", "uploadpack.allowFilter", "true")
 	clone := filepath.Join(t.TempDir(), "clone")
 	gitT(t, src, "clone", "-q", "--filter=blob:none", "--no-checkout", "file://"+src, clone)
+	gitT(t, clone, "config", "--unset", "remote.origin.promisor")
+	gitT(t, clone, "config", "--get", "remote.origin.partialclonefilter")
+	gitT(t, clone, "config", "protocol.allow", "always")
+	gitT(t, clone, "config", "protocol.file.allow", "always")
 	script := filepath.Join(t.TempDir(), "upload-pack")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\n"+m.command("uploadpack", `exec git-upload-pack "$@"`)+"\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -218,14 +220,23 @@ func TestAPartialCloneFetchesNothing(t *testing.T) {
 	if data, found, err := repo.ReadAt(t.Context(), "HEAD", "a.go"); err == nil {
 		t.Fatalf("ReadAt = %q, %v; want an error for a blob the clone lacks", data, found)
 	}
-	m.assertNone(t)
-
-	old := open(t, clone)
-	old.version = gitVersion{2, 44}
-	if _, _, err := old.ReadAt(t.Context(), "HEAD", "a.go"); err == nil || !strings.Contains(err.Error(), "is a partial clone, and git 2.44 cannot be kept from fetching") {
-		t.Fatalf("an older git: err = %v, want the partial clone refused", err)
+	blob, err := repo.git(t.Context(), "rev-parse", "HEAD:a.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lazy := repo.pinned()
+	lazy.env = append(lazy.env, "GIT_NO_LAZY_FETCH=0")
+	if data, err := lazy.output(t.Context(), "cat-file", "blob", trimLine(blob)); err == nil {
+		t.Fatalf("with GIT_NO_LAZY_FETCH off: cat-file = %q; want an error for a blob the clone lacks", data)
 	}
 	m.assertNone(t)
+
+	if out, err := exec.Command("git", "-C", clone, "cat-file", "blob", trimLine(blob)).CombinedOutput(); err != nil {
+		t.Fatalf("git's defaults did not fetch the blob: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(string(m), "uploadpack")); err != nil {
+		t.Fatalf("git's defaults fetched without running uploadpack: %v", err)
+	}
 }
 
 // SR-25: Open pins the git directory, common directory and working tree, so
@@ -306,12 +317,15 @@ func TestOpenRefusesToDiscoverABareRepository(t *testing.T) {
 	}
 }
 
-// SR-27: Open asks git for its version once a directory is known to be in
-// a repository, and refuses a git too old for the engine's protections, or
-// one whose version it cannot read; outside a repository there is nothing
-// to refuse.
-func TestOpenRefusesAGitTooOld(t *testing.T) {
-	dir := newRepo(t)
+// SR-27 and SR-30: with a git too old for the working-tree diffs, one whose
+// version cannot be read or one that fails to say, Open still finds the
+// repository, without --path-format, which such a git lacks: from a
+// subdirectory of the main checkout, and from a linked worktree. The calls
+// that read objects alone work, so whether the repository is opted in can
+// be told; Supported and both working-tree diffs report the git.
+func TestOpenFindsARepositoryWithAnOldGit(t *testing.T) {
+	main, linked, _ := worktreeRepo(t)
+	write(t, main, "sub/b.txt", "b")
 	tests := []struct {
 		name, version, want string
 	}{
@@ -322,18 +336,48 @@ func TestOpenRefusesAGitTooOld(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fakeGitVersion(t, tt.version)
-			if repo, err := Open(t.Context(), dir); err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("Open = %v, %v; want %q", repo, err, tt.want)
-			}
+			common := filepath.Join(main, ".git")
+			assertFoundWithAnOldGit(t, filepath.Join(main, "sub"), main, common, common, tt.want)
+			assertFoundWithAnOldGit(t, linked, linked, filepath.Join(common, "worktrees", "agent"), common, tt.want)
 			if _, err := Open(t.Context(), t.TempDir()); !errors.Is(err, ErrNotRepository) {
 				t.Fatalf("outside a repository: err = %v, want ErrNotRepository", err)
+			}
+			if _, err := Open(t.Context(), filepath.Join(main, "gone")); !errors.Is(err, ErrNoDirectory) {
+				t.Fatalf("a directory that does not exist: err = %v, want ErrNoDirectory", err)
 			}
 		})
 	}
 }
 
+// assertFoundWithAnOldGit opens dir and checks the locations Open pinned,
+// that the object reads work, and that Supported and the working-tree
+// diffs report want.
+func assertFoundWithAnOldGit(t *testing.T, dir, root, gitDir, common, want string) {
+	t.Helper()
+	repo := open(t, dir)
+	if repo.Root() != root || repo.gitDir != gitDir {
+		t.Fatalf("Open(%s): root %q, git directory %q; want %q, %q", dir, repo.Root(), repo.gitDir, root, gitDir)
+	}
+	if repo.commonDir != common {
+		t.Fatalf("Open(%s): common directory %q, want %q", dir, repo.commonDir, common)
+	}
+	if tracked, err := repo.Tracked(t.Context(), "HEAD", "a.txt"); err != nil || !tracked {
+		t.Fatalf("Open(%s): Tracked = %v, %v; want the file found", dir, tracked, err)
+	}
+	if err := repo.Supported(); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Open(%s): Supported() = %v, want %q", dir, err, want)
+	}
+	if _, err := repo.Changes(t.Context(), ""); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Open(%s): Changes: err = %v, want %q", dir, err, want)
+	}
+	if _, err := repo.ChangedLines(t.Context(), "HEAD", "a.txt"); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Open(%s): ChangedLines: err = %v, want %q", dir, err, want)
+	}
+}
+
 // fakeGitVersion puts a git first on PATH that runs script for `git
-// version` and the real git for everything else.
+// version`, refuses --path-format as a git older than 2.31 does, and runs
+// the real git for everything else.
 func fakeGitVersion(t *testing.T, script string) {
 	t.Helper()
 	real, err := exec.LookPath("git")
@@ -341,7 +385,8 @@ func fakeGitVersion(t *testing.T, script string) {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	fake := "#!/bin/sh\nfor last; do :; done\nif [ \"$last\" = version ]; then\n" + script + "\nexit\nfi\nexec '" + real + "' \"$@\"\n"
+	fake := "#!/bin/sh\nfor last; do case \"$last\" in --path-format=*) echo \"error: unknown option '${last#--}'\" >&2; exit 129;; esac; done\n" +
+		"if [ \"$last\" = version ]; then\n" + script + "\nexit\nfi\nexec '" + real + "' \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}

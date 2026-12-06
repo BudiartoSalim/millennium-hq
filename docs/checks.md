@@ -365,9 +365,11 @@ reason rather than being checked half-way.
   another repository or its config.
 - **Filters are switched off.** A diff against the working tree reads a
   file through the clean or process filter `.gitattributes` gives it, and
-  git runs the program the config names for it. The engine gives every
-  filter driver in git's config an empty `clean`, `smudge` and `process`
-  command and `required = false`, so no filter program runs. Repositories
+  git runs the program the config names for it. For its two diffs against
+  the working tree, the engine gives every filter driver in git's config an
+  empty `clean`, `smudge` and `process` command and `required = false`, so
+  no filter program runs; its other git calls read only committed objects,
+  the index and the worktree list, which run no filter. Repositories
   that use filters (git-lfs, nbstripout, git-crypt) still work, but a file
   stored through a filter is compared as it is on disk whenever git has to
   read it (it was edited, or only touched): it may then show as changed,
@@ -380,13 +382,23 @@ reason rather than being checked half-way.
   change of the commit it points at still is.
 - **Nothing is fetched.** A partial clone fetches missing objects from its
   remote on demand, which runs the programs the remote's config names
-  (`remote.<name>.uploadpack`, `core.sshCommand`, credential helpers). The
-  engine never lets git fetch: reading an object the clone lacks is an
-  error. Run `git fetch` yourself, or check out the files, first.
+  (`remote.<name>.uploadpack`, `core.sshCommand`, credential helpers), and
+  the repository's config decides what makes a remote a promisor. Every git
+  call of the engine runs with `GIT_ALLOW_PROTOCOL` empty, which allows no
+  transport whatever the config's `protocol.*.allow` say, and with
+  `GIT_NO_LAZY_FETCH=1`: reading an object the clone lacks is an error, on
+  every git version. Run `git fetch` yourself, or check out the files,
+  first.
 - **No bare repository is discovered.** A directory laid out as a bare
   repository is not taken for one, so an agent cannot make one inside the
   project whose config names another working tree. A linked worktree, whose
   git directory is inside `.git`, is fine.
+- **A repository that is not opted in is left alone.** Whether a
+  repository is opted in is told from its config file and from git calls
+  that read only committed objects, which work on any git and with any git
+  config. So none of the blocks below reach a repository without a
+  millennium config: an old git, or filter settings the engine cannot
+  switch off, block only where the engine checks something.
 
 **One known gap.** The engine lists the filter drivers once per run, and
 git reads its config again on every later call. When the repository's
@@ -411,12 +423,13 @@ What blocks, and what to do:
 
 | Message says | Why | Fix |
 |---|---|---|
-| `git X is too old` | Git older than 2.31 cannot take the config that switches filters off. | Update git (see [Install](install.md#what-every-setup-needs)). |
-| `this repository is a partial clone, and git X cannot be kept from fetching` | Git older than 2.45 ignores the setting that stops fetching, and the repository has a promisor remote or `extensions.partialClone`. | Update git to 2.45 or later, or use a full clone. |
-| `cannot read git's version` | `git version` printed something the engine does not recognise. | Check which `git` is first on `PATH`. |
+| `this repository is opted in, but cannot be checked here: git X is too old` | Git older than 2.31 cannot take the config that switches filters off. Only an opted-in repository is refused. | Update git (see [Install](install.md#what-every-setup-needs)). |
+| `cannot read git's version`, `ask git for its version` | `git version` printed something the engine does not recognise, or failed. Only an opted-in repository is refused. | Check which `git` is first on `PATH`. |
 | `git's config sets "filter.x", which names no filter driver` | A filter setting without a driver name (`[filter] clean = ...`) cannot be told apart from a config the engine misread. Git ignores it. | Remove it from the config. |
-| `git's config defines N filter drivers, more than the 100 the engine neutralises` | Each driver adds four settings to every git call. | Remove the drivers the repository does not use. |
-| `list the filter drivers and promisor remotes in git's config` | `git config` failed, for example on a config file it cannot parse. | Fix what git reports after it. |
+| `git's config defines N filter drivers, more than the 100 the engine neutralises` | Each driver adds four settings to the environment of each diff. | Remove the drivers the repository does not use. |
+| `git's config sets "filter.x"..., whose filter driver's name is N bytes long, more than the 1024` | A driver's name goes into four environment variables, and systems limit their size. | Remove the driver, or give it a shorter name. |
+| `the N filter drivers git's config defines need N bytes of overrides` | Together the drivers' settings would take more than 64 KiB of the environment, near what some systems allow with the rest of it. | Remove the drivers the repository does not use, or shorten their names. |
+| `list the filter drivers in git's config` | `git config` failed, for example on a config file it cannot parse. | Fix what git reports after it. |
 | `GIT_CONFIG_COUNT is "x", which is not a count` | The environment holds a `GIT_CONFIG_COUNT` the engine cannot number its own settings after. | Fix or unset it. |
 | `cannot use bare repository` | The directory is a bare repository, or inside one. | Run the engine in a working tree. |
 

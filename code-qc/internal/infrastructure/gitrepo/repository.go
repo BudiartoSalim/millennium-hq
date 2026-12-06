@@ -4,9 +4,12 @@
 // whoever calls it, and a gitfile or nested repository can point git at
 // config the agent wrote. Every call runs without a shell, refuses
 // revisions that look like options, disables core.fsmonitor, refuses to
-// discover a bare repository, and never fetches; every call after Open
-// names the git directory, common directory and working tree Open found,
-// and neutralises every filter driver the config defines (see filters.go).
+// discover a bare repository, and can use no transport, so it never
+// fetches; every call after Open names the git directory, common directory
+// and working tree Open found. Only the two diffs against the working tree
+// read files through filters, so only they list the config's filter
+// drivers and neutralise them (see filters.go): every other call reads
+// objects alone, and runs whatever the config's filters and git's version.
 package gitrepo
 
 import (
@@ -17,7 +20,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -38,12 +40,14 @@ type Repository struct {
 	// gitfile or commondir file rewritten after Open cannot point git at
 	// another repository's config.
 	gitDir, commonDir string
-	// version is the git Open checked.
-	version gitVersion
-	// prepared makes env once, for every call after Open (see call).
-	prepared sync.Once
-	env      []string
-	envErr   error
+	// unsupported says why the git Open found cannot run the working-tree
+	// diffs safely, or is nil (see Supported).
+	unsupported error
+	// listed makes filterEnv once, for both working-tree diffs (see
+	// diffWorkingTree).
+	listed    sync.Once
+	filterEnv []string
+	filterErr error
 }
 
 // ErrNotRepository means the directory is not inside a git working tree.
@@ -53,31 +57,24 @@ var ErrNotRepository = errors.New("not inside a git repository")
 // removed while a session was still in it.
 var ErrNoDirectory = errors.New("the directory does not exist")
 
-// Open finds the repository containing dir: one rev-parse pins its git
-// directory, common directory and working tree. A git too old for the
-// engine's protections is refused, but only once dir is known to be in a
-// repository: elsewhere the engine has nothing to check.
+// Open finds the repository containing dir and pins its git directory,
+// common directory and working tree. It does so with any git: whether the
+// repository is opted in is told from these and from calls that read
+// objects alone, and a repository that is not opted in needs nothing more.
+// A git too old for the working-tree diffs is asked without the options it
+// lacks, and Supported reports it.
 func Open(ctx context.Context, dir string) (*Repository, error) {
-	out, err := gitCall{dir: dir}.output(ctx, "rev-parse", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir", "--show-toplevel")
-	if err != nil {
-		return nil, openError(dir, err)
+	unsupported := gitSupport(ctx, dir)
+	locate := locateAbsolute
+	if unsupported != nil {
+		locate = locateFromTop
 	}
-	version, err := installedGit(ctx, dir)
+	repo, err := locate(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	return pinnedRepository(out, version)
-}
-
-// pinnedRepository reads the rev-parse of Open: the git directory, the
-// common directory and the top level, an absolute path a line. A path
-// holding a newline makes more lines, and is refused.
-func pinnedRepository(out []byte, version gitVersion) (*Repository, error) {
-	lines := strings.Split(trimLine(out), "\n")
-	if len(lines) != 3 || slices.ContainsFunc(lines, func(p string) bool { return !filepath.IsAbs(p) }) {
-		return nil, fmt.Errorf("find repository root: git rev-parse printed %q, not the git directory, common directory and top level as an absolute path a line", out)
-	}
-	return &Repository{gitDir: lines[0], commonDir: lines[1], root: lines[2], version: version}, nil
+	repo.unsupported = unsupported
+	return repo, nil
 }
 
 // openError says why git could not find a repository in dir. Only a dir
@@ -115,7 +112,7 @@ func (r *Repository) Changes(ctx context.Context, base string) (domain.ChangeSet
 }
 
 func (r *Repository) changedFiles(ctx context.Context, base, tree string) ([]domain.ChangedFile, error) {
-	diff, err := r.git(ctx, "diff", "--name-status", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", tree, "--")
+	diff, err := r.diffWorkingTree(ctx, "diff", "--name-status", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", tree, "--")
 	if err != nil {
 		return nil, fmt.Errorf("diff against %s: %w", describeBase(base), err)
 	}
@@ -194,54 +191,61 @@ func (r *Repository) hasCommit(ctx context.Context, rev string) (bool, error) {
 	return true, nil
 }
 
+// Supported reports why the git installed cannot check this repository
+// safely, or nil: a git older than 2.31 cannot keep the working-tree diffs
+// from running the programs the config names for filters. Only an opted-in
+// repository needs them, so only one is refused.
+func (r *Repository) Supported() error { return r.unsupported }
+
+// git runs a command that reads objects, refs, the index or the worktree
+// records, and no file through a filter: it needs no filter listing, so a
+// config the engine cannot neutralise, or a git too old to, does not stop
+// it.
 func (r *Repository) git(ctx context.Context, args ...string) ([]byte, error) {
-	c, err := r.call(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return c.output(ctx, args...)
+	return r.pinned().output(ctx, args...)
 }
 
 // gitLimited is git for a command whose output the repository controls the
 // size of.
 func (r *Repository) gitLimited(ctx context.Context, limit int, args ...string) ([]byte, error) {
-	c, err := r.call(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return c.limited(ctx, limit, args...)
+	return r.pinned().limited(ctx, limit, args...)
 }
 
-// call is how every git call after Open runs: in root, with the locations
-// Open pinned and every filter driver neutralised. The config is listed
-// once, with the locations pinned, so the drivers listed are those of the
-// config every later call reads.
-func (r *Repository) call(ctx context.Context) (gitCall, error) {
-	r.prepared.Do(func() { r.env, r.envErr = r.callEnv(ctx) })
-	if r.envErr != nil {
-		return gitCall{}, r.envErr
+// diffWorkingTree runs a diff against the working tree, which reads
+// stat-dirty files through their filters: with every filter driver
+// neutralised. The config is listed once, with the locations pinned, so the
+// drivers listed are those of the config every later diff reads.
+func (r *Repository) diffWorkingTree(ctx context.Context, args ...string) ([]byte, error) {
+	r.listed.Do(func() { r.filterEnv, r.filterErr = r.neutralised(ctx) })
+	if r.filterErr != nil {
+		return nil, r.filterErr
 	}
-	return gitCall{dir: r.root, env: r.env}, nil
+	c := r.pinned()
+	c.env = append(c.env, r.filterEnv...)
+	return c.output(ctx, args...)
 }
 
-func (r *Repository) callEnv(ctx context.Context) ([]string, error) {
-	pinned := []string{"GIT_DIR=" + r.gitDir, "GIT_COMMON_DIR=" + r.commonDir, "GIT_WORK_TREE=" + r.root}
-	entries, err := listedConfig(gitCall{dir: r.root, env: pinned}.limited(ctx, maxConfigList, "config", "--null", "--get-regexp", configPattern))
-	if err != nil {
-		return nil, err
+// pinned is how every git call after Open runs: in root, naming the
+// locations Open pinned.
+func (r *Repository) pinned() gitCall {
+	return gitCall{dir: r.root, env: []string{"GIT_DIR=" + r.gitDir, "GIT_COMMON_DIR=" + r.commonDir, "GIT_WORK_TREE=" + r.root}}
+}
+
+// neutralised lists the config's filter drivers and gives each empty
+// commands, on a git that can take them.
+func (r *Repository) neutralised(ctx context.Context) ([]string, error) {
+	if r.unsupported != nil {
+		return nil, r.unsupported
 	}
-	if err := checkLazyFetch(r.version, partialClone(entries)); err != nil {
+	entries, err := listedConfig(r.pinned().limited(ctx, maxConfigList, "config", "--null", "--get-regexp", filterPattern))
+	if err != nil {
 		return nil, err
 	}
 	drivers, err := filterDrivers(entries)
 	if err != nil {
 		return nil, err
 	}
-	neutralised, err := neutralisingEnv(os.Getenv("GIT_CONFIG_COUNT"), drivers)
-	if err != nil {
-		return nil, err
-	}
-	return append(pinned, neutralised...), nil
+	return neutralisingEnv(os.Getenv("GIT_CONFIG_COUNT"), drivers)
 }
 
 // gitCall runs git in dir, with env added to the engine's own environment.
@@ -280,12 +284,19 @@ func (c gitCall) limited(ctx context.Context, limit int, args ...string) ([]byte
 
 // command is the git command line every call shares. safe.bareRepository
 // counts only from the command line or the user's config, never the
-// repository's; GIT_NO_LAZY_FETCH keeps a partial clone from fetching, and
-// so from running the remote's programs. The environment's last value of a
-// variable wins, so env overrides what the engine inherited.
+// repository's. No call may use a transport: a partial clone fetches the
+// objects it lacks, which runs the remote's programs (uploadpack,
+// core.sshCommand, credential helpers), and whatever makes a remote a
+// promisor, git's config decides. GIT_ALLOW_PROTOCOL, a colon-separated
+// list, makes git behave as if protocol.allow were never and only the
+// listed protocols always, overriding the config: empty, it lists none,
+// while any word would name a protocol (a remote helper, for "word::"
+// URLs). GIT_NO_LAZY_FETCH, from git 2.45, stops the fetch before it
+// starts. The environment's last value of a variable wins, so env
+// overrides what the engine inherited.
 func (c gitCall) command(ctx context.Context, args []string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit", "-C", c.dir}, args...)...)
-	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1"), c.env...)
+	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_ALLOW_PROTOCOL=", "GIT_NO_LAZY_FETCH=1"), c.env...)
 	return cmd
 }
 
