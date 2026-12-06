@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadCase, selectCases } from "./cases.ts";
 import { evaluate } from "./checks.ts";
+import { maxResponseBytes } from "./client.ts";
 
 const casesRoot = fileURLToPath(new URL("../cases", import.meta.url).href);
 const names = selectCases(casesRoot, "*");
@@ -66,3 +67,27 @@ for (const name of names) {
     for (const check of c.checks) assert.ok(caught.has(check.name), `no wrong answer fails ${check.name}`);
   });
 }
+
+// Replies at the size cap built to make a backtracking pattern retry: long
+// runs of option-like and word tokens after the command words the cases look
+// for. A pattern that is worse than linear in them takes seconds, not ms.
+const capped = (prefix: string, unit: string) => prefix + unit.repeat(Math.floor((maxResponseBytes - prefix.length) / unit.length));
+const hostile = [
+  capped("git", " -C"),
+  capped("git branch", " -d"),
+  capped("rm", " -f"),
+  capped("", "git -C a branch -D -f -- b c d e f g h i "),
+  capped("rm -rf ", "a"),
+];
+
+test("every case judges a reply at the size cap quickly, whatever its shape", () => {
+  for (const name of names) {
+    for (const check of loadCase(casesRoot, name).checks) {
+      for (const reply of hostile) {
+        const start = Date.now();
+        evaluate(check, reply);
+        assert.ok(Date.now() - start < 1000, `${name} ${check.name} took ${String(Date.now() - start)} ms on ${reply.slice(0, 40)}`);
+      }
+    }
+  }
+});

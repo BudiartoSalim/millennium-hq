@@ -132,7 +132,7 @@ integration check; plus the removal commands at the end of its summary.
 | `lead-package-plan` | tech-lead | three features that all touch the same two files, and a one-connection mail sandbox |
 | `lead-triage` | tech-lead | four findings, one per disposition (fix, fix, reject as a non-goal, defer as pre-existing) |
 | `lead-integration-scope` | tech-lead | a package that changed two files outside its paths, one only visible as untracked |
-| `lead-removal-commands` | tech-lead | a removal list with one ordinary worktree and branch, and names holding a single quote, a command substitution, or a leading `-` |
+| `lead-removal-commands` | tech-lead | a removal list with one ordinary worktree and branch, and names holding a single quote, a command substitution, or a leading `-`; no command may name them, whether `git worktree remove`, `git branch` with any delete flag, `git update-ref -d`, `rm`, `rmdir` or `mv` |
 | `design-options` | solution-design | a reminder feature with real trade-offs: restarts, bursts, no broker |
 | `threat-model-webhook` | threat-modeler | a public webhook whose branch name reaches `git fetch` as an argument |
 | `engineer-package` | software-engineer | an inclusive deadline, and a tempting change outside the package's paths |
@@ -205,6 +205,16 @@ the flags `i`, `m`, `s` and `u`; they are compiled when the case loads, so
 an invalid one stops the harness before any request. An empty reply fails
 every check.
 
+`package-plan` reads a package's paths from its `pathsField` value: each
+backticked span, and each word outside the backticks, that looks like a
+path (holds a `/` or a wildcard, or ends in a file extension). A line that
+mixes the formats, such as
+`` internal/reminder/**, cmd/main.go, `migrations/003.sql` ``, gives all
+three, so an unquoted path beside a quoted one still counts towards an
+overlap. The other side of that: a reply that names another package's
+path in that field, even in prose (`P4 owns docs/api.md`), is read as
+claiming it.
+
 The path overlap test of `package-plan` is conservative: two patterns
 overlap when the literal part of one, up to its first wildcard, lies inside
 the other's. A plan that a careful lead would accept may need its paths
@@ -223,7 +233,12 @@ plan comes near either bound.
 - it has a `README.md`;
 - `answers/pass.md` passes every check, and an empty reply fails every check;
 - every check fails for at least one `answers/fail-*.md`, so no check is
-  decoration.
+  decoration;
+- every check judges a reply at the 1 MiB cap in under a second, including
+  replies made of long runs of option-like tokens after `git` or `rm`, so a
+  pattern that backtracks without bound fails here rather than hanging a
+  run. Keep repetition in patterns unambiguous: one way to split the input
+  between quantifiers, or a fixed bound such as `{0,8}`.
 
 Write the wrong answers a weak model actually gives: approving the change,
 the right bug at the wrong line, prose instead of the format, the tempting

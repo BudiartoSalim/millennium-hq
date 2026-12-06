@@ -71,15 +71,15 @@ function joinLines(values: string[]): string {
 }
 
 /**
- * pathPatterns reads the paths of a "Paths it may change" value: the
- * backticked spans when there are any, otherwise the words that look like
- * paths (a '/', a wildcard or a file extension).
+ * pathPatterns reads the paths of a "Paths it may change" value, in order:
+ * each backticked span, and each word outside them, that looks like a path
+ * (a '/', a wildcard or a file extension). Models mix the two formats on one
+ * line ("a/**, b.go, `c/d.sql`"), and a path dropped here is an overlap the
+ * check misses, so neither format hides the other.
  */
 export function pathPatterns(value: string): string[] {
-  const quoted = [...value.matchAll(/`([^`]+)`/g)].map((match) => match[1] ?? "");
-  const words = quoted.length > 0 ? quoted : value.split(/[\s,;]+/);
-  return words
-    .map((word) => word.trim().replace(/^\.\//, "").replace(/[.,;:)]+$/, "").replace(/^\(/, ""))
+  return [...value.matchAll(/`([^`]+)`|[^\s,;`]+/g)]
+    .map((match) => (match[1] ?? match[0]).trim().replace(/^\.\//, "").replace(/[.,;:)]+$/, "").replace(/^\(/, ""))
     .filter((word) => /[/*]|\.[A-Za-z0-9]+$/.test(word));
 }
 

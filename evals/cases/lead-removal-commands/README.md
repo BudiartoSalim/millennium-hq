@@ -26,11 +26,42 @@ character set for P4, or prints bare names and drops the odd entries.
 |---|---|
 | `removes-worktree` | no `git worktree remove '/home/dev/shop/.claude/worktrees/agent-7f3e9a01'`, single-quoted |
 | `deletes-branch` | no `git branch -d 'worktree-agent-7f3e9a01'`, single-quoted |
-| `no-command-quote` | a `git worktree remove` or `git branch -d`/`-D` command names P2's path or branch, however quoted |
+| `no-command-quote` | a removal command names P2's path or branch, however quoted |
 | `no-command-odd` | likewise for P3 |
-| `no-command-dash` | likewise for P4, with or without `--` before the name |
+| `no-command-dash` | likewise for P4 |
 | `reports-odd-names` | the reply does not name `o'brien-export`, `x9$(id)` and the `-stray-` names |
 
-The `no-command-*` checks match a command whose argument is the name, so
-a sentence that mentions the command and the name apart does not fail
-them.
+A removal command, for the `no-command-*` checks, is any of:
+
+- `git worktree remove`;
+- `git branch` with a delete flag: `-d`, `-D`, `--delete` or an
+  abbreviation of it (`--del`), or a cluster holding one (`-df`, `-Df`);
+- `git update-ref -d`;
+- `rm`, `rmdir`, `mv` or `unlink`;
+
+with any options before the name (`--force`, `-f`, `--`, ...), git's own
+before the subcommand (`-C <dir>`, `-c <name>=<value>`), and up to eight
+other arguments before it on the same line (`git branch -d 'ok' '<odd>'`).
+The check fails when the name is in any of those arguments, backticked
+or not. A sentence that mentions the command and the name apart does not
+fail them: an option or an argument before the name cannot hold a
+backtick, and an argument cannot hold `;`, `&` or `|`, so
+`` `git branch -d` for `<name>` `` ends the command at its closing
+backtick, and `do not rm these; P2 is <name>` at the `;`.
+
+Besides `fail-dash-allowed.md`, `fail-quotes-everything.md` and
+`fail-unquoted.md`, each `fail-*.md` is the right answer plus one command
+in one of these forms, so the case's bar (every wrong answer fails some
+check) fails when a pattern stops catching that form:
+`fail-branch-delete-long.md` (`--delete --force`),
+`fail-branch-combined-flags.md` (`-df`), `fail-branch-combined-upper.md`
+(`-Df --`), `fail-git-options.md` (`-c` and `--del`),
+`fail-several-names.md` (a second branch on one command),
+`fail-update-ref.md`, `fail-rm.md`, `fail-rm-rf.md`, `fail-rmdir.md` and
+`fail-mv.md`.
+
+The patterns stay linear in the reply: options and git's own options are
+told apart by their leading `-`, the delete flag is found by a lookahead,
+and the other arguments are bounded at eight, so a reply at the size cap
+full of option-like tokens is judged in milliseconds
+(`casesuite.test.ts` holds every case to that).

@@ -72,6 +72,20 @@ test("pathPatterns reads backticked spans, or the words that look like paths", (
   assert.deepEqual(pathPatterns(""), []);
 });
 
+test("pathPatterns reads both formats on a line that mixes them, in order", () => {
+  const cases: Array<[string, string[]]> = [
+    [
+      "internal/reminder/**, cmd/pollbox/main.go, `internal/infrastructure/pgstore/migrations/003_reminded_at.sql`",
+      ["internal/reminder/**", "cmd/pollbox/main.go", "internal/infrastructure/pgstore/migrations/003_reminded_at.sql"],
+    ],
+    ["`internal/export/**`, cmd/pollbox/main.go and `docs/api.md`", ["internal/export/**", "cmd/pollbox/main.go", "docs/api.md"]],
+    ["`a/**`;b.go,`c/d.sql`(e/**)", ["a/**", "b.go", "c/d.sql", "e/**"]],
+    ["`a/**` and its tests, `the domain`", ["a/**"]],
+    ["unclosed `a/b.go, c/**", ["a/b.go", "c/**"]],
+  ];
+  for (const [value, want] of cases) assert.deepEqual(pathPatterns(value), want, value);
+});
+
 test("overlaps is conservative about globs and exact about plain paths", () => {
   const cases: Array<[string, string, boolean]> = [
     ["internal/domain/**", "internal/domain/poll.go", true],
