@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -217,16 +218,72 @@ func TestGuardProtectsWhatChoosesGitsDirectory(t *testing.T) {
 	}
 }
 
+// On a volume that makes 8.3 short names, Windows opens every segment of a
+// protected path that is not a valid 8.3 name by its short name too, so
+// each such spelling is the protected path. A short name stands only for
+// the name at its place: elsewhere, or as the short name of a valid 8.3
+// name, which Windows gives none, it is an ordinary name.
+func TestGuardDeniesShortNamesOfProtectedSegments(t *testing.T) {
+	cfg := guardConfig(t)
+	tests := []struct {
+		name   string
+		tool   string
+		target string
+		want   string // "" means allowed
+	}{
+		{"a linked worktree's commondir", "Write", "C:/repo/.git/worktrees/a/COMMON~1", ".git/worktrees/*/commondir is protected"},
+		{"a linked worktree's gitdir", "Edit", "C:/repo/.git/WORKTR~1/a/gitdir", ".git/worktrees/*/gitdir is protected"},
+		{"a linked worktree's config", "Write", "C:/repo/GIT~1/WORKTR~1/a/CONFIG~1.WOR", ".git/worktrees/*/config.worktree is protected"},
+		{"the per-worktree config", "Write", "C:/repo/.git/CONFIG~1.WOR", ".git/config.worktree is protected"},
+		{"the per-worktree config, lower case with a trailing dot", "Edit", "C:/repo/.git/config~3.wor.", ".git/config.worktree is protected"},
+		{"the commondir", "Write", "C:/repo/.git/COMMON~1", ".git/commondir is protected"},
+		{"the rules", "Write", "C:/repo/MILLEN~1/config.json", ".millennium is protected"},
+		{"Claude's settings", "Edit", "C:/repo/CLAUDE~1/settings.json", ".claude/settings.json is protected"},
+		{"Claude's settings by its short name", "Write", "C:/repo/.claude/SETTIN~1.JSO", ".claude/settings.json is protected"},
+		{"Claude's settings by short names, in lower case", "Write", "C:/repo/Claude~2/settin~2.jso", ".claude/settings.json is protected"},
+		{"a pi extension", "Write", "C:/repo/PI~1/EXTENS~1/x.ts", ".pi/extensions is protected"},
+		{"pi's settings", "MultiEdit", "C:/repo/.pi/SETTIN~1.JSO", ".pi/settings.json is protected"},
+		{"the ignore file", "Write", "/repo/.gitignore", ""},
+		{"the GitHub directory", "Write", "/repo/.github/x", ""},
+		{"a bare repository's name", "Write", "/repo/x.git", ""},
+		{"a commondir's short name at the root", "Write", "C:/repo/COMMON~1", ""},
+		{"a commondir's short name elsewhere", "Write", "C:/repo/docs/COMMON~1", ""},
+		{"a settings file's short name elsewhere", "Write", "C:/repo/src/SETTIN~1.JSO", ""},
+		{"a settings file's short name without its extension", "Write", "C:/repo/.claude/SETTIN~1", ""},
+		{"the short form of a valid 8.3 name", "Write", "C:/repo/.git/HOOKS~1/x", ""},
+		{"a short name Windows made up from a hash", "Write", "C:/repo/.claude/SE1A2B~1.JSO", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assertGuard(t, cfg, ToolCall{Tool: tt.tool, Targets: []string{tt.target}}, tt.want)
+		})
+	}
+}
+
+// Every segment of a protected path that is not a valid 8.3 name has
+// short names, of the form Windows gives it; a valid 8.3 name (`config`,
+// `hooks`, `gitdir`, `modules`) and a wildcard have none.
+func TestShortNamesOfProtectedSegments(t *testing.T) {
+	want := map[string]shortName{
+		".millennium": {"millen", ""}, ".claude": {"claude", ""}, "settings.json": {"settin", "jso"},
+		"settings.local.json": {"settin", "jso"}, ".pi": {"pi", ""}, "extensions": {"extens", ""}, ".git": {"git", ""},
+		"commondir": {"common", ""}, "config.worktree": {"config", "wor"}, "worktrees": {"worktr", ""},
+	}
+	if !maps.Equal(shortNames, want) {
+		t.Errorf("shortNames = %+v, want %+v", shortNames, want)
+	}
+}
+
 // The hook resolves each protected location of a checkout: each protected
 // path up to its first wildcard, since a symlink there leads every path
 // below it elsewhere, and each location once.
-func TestProtectedPathsAreTheLocationsTheHookResolves(t *testing.T) {
+func TestProtectedLocationsAreWhatTheHookResolves(t *testing.T) {
 	want := []string{
 		".millennium", ".claude/settings.json", ".claude/settings.local.json", ".pi/settings.json", ".pi/extensions",
 		".git/config", ".git/hooks", ".git/commondir", ".git/config.worktree", ".git/worktrees", ".git/modules", ".git",
 	}
-	if got := ProtectedPaths(); !slices.Equal(got, want) {
-		t.Errorf("ProtectedPaths() = %q, want %q", got, want)
+	if got := ProtectedLocations(); !slices.Equal(got, want) {
+		t.Errorf("ProtectedLocations() = %q, want %q", got, want)
 	}
 }
 

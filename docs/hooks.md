@@ -135,10 +135,21 @@ name's trailing dots and spaces, and opens `name:stream` (`::$DATA`
 included) as the file `name`, so `.claude\settings.local.json.`,
 `.pi\extensions.\x.ts` and `settings.json::$DATA` are the protected paths
 themselves. On a volume that makes 8.3 short names, Windows also opens
-`.git` as `GIT~1` (or `GIT~2` and so on, when another name took that
-one), which neither a path as named nor a shell command spells by its
-long name, so `GIT~1\config` is `.git/config`. Elsewhere this denies a
-few more names.
+each segment that is not a valid 8.3 name by its short name, which
+neither a path as named nor a shell command spells by its long name. The
+engine derives each one from the protected path by Windows' rule: drop
+the leading dots, split at the last dot, keep the first six characters
+of the base, then `~` and a number (1, or up to 4 when other names took
+the lower ones), then the first three characters of the extension. So
+`.git` is also `GIT~1`, `.claude` `CLAUDE~1`, `.millennium` `MILLEN~1`,
+`.pi` `PI~1`, `settings.json` and `settings.local.json` `SETTIN~1.JSO`,
+`extensions` `EXTENS~1`, `commondir` `COMMON~1`, `config.worktree`
+`CONFIG~1.WOR` and `worktrees` `WORKTR~1`: `GIT~1\config` is
+`.git/config`, and `.git\WORKTR~1\a\COMMON~1` is a linked worktree's
+`commondir`. A valid 8.3 name (`config`, `hooks`, `gitdir`, `modules`)
+has no other short name, and a short name is protected only where its
+long name would be (`docs/COMMON~1` is not). Elsewhere this denies a few
+more names.
 
 A protected location reached through a symlink is protected by its real
 path too. If `.pi` is a symlink to `conf`, pi loads `conf/extensions` as
@@ -480,10 +491,9 @@ it, because the protected paths are unknown; reads stay allowed.
     both, pi has none); a path to the git directory that only a command
     produces when it runs (`cd "$(git rev-parse --git-dir)" && echo x >
     commondir`, `"$(printf '\056git')"`); a short name Windows made up
-    from a hash after four `GIT~n` were taken (`GI4F3A~1`), or the short
-    name of a protected name other than `.git` (`CLAUDE~1`), in a command
-    or in a path as named in WSL (on Windows the engine resolves a tool's
-    path to its long names); a symlink made earlier at a linked
+    from a hash after four `~n` names were taken (`GI4F3A~1`,
+    `SE1A2B~1.JSO`), in a command or in a path as named in WSL (on
+    Windows the engine resolves a tool's path to its long names); a symlink made earlier at a linked
     worktree's `.git/worktrees/<name>` or at a `.git` below a checkout's
     root, whose real path is not resolved as a protected location; and
     writers not listed above (`sort -o`, `curl -o`).

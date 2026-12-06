@@ -52,6 +52,10 @@ Step N is the section numbered N below; step N.M is item M of step N.
    `git rev-parse --abbrev-ref <default-branch>@{upstream}` (`origin/main`:
    remote `origin`). Without an upstream, take a remote `git remote` lists
    (`origin` if listed, else the first) and `<remote>/<default-branch>`.
+   If `<remote>` starts with `-` or has a character outside
+   `[A-Za-z0-9._/-]`, do not fetch it or use `<remote-ref>`: a name such
+   as `--upload-pack=<script>` makes `git fetch` run a program. Tell the
+   user the name and go on as with no remote.
    With a remote, run `git fetch <remote>`; if `<remote-ref>` then exists
    (`git rev-parse --verify --quiet <remote-ref>`), run
    `git rev-list --count <default-branch>..<remote-ref>`. A count above 0

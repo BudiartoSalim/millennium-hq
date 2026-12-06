@@ -77,7 +77,9 @@ func TestHasSegmentsFold(t *testing.T) {
 		{"C:/r/git~12./hooks/x", ".git/hooks", true},
 		{"C:/r/GIT~/config", ".git/config", false},
 		{"C:/r/GIT~1A/config", ".git/config", false},
-		{"C:/r/CLAUDE~1/settings.json", ".claude/settings.json", false},
+		{"C:/r/CLAUDE~1/settings.json", ".claude/settings.json", true},
+		{"C:/r/.git/WORKTR~1/a/COMMON~1", ".git/worktrees/*/commondir", true},
+		{"C:/r/CLAUDE~1/SETTIN~1", ".claude/settings.json", false},
 	} {
 		if got := hasSegmentsFold(win32Segments(tt.p), strings.Split(tt.seq, "/")); got != tt.want {
 			t.Errorf("hasSegmentsFold(%q, %q) = %v, want %v", tt.p, tt.seq, got, tt.want)
@@ -157,8 +159,11 @@ func TestWin32Name(t *testing.T) {
 	}
 }
 
-// On a volume that makes 8.3 names, Windows opens `.git` by `GIT~1`, or a
-// later number when another name took that one first.
+// On a volume that makes 8.3 names, Windows opens each segment of a
+// protected path that is not a valid 8.3 name by its short name: `.git` by
+// `GIT~1`, or a later number when another name took that one first, and
+// `settings.json` by `SETTIN~1.JSO`. A valid 8.3 name (`config`, `hooks`)
+// has no other.
 func TestIsShortNameFold(t *testing.T) {
 	for _, tt := range []struct {
 		name, long string
@@ -167,6 +172,16 @@ func TestIsShortNameFold(t *testing.T) {
 		{"GIT~1", ".git", true},
 		{"git~4", ".git", true},
 		{"Git~10", ".git", true},
+		{"MILLEN~1", ".millennium", true},
+		{"claude~2", ".claude", true},
+		{"PI~1", ".pi", true},
+		{"SETTIN~1.JSO", "settings.json", true},
+		{"settin~3.jso", "settings.local.json", true},
+		{"EXTENS~1", "extensions", true},
+		{"COMMON~1", "commondir", true},
+		{"CONFIG~1.WOR", "config.worktree", true},
+		{"WORKTR~1", "worktrees", true},
+		{"ſETTIN~1.JSO", "settings.json", true},
 		{"GIT~", ".git", false},
 		{"GIT~1A", ".git", false},
 		{"GIT-1", ".git", false},
@@ -175,9 +190,81 @@ func TestIsShortNameFold(t *testing.T) {
 		{"", ".git", false},
 		{"GIT~1", ".pi", false},
 		{"GIT~1", "*", false},
+		{"SETTIN~1", "settings.json", false},
+		{"SETTIN~1.JS", "settings.json", false},
+		{"SETTIN~1.JSON", "settings.json", false},
+		{"SETTI~1.JSO", "settings.json", false},
+		{"CONFIG~1", "config.worktree", false},
+		{"CONFIG~1", "config", false},
+		{"HOOKS~1", "hooks", false},
+		{"GITDIR~1", "gitdir", false},
+		{"MODULE~1", "modules", false},
+		{"COMMON~1.X", "commondir", false},
+		{"SE1A2B~1.JSO", "settings.json", false},
 	} {
 		if got := isShortNameFold(tt.name, tt.long); got != tt.want {
 			t.Errorf("isShortNameFold(%q, %q) = %v, want %v", tt.name, tt.long, got, tt.want)
+		}
+	}
+}
+
+// Windows makes a short name of a long one by dropping its leading dots,
+// splitting the rest at its last dot, dropping dots and spaces and
+// replacing `+,;=[]` with `_` in each part, and keeping the base's first
+// six characters and the extension's first three.
+func TestShortNameOf(t *testing.T) {
+	for long, want := range map[string]shortName{
+		".git":                         {"git", ""},
+		".millennium":                  {"millen", ""},
+		"commondir":                    {"common", ""},
+		"config.worktree":              {"config", "wor"},
+		"settings.json":                {"settin", "jso"},
+		"settings.local.json":          {"settin", "jso"},
+		"This is a long name.txt.html": {"Thisis", "htm"},
+		"a+b,c;d=e[f]g.t+t":            {"a_b_c_", "t_t"},
+		"..x.y":                        {"x", "y"},
+		"a.b c.d e.f":                  {"abcde", "f"},
+		"naïveté.md":                   {"naïvet", "md"},
+		"x.":                           {"x", ""},
+	} {
+		if got := shortNameOf(long); got != want {
+			t.Errorf("shortNameOf(%q) = %+v, want %+v", long, got, want)
+		}
+	}
+}
+
+// A valid 8.3 name has a base of one to eight characters and an optional
+// extension of one to three, of ASCII letters, digits and the punctuation
+// a short name allows; Windows gives it no other short name.
+func TestIsValidShortName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"config":          true,
+		"hooks":           true,
+		"gitdir":          true,
+		"modules":         true,
+		"README.TXT":      true,
+		"a.b":             true,
+		"12345678.123":    true,
+		"a-b_c~1":         true,
+		"A!#$%&'(":        true,
+		"@^`{}.~)":        true,
+		"":                false,
+		".":               false,
+		".git":            false,
+		"commondir":       false,
+		"config.worktree": false,
+		"settings.json":   false,
+		"abc.1234":        false,
+		"a.b.c":           false,
+		"x.":              false,
+		"a b":             false,
+		"a+b":             false,
+		"a[b]":            false,
+		"naïve":           false,
+		"x\x7f":           false,
+	} {
+		if got := isValidShortName(name); got != want {
+			t.Errorf("isValidShortName(%q) = %v, want %v", name, got, want)
 		}
 	}
 }

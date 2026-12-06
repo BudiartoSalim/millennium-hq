@@ -97,10 +97,12 @@ func floorMatch(fields []string) (string, bool) {
 }
 
 // protectedRoots are the first segments of the protected paths, and the
-// stems of their short names (see shortNameStems), in lower case: every
-// protected path and every leading part of one starts with one of them,
-// in one of its spellings.
-var protectedRoots = []string{".millennium", ".claude", ".pi", ".git", "git~"}
+// stems of their short names with the `~` after them (see shortNames), in
+// lower case: every protected path and every leading part of one starts
+// with one of them, in one of its spellings. A later segment's short name
+// (`COMMON~1`) needs no root of its own, since it names a protected path
+// only after a first segment.
+var protectedRoots = []string{".millennium", ".claude", ".pi", ".git", "millen~", "claude~", "pi~", "git~"}
 
 // mayNameProtected reports whether field may hold a protected path or a
 // leading part of one: only if it holds one of protectedRoots as written,
