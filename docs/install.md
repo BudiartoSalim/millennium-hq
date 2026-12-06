@@ -24,9 +24,14 @@ left alone.
   repositories that are not opted in are left alone on any git. Partial
   clones (`git clone --filter=...`) work on every supported git: the engine
   never lets git fetch. The engine's refusal to take a directory laid out
-  as a bare repository for a project needs git 2.38 or later; an older git
-  ignores the setting. Ubuntu 22.04 ships git 2.34, Debian 12 2.39, Ubuntu
-  24.04 2.43.
+  as a bare repository for a project needs git 2.38 or later; every older
+  git ignores the setting, below 2.31 too, where the engine still finds the
+  repository to tell whether it is opted in. With such a git, an agent can
+  make a directory laid out as a bare repository, whose config names a
+  working tree elsewhere, inside an opted-in project; the engine, run from
+  a directory inside it, then takes the project for one that is not opted
+  in, so the gates do not run there.
+  Ubuntu 22.04 ships git 2.34, Debian 12 2.39, Ubuntu 24.04 2.43.
 - **The toolchains of the languages you use**, because the gates run them:
   Go; `node` and the project's installed dependencies for TypeScript
   (TypeScript 6 or older); Python 3.10 or newer; `bash` and `shellcheck` for

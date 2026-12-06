@@ -384,15 +384,25 @@ reason rather than being checked half-way.
   remote on demand, which runs the programs the remote's config names
   (`remote.<name>.uploadpack`, `core.sshCommand`, credential helpers), and
   the repository's config decides what makes a remote a promisor. Every git
-  call of the engine runs with `GIT_ALLOW_PROTOCOL` empty, which allows no
-  transport whatever the config's `protocol.*.allow` say, and with
-  `GIT_NO_LAZY_FETCH=1`: reading an object the clone lacks is an error, on
-  every git version. Run `git fetch` yourself, or check out the files,
+  call of the engine runs with `GIT_ALLOW_PROTOCOL=%`, which allows no
+  transport the repository can reach whatever the config's
+  `protocol.*.allow` say, and with `GIT_NO_LAZY_FETCH=1`: reading an object
+  the clone lacks is an error, on every git version. The allowlist cannot
+  be empty: git reads an empty value as the list of one empty name, which
+  allows a remote helper named `` (an empty `remote.<name>.vcs`, or a
+  `::x` URL), and git runs that helper as `git remote-`, which a
+  repository alias `alias.remote-` answers. Any word would name a helper
+  the same way (`remote.<name>.vcs=none` and `alias.remote-none`). `%`
+  cannot be an alias name, git refuses the key, and no helper git ships
+  has it. Below git 2.45, which ignores `GIT_NO_LAZY_FETCH`, the allowlist
+  is the only barrier. Run `git fetch` yourself, or check out the files,
   first.
 - **No bare repository is discovered.** A directory laid out as a bare
   repository is not taken for one, so an agent cannot make one inside the
   project whose config names another working tree. A linked worktree, whose
-  git directory is inside `.git`, is fine.
+  git directory is inside `.git`, is fine. This needs git 2.38 or later;
+  every older git ignores the setting, below 2.31 too (see
+  [What every setup needs](install.md#what-every-setup-needs)).
 - **A repository that is not opted in is left alone.** Whether a
   repository is opted in is told from its config file and from git calls
   that read only committed objects, which work on any git and with any git
