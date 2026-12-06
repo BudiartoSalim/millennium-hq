@@ -71,6 +71,15 @@ test("package-plan wants enough blocks, every field, paths, and no overlap", () 
   assert.equal(evaluate(plan, block("P1", "`a/**`") + block("P2", "`b/**`") + block("P3", "`a/x.go`")).reason, "P1 and P3 overlap at a/**");
 });
 
+test("package-plan finds an overlap on a line that mixes backticked and bare paths", () => {
+  const block = (id: string, paths: string) => `Package ${id}: x\nSpec slice: AC-1\nPaths it may change: ${paths}\n`;
+  const p2 = block("P2", "internal/reminder/**, cmd/pollbox/main.go, `internal/infrastructure/pgstore/migrations/003_reminded_at.sql`");
+  const p4 = block("P4", "`cmd/pollbox/main.go`, `docs/api.md`");
+  assert.equal(evaluate(plan, p2 + p4).reason, "P2 and P4 overlap at cmd/pollbox/main.go");
+  assert.equal(evaluate(plan, block("P4", "cmd/pollbox/main.go, `docs/api.md`") + block("P2", "`cmd/**`")).reason, "P4 and P2 overlap at cmd/pollbox/main.go");
+  assert.equal(evaluate(plan, p2 + block("P4", "`cmd/pollbox/routes.go`, docs/api.md")).pass, true);
+});
+
 test("package-plan holds a plan to 100 blocks and 1000 paths", () => {
   const block = (i: number, paths: string[]) => `Package P${String(i)}: x\nSpec slice: AC-1\nPaths it may change: ${paths.map((p) => `\`${p}\``).join(", ")}\n`;
   const planOf = (blocks: number, perBlock: number) =>
@@ -84,10 +93,14 @@ test("package-plan holds a plan to 100 blocks and 1000 paths", () => {
 test("package-plan fails a reply at the size cap quickly, without exhausting memory", () => {
   const blocks = "Package P1: x\nSpec slice: s\nPaths it may change: a/x\n";
   const longField = "Package P1: x\nSpec slice: s\nPaths it may change: a/x\n" + "b/y\n".repeat(maxResponseBytes / 4 - 30) + "Package P2: x\nSpec slice: s\nPaths it may change: c/x\n";
+  // 1 + 2 * 87371 + 1 paths: each repeat holds one bare and one backticked path.
+  const mixedField =
+    "Package P1: x\nSpec slice: s\nPaths it may change: `a/x`, " + "b/y, `c/z`, ".repeat(Math.floor(maxResponseBytes / 12) - 10) + "\nPackage P2: x\nSpec slice: s\nPaths it may change: `d/x`\n";
   const count = Math.floor(maxResponseBytes / blocks.length);
   const shapes: Array<[string, string]> = [
     [blocks.repeat(count), `${String(count)} package blocks, more than the 100 a plan may hold`],
     [longField, "262116 paths across the plan, more than the 1000 a plan may hold"],
+    [mixedField, "174744 paths across the plan, more than the 1000 a plan may hold"],
   ];
   for (const [reply, reason] of shapes) {
     assert.ok(reply.length > maxResponseBytes - 100 && reply.length <= maxResponseBytes, String(reply.length));
