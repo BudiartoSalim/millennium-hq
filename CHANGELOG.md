@@ -114,14 +114,21 @@ docs/checks.md, "Reading the repository with git".
   repository's choosing. Every filter driver is now given empty commands
   and `required = false`, whatever its name (`=` and a leading `-`
   included). Repositories with git-lfs, nbstripout or git-crypt keep
-  working; a filtered file may show as changed, with every line new.
+  working; a filtered file may show as changed, with every line new. A
+  filter setting the engine cannot switch off (one without a driver name,
+  more than 100 drivers, a name over 1 KiB, more than 64 KiB of settings)
+  blocks the gates with the reason, never a repository that is not opted
+  in.
 - **Nested repositories are not entered.** Diffs no longer start
   `git status` in a submodule or nested repository, where that
   repository's own filters ran. Changes inside its working tree are not
   part of the change; a new commit of it still is.
-- **No lazy fetch.** In a partial clone, reading an object the clone lacks
+- **No fetch.** In a partial clone, reading an object the clone lacks
   fetched it from the remote, running `remote.<name>.uploadpack`,
-  `core.sshCommand` or a credential helper. It is now an error.
+  `core.sshCommand` or a credential helper. The engine's git calls now
+  allow no transport at all (`GIT_ALLOW_PROTOCOL` empty, which overrides
+  the config's `protocol.*.allow`), so it is an error on every git
+  version, whatever makes the remote a promisor.
 - **The repository is pinned.** The git directory, common directory and
   working tree are found once, and every later git call names them, so a
   worktree's `.git` file or `commondir` file rewritten during a run cannot
@@ -139,6 +146,12 @@ docs/checks.md, "Reading the repository with git".
   `.git/worktrees/<name>` (`cd .git/worktrees/a && echo x > commondir`), is
   denied unless it provably only reads. The rest of `.git/` stays git's to
   write.
+- **The guard and `scope` also deny the 8.3 short names of every segment of
+  a protected path**, not only `.git`'s (`CLAUDE~1`, `MILLEN~1`, `PI~1`,
+  `SETTIN~1.JSO`, `EXTENS~1`, `COMMON~1`, `WORKTR~1`, `CONFIG~1.WOR`); only
+  short names Windows makes up from a hash remain a documented limit. The
+  tech lead no longer fetches a remote whose name starts with `-` or holds
+  a character outside `[A-Za-z0-9._/-]`; it reports the name to the user.
 - **Known gap.** When the repository's config sets
   `extensions.worktreeConfig` (`git sparse-checkout` sets it), a process an
   agent leaves running can add a filter driver to its linked worktree's
@@ -148,10 +161,11 @@ docs/checks.md, "Reading the repository with git".
 
 ### Changed
 
-- **git 2.31 or later is required.** The engine blocks on an older git,
-  which cannot take the settings that switch filters off. On git older than
-  2.45 it blocks partial clones, which that git cannot keep from fetching.
-  See docs/install.md.
+- **git 2.31 or later is required in opted-in repositories.** There the
+  engine blocks on an older git, which cannot take the settings that switch
+  filters off. Repositories that are not opted in are left alone on any
+  git, and partial clones work on every supported git. See
+  docs/install.md.
 - **Your Go environment reaches go as you set it.** The engine sets no
   environment variable for the tools it runs. It used to set
   `GOFLAGS=-mod=readonly` for `go vet` and `go test`, which replaced your

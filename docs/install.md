@@ -15,17 +15,18 @@ left alone.
 
 ## What every setup needs
 
-- **git 2.31 or later**, and **`curl` or `wget`** plus **`sha256sum` or
-  `shasum`**: the launcher uses these to download the engine and verify it.
-  The engine blocks on an older git, since it cannot keep a repository's
-  config from running programs (see
-  [Reading the repository with git](checks.md#reading-the-repository-with-git)).
-  A partial clone (`git clone --filter=...`) needs git 2.45 or later, the
-  first that can be stopped from fetching missing objects; on an older git
-  the engine blocks in a partial clone and nowhere else. The engine's
-  refusal to take a directory laid out as a bare repository for a project
-  needs git 2.38 or later; an older git ignores the setting. Ubuntu 22.04
-  ships git 2.34, Debian 12 2.39, Ubuntu 24.04 2.43.
+- **git 2.31 or later** in the repositories you opt in, and **`curl` or
+  `wget`** plus **`sha256sum` or `shasum`**: the launcher uses these to
+  download the engine and verify it. In an opted-in repository the engine
+  blocks on an older git, since it cannot keep a repository's config from
+  running programs (see
+  [Reading the repository with git](checks.md#reading-the-repository-with-git));
+  repositories that are not opted in are left alone on any git. Partial
+  clones (`git clone --filter=...`) work on every supported git: the engine
+  never lets git fetch. The engine's refusal to take a directory laid out
+  as a bare repository for a project needs git 2.38 or later; an older git
+  ignores the setting. Ubuntu 22.04 ships git 2.34, Debian 12 2.39, Ubuntu
+  24.04 2.43.
 - **The toolchains of the languages you use**, because the gates run them:
   Go; `node` and the project's installed dependencies for TypeScript
   (TypeScript 6 or older); Python 3.10 or newer; `bash` and `shellcheck` for

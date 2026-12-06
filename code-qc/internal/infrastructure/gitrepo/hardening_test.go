@@ -2,6 +2,8 @@ package gitrepo
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -53,32 +55,6 @@ func TestCheckGitVersion(t *testing.T) {
 		}
 		if err != nil && (!strings.Contains(err.Error(), "git "+tt.version.String()+" is too old") || !strings.Contains(err.Error(), "2.31 or later")) {
 			t.Errorf("checkGitVersion(%v) = %v; want it to name both versions", tt.version, err)
-		}
-	}
-}
-
-// A git older than 2.45 ignores GIT_NO_LAZY_FETCH, so it blocks a partial
-// clone, and only a partial clone.
-func TestCheckLazyFetch(t *testing.T) {
-	tests := []struct {
-		version gitVersion
-		partial bool
-		ok      bool
-	}{
-		{gitVersion{2, 31}, false, true},
-		{gitVersion{2, 44}, false, true},
-		{gitVersion{2, 31}, true, false},
-		{gitVersion{2, 44}, true, false},
-		{gitVersion{2, 45}, true, true},
-		{gitVersion{3, 0}, true, true},
-	}
-	for _, tt := range tests {
-		err := checkLazyFetch(tt.version, tt.partial)
-		if tt.ok != (err == nil) {
-			t.Errorf("checkLazyFetch(%v, %v) = %v, want ok: %v", tt.version, tt.partial, err, tt.ok)
-		}
-		if err != nil && !strings.Contains(err.Error(), "partial clone") {
-			t.Errorf("checkLazyFetch(%v, %v) = %v; want it to say why", tt.version, tt.partial, err)
 		}
 	}
 }
@@ -157,28 +133,19 @@ func TestFilterDriversAreBounded(t *testing.T) {
 	}
 }
 
-// A promisor remote or extensions.partialClone makes a partial clone; only
-// a value git reads as false unmarks a remote.
-func TestPartialClone(t *testing.T) {
-	tests := []struct {
-		name    string
-		entries []configEntry
-		want    bool
-	}{
-		{"nothing", nil, false},
-		{"filters only", []configEntry{{"filter.lfs.clean", "x", true}}, false},
-		{"extensions.partialClone", []configEntry{{"extensions.partialclone", "origin", true}}, true},
-		{"a promisor remote", []configEntry{{"remote.origin.promisor", "true", true}}, true},
-		{"a promisor remote, no value", []configEntry{{"remote.origin.promisor", "", false}}, true},
-		{"a promisor remote, yes", []configEntry{{"remote.a.b.promisor", "Yes", true}}, true},
-		{"a promisor remote, unreadable", []configEntry{{"remote.origin.promisor", "maybe", true}}, true},
-		{"promisor false", []configEntry{{"remote.origin.promisor", "false", true}}, false},
-		{"promisor off, 0, no, empty", []configEntry{{"remote.a.promisor", "OFF", true}, {"remote.b.promisor", "0", true}, {"remote.c.promisor", "no", true}, {"remote.d.promisor", "", true}}, false},
-		{"one false, one true", []configEntry{{"remote.a.promisor", "false", true}, {"remote.b.promisor", "1", true}}, true},
+// R2-PERF-1: a driver's name goes into four variables of the diffs'
+// environment, so one longer than 1 KiB blocks, naming its key without
+// printing all of it; exactly 1 KiB passes.
+func TestFilterDriverNamesAreBounded(t *testing.T) {
+	longest := strings.Repeat("n", 1024)
+	if got, err := filterDrivers([]configEntry{{key: "filter." + longest + ".clean"}}); err != nil || !slices.Equal(got, []string{longest}) {
+		t.Fatalf("a 1024-byte name: %d drivers, %v; want it", len(got), err)
 	}
-	for _, tt := range tests {
-		if got := partialClone(tt.entries); got != tt.want {
-			t.Errorf("%s: partialClone = %v, want %v", tt.name, got, tt.want)
+	for _, size := range []int{1025, 140 << 10} {
+		key := "filter." + strings.Repeat("n", size) + ".clean"
+		_, err := filterDrivers([]configEntry{{key: "filter.ok.clean"}, {key: key}})
+		if err == nil || !strings.Contains(err.Error(), `sets "filter.nnnn`) || !strings.Contains(err.Error(), fmt.Sprintf("name is %d bytes long, more than the 1024", size)) || len(err.Error()) > 400 {
+			t.Errorf("a %d-byte name: err = %.300v; want a short message naming the key", size, err)
 		}
 	}
 }
@@ -215,18 +182,26 @@ func TestNeutralisingEnv(t *testing.T) {
 	}
 }
 
-// An inherited GIT_CONFIG_COUNT that git reads but the engine cannot count
-// from blocks: the engine's entries could not be numbered after it.
-func TestChangesBlocksOnAnInheritedCountItCannotRead(t *testing.T) {
-	dir := newRepo(t)
-	write(t, dir, "a.txt", "a\n")
-	commitAll(t, dir, "base")
-	t.Setenv("GIT_CONFIG_COUNT", " 1")
-	t.Setenv("GIT_CONFIG_KEY_0", "core.abbrev")
-	t.Setenv("GIT_CONFIG_VALUE_0", "12")
-	repo := open(t, dir)
-	if _, err := repo.Changes(t.Context(), ""); err == nil || !strings.Contains(err.Error(), `GIT_CONFIG_COUNT is " 1"`) {
-		t.Fatalf("Changes: err = %v, want the inherited count refused", err)
+// R2-PERF-1: the overrides of one driver named with L bytes, numbered from
+// 0, take 207+4L bytes: KEY_0 to KEY_3 are "GIT_CONFIG_KEY_n=filter." (24)
+// and the name and ".clean", ".smudge", ".process" or ".required" (6 to 9),
+// VALUE_0 to VALUE_2 "GIT_CONFIG_VALUE_n=" (19) and VALUE_3 that and
+// "false". 64 KiB of them pass, a byte more blocks.
+func TestNeutralisingEnvIsBounded(t *testing.T) {
+	fits := strings.Repeat("n", 16332) // 207 + 4*16332 = 65535
+	if got, err := neutralisingEnv("", []string{fits}); err != nil || len(got) != 9 {
+		t.Fatalf("65535 bytes of overrides: %d entries, %v; want them", len(got), err)
+	}
+	tooMany := strings.Repeat("n", 16333) // 65539
+	if _, err := neutralisingEnv("", []string{tooMany}); err == nil || !strings.Contains(err.Error(), "the 1 filter drivers git's config defines need 65539 bytes of overrides") || !strings.Contains(err.Error(), "more than the 65536") {
+		t.Fatalf("65539 bytes of overrides: err = %.300v; want the cap", err)
+	}
+	var many []string
+	for i := range maxFilterDrivers {
+		many = append(many, fmt.Sprintf("%0200d", i))
+	}
+	if _, err := neutralisingEnv("", many); err == nil || !strings.Contains(err.Error(), "the 100 filter drivers") {
+		t.Fatalf("100 drivers of 200 bytes: err = %.300v; want the cap", err)
 	}
 }
 
@@ -235,8 +210,8 @@ func TestChangesBlocksOnAnInheritedCountItCannotRead(t *testing.T) {
 func TestPinnedRepository(t *testing.T) {
 	abs := func(name string) string { return t.TempDir() + "/" + name }
 	gitDir, common, top := abs(".git"), abs("common"), abs("top")
-	repo, err := pinnedRepository([]byte(gitDir+"\n"+common+"\n"+top+"\n"), gitVersion{2, 53})
-	if err != nil || repo.gitDir != gitDir || repo.commonDir != common || repo.Root() != top || repo.version != (gitVersion{2, 53}) {
+	repo, err := pinnedRepository([]byte(gitDir + "\n" + common + "\n" + top + "\n"))
+	if err != nil || repo.gitDir != gitDir || repo.commonDir != common || repo.Root() != top {
 		t.Fatalf("pinnedRepository = %+v, %v", repo, err)
 	}
 	for name, out := range map[string]string{
@@ -245,8 +220,106 @@ func TestPinnedRepository(t *testing.T) {
 		"relative path": ".git\n" + common + "\n" + top + "\n",
 		"nothing":       "",
 	} {
-		if _, err := pinnedRepository([]byte(out), gitVersion{2, 53}); err == nil || !strings.Contains(err.Error(), "an absolute path a line") {
+		if _, err := pinnedRepository([]byte(out)); err == nil || !strings.Contains(err.Error(), "an absolute path a line") {
 			t.Errorf("%s: err = %v, want the output refused", name, err)
 		}
+	}
+}
+
+// SR-30: an old git prints the git and common directories, asked at the
+// top level, absolute or relative to it; each relative one is joined to
+// it. A line that is empty, or that a git echoes for an option it does not
+// know, is refused.
+func TestPinnedFromTop(t *testing.T) {
+	top := t.TempDir()
+	linked, common := filepath.Join(t.TempDir(), "worktrees", "x"), t.TempDir()
+	tests := []struct {
+		name, out           string
+		wantGit, wantCommon string
+	}{
+		{"a main checkout", ".git\n.git\n", filepath.Join(top, ".git"), filepath.Join(top, ".git")},
+		{"a linked worktree", linked + "\n" + common + "\n", linked, common},
+		{"a relative common directory", linked + "\n../shared\n", linked, filepath.Join(filepath.Dir(top), "shared")},
+	}
+	for _, tt := range tests {
+		repo, err := pinnedFromTop(top, []byte(tt.out))
+		if err != nil || repo.Root() != top || repo.gitDir != tt.wantGit || repo.commonDir != tt.wantCommon {
+			t.Errorf("%s: pinnedFromTop = %+v, %v; want %s and %s", tt.name, repo, err, tt.wantGit, tt.wantCommon)
+		}
+	}
+	for name, out := range map[string]string{
+		"an echoed option": ".git\n--git-common-dir\n",
+		"one line":         ".git\n",
+		"three lines":      ".git\n.git\nmore\n",
+		"an empty line":    "\n.git\n",
+		"nothing":          "",
+	} {
+		if _, err := pinnedFromTop(top, []byte(out)); err == nil || !strings.Contains(err.Error(), "not the git directory and common directory a line") {
+			t.Errorf("%s: err = %v, want the output refused", name, err)
+		}
+	}
+}
+
+// SR-30 (R2-CR-1): only the two working-tree diffs list the filter
+// drivers, so a config or environment they cannot neutralise blocks them,
+// naming the reason, and no call that reads objects alone: whether a
+// repository is opted in can still be told.
+func TestOnlyTheWorkingTreeDiffsListTheFilters(t *testing.T) {
+	manyDrivers := ""
+	for i := range maxFilterDrivers + 1 {
+		manyDrivers += fmt.Sprintf("[filter \"d%d\"]\n\tclean = cat\n", i)
+	}
+	tests := []struct {
+		name, config, count, want string
+	}{
+		{"a key without a driver", "[filter]\n\tclean = cat\n", "", `"filter.clean", which names no filter driver`},
+		{"more drivers than the cap", manyDrivers, "", "defines 101 filter drivers, more than the 100"},
+		{"a driver name of 140 KiB", "[filter \"" + strings.Repeat("n", 140<<10) + "\"]\n\tclean = cat\n", "", "name is 143360 bytes long"},
+		{"an inherited count the engine cannot number after", "", " 1", `GIT_CONFIG_COUNT is " 1"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newRepo(t)
+			write(t, dir, "a.txt", "a\n")
+			commitAll(t, dir, "base")
+			appendConfig(t, dir, tt.config)
+			if tt.count != "" {
+				t.Setenv("GIT_CONFIG_COUNT", tt.count)
+				t.Setenv("GIT_CONFIG_KEY_0", "core.abbrev")
+				t.Setenv("GIT_CONFIG_VALUE_0", "12")
+			}
+			assertOnlyTheDiffsBlock(t, open(t, dir), tt.want)
+		})
+	}
+}
+
+// assertOnlyTheDiffsBlock checks that repo reads a.txt, committed as "a\n",
+// from its objects, and that both working-tree diffs block with want.
+func assertOnlyTheDiffsBlock(t *testing.T, repo *Repository, want string) {
+	t.Helper()
+	if tracked, err := repo.Tracked(t.Context(), "HEAD", "a.txt"); err != nil || !tracked {
+		t.Fatalf("Tracked = %v, %v; want the file found", tracked, err)
+	}
+	if data, found, err := repo.ReadAt(t.Context(), "HEAD", "a.txt"); err != nil || !found || string(data) != "a\n" {
+		t.Fatalf("ReadAt = %q, %v, %v; want the file", data, found, err)
+	}
+	if _, err := repo.Changes(t.Context(), ""); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Changes: err = %.300v, want %q", err, want)
+	}
+	if _, err := repo.ChangedLines(t.Context(), "HEAD", "a.txt"); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("ChangedLines: err = %.300v, want %q", err, want)
+	}
+}
+
+// appendConfig adds text to the repository's own config file.
+func appendConfig(t *testing.T, dir, text string) {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(dir, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString(text)
+	if closeErr := f.Close(); err != nil || closeErr != nil {
+		t.Fatal(err, closeErr)
 	}
 }

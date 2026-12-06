@@ -15,18 +15,24 @@ import (
 // repository with a filter (git-lfs, nbstripout, git-crypt), so it lists
 // the drivers the config defines and gives each an empty command: a filtered
 // file is then read as it is on disk, and may show as changed with every
-// line new, which costs noise, never a missed change.
+// line new, which costs noise, never a missed change. Only the two
+// working-tree diffs need this; every other call reads objects alone.
 
 const (
-	// configPattern selects, in one listing, the filter drivers and what
-	// makes a repository a partial clone. git matches it against keys with
-	// the section and variable lower-cased.
-	configPattern = `^(filter\.|extensions\.partialclone$|remote\..+\.promisor$)`
+	// filterPattern selects the filter drivers' keys. git matches it
+	// against keys with the section lower-cased.
+	filterPattern = `^filter\.`
 	// maxConfigList bounds the listing: a repository decides its size.
 	maxConfigList = 1 << 20
-	// maxFilterDrivers bounds the drivers neutralised; each adds four
-	// variables to the environment of every git call.
-	maxFilterDrivers = 100
+	// maxFilterDrivers, maxDriverName and maxNeutralisingEnv bound the
+	// overrides. Each driver adds four variables holding its name to the
+	// environment of both working-tree diffs, and a system limits one
+	// variable (32 KiB on Windows, 128 KiB on Linux) and the arguments and
+	// environment together (1 MiB on macOS): past a limit, starting git
+	// fails with "argument list too long", which names no config entry.
+	maxFilterDrivers   = 100
+	maxDriverName      = 1 << 10
+	maxNeutralisingEnv = 64 << 10
 )
 
 // configEntry is one entry of `git config --null` output. A key set
@@ -45,7 +51,7 @@ func listedConfig(out []byte, err error) ([]configEntry, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("list the filter drivers and promisor remotes in git's config: %w", err)
+		return nil, fmt.Errorf("list the filter drivers in git's config: %w", err)
 	}
 	return parseConfigList(out)
 }
@@ -72,7 +78,7 @@ func parseConfigList(out []byte) ([]configEntry, error) {
 // keys, each once, in the order listed. A driver's name runs from the first
 // dot to the last, as git splits keys, so it may hold dots, "=" or a leading
 // "-". A filter key without a driver blocks: what it would mean cannot be
-// told apart from a listing misread.
+// told apart from a listing misread. So does a name too long to pass.
 func filterDrivers(entries []configEntry) ([]string, error) {
 	var drivers []string
 	seen := map[string]bool{}
@@ -85,7 +91,11 @@ func filterDrivers(entries []configEntry) ([]string, error) {
 		if last < 0 {
 			return nil, fmt.Errorf("git's config sets %q, which names no filter driver (filter.<driver>.<setting>); remove it from the config", e.key)
 		}
-		if name := rest[:last]; !seen[name] {
+		name := rest[:last]
+		if len(name) > maxDriverName {
+			return nil, fmt.Errorf("git's config sets %.64q..., whose filter driver's name is %d bytes long, more than the %d the engine can neutralise; remove it from the config", e.key, len(name), maxDriverName)
+		}
+		if !seen[name] {
 			seen[name] = true
 			drivers = append(drivers, name)
 		}
@@ -94,29 +104,6 @@ func filterDrivers(entries []configEntry) ([]string, error) {
 		return nil, fmt.Errorf("git's config defines %d filter drivers, more than the %d the engine neutralises; remove the ones the repository does not use", len(drivers), maxFilterDrivers)
 	}
 	return drivers, nil
-}
-
-// partialClone reports whether the listing makes the repository a partial
-// clone: extensions.partialClone set, or a remote marked promisor. Only a
-// value git reads as false unmarks one.
-func partialClone(entries []configEntry) bool {
-	for _, e := range entries {
-		if e.key == "extensions.partialclone" {
-			return true
-		}
-		if strings.HasPrefix(e.key, "remote.") && strings.HasSuffix(e.key, ".promisor") && !gitFalse(e) {
-			return true
-		}
-	}
-	return false
-}
-
-func gitFalse(e configEntry) bool {
-	switch strings.ToLower(e.value) {
-	case "false", "no", "off", "0", "":
-		return e.hasValue
-	}
-	return false
 }
 
 // neutralisingEnv gives every driver empty clean, smudge and process
@@ -134,14 +121,19 @@ func neutralisingEnv(inherited string, drivers []string) ([]string, error) {
 		start = n
 	}
 	var env []string
+	size := 0
 	n := start
 	for _, driver := range drivers {
 		for _, setting := range [][2]string{{"clean", ""}, {"smudge", ""}, {"process", ""}, {"required", "false"}} {
-			env = append(env,
-				fmt.Sprintf("GIT_CONFIG_KEY_%d=filter.%s.%s", n, driver, setting[0]),
-				fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", n, setting[1]))
+			key := fmt.Sprintf("GIT_CONFIG_KEY_%d=filter.%s.%s", n, driver, setting[0])
+			value := fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", n, setting[1])
+			env = append(env, key, value)
+			size += len(key) + len(value)
 			n++
 		}
+	}
+	if size > maxNeutralisingEnv {
+		return nil, fmt.Errorf("the %d filter drivers git's config defines need %d bytes of overrides in git's environment, more than the %d the engine passes; remove the ones the repository does not use, or shorten their names", len(drivers), size, maxNeutralisingEnv)
 	}
 	if n == start {
 		return nil, nil
