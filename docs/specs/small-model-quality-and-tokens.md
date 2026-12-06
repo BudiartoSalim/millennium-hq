@@ -485,12 +485,17 @@ From the threat model (decisions file, T-1 to T-30).
   starts no `git status` in a nested repository. Test: a gitlink to a nested
   repository whose own config has a marker filter and a stat-dirty file: no
   marker; a change of the gitlink's commit still shows.
-- SR-24 (U-13): every git call runs with `GIT_NO_LAZY_FETCH=1`; on git older
-  than 2.45 the engine blocks a repository that is a partial clone (a
-  promisor remote or `extensions.partialClone`). Test: a `file://` partial
-  clone with a marker `remote.origin.uploadpack`: reading a missing blob
-  errors and leaves no marker; the old-git check is a unit test with a fake
-  version.
+- SR-24 (U-15, replacing U-13's partial-clone rule): every git call runs
+  with `GIT_ALLOW_PROTOCOL=` (empty: no transport, overriding every
+  `protocol.*.allow` the config sets) and `GIT_NO_LAZY_FETCH=1`, so no
+  call fetches on any supported git, whatever makes a remote a promisor
+  (`remote.<r>.promisor`, `extensions.partialClone`,
+  `remote.<r>.partialclonefilter`). Test: a `file://` blobless clone whose
+  only promisor setting is `partialclonefilter`, with
+  `protocol.allow=always`, `protocol.file.allow=always` and a marker
+  `remote.origin.uploadpack`: reading a missing blob errors and leaves no
+  marker, with `GIT_NO_LAZY_FETCH` removed too; removing
+  `GIT_ALLOW_PROTOCOL` makes the marker appear.
 - SR-25: one `rev-parse` pins the git dir, common dir and top level; the
   listing and every later call run with `GIT_DIR`, `GIT_COMMON_DIR` and
   `GIT_WORK_TREE` set to them. Test: open a worktree, rewrite its gitfile to
@@ -499,8 +504,16 @@ From the threat model (decisions file, T-1 to T-30).
 - SR-26: every git call passes `-c safe.bareRepository=explicit`. Test:
   opening a bare-layout directory with `core.worktree` elsewhere errors
   instead of returning the decoy; a linked worktree still opens.
-- SR-27 (U-13): the engine checks git's version once and blocks below 2.31
-  with a message. Test: fake version strings at and below the bound.
+- SR-27 (U-13): the engine checks git's version and blocks below 2.31 with
+  a message, in an opted-in repository. Test: fake version strings at and
+  below the bound.
+- SR-30 (R2-CR-1, R2-CR-2): a repository that is not opted in exits 0 on
+  every hook, whatever its git config (filter keys without a driver, more
+  drivers than the cap, a malformed inherited `GIT_CONFIG_COUNT`) and
+  whatever the git version; only the two working-tree diffs need the filter
+  listing, and calls that read only objects never list it. Test: hook
+  tests in a repository that is not opted in, with each of those configs
+  and with a fake git 2.30, allow writes and stops.
 - SR-28 (R1-SEC-1, U-11): Edit, Write and the shell floor deny, everywhere,
   case-folded, read as Win32 reads names (8.3 `git~1` included), as named and
   as resolved: `.git/commondir`, `.git/config.worktree`,
