@@ -129,8 +129,9 @@ docs/checks.md, "Reading the repository with git".
   allow no transport the repository can reach (`GIT_ALLOW_PROTOCOL=%`,
   which overrides the config's `protocol.*.allow`; an empty value would
   allow a remote helper with an empty name, which a repository alias
-  `alias.remote-` answers), so it is an error on every git version,
-  whatever makes the remote a promisor.
+  `alias.remote-` answers; `-c alias.remote-%.command=` keeps git 2.54's
+  `[alias "remote-%"]` sections from answering `%`), so it is an error on
+  every git version, whatever makes the remote a promisor.
 - **The repository is pinned.** The git directory, common directory and
   working tree are found once, and every later git call names them, so a
   worktree's `.git` file or `commondir` file rewritten during a run cannot
