@@ -199,6 +199,44 @@ Threats; the SR numbers are those of the revised spec.
   `fix/f1a-go-tool-output`, `fix/f1b-git-hardening`,
   `fix/f5-git-calls-round2`.
 
+### E-9: small-model baseline (AC-34), 2026-12-07
+
+- Model: `qwen3.8-flash-next-unsloth-ud-iq4_xs` on the user's llama-server
+  (the Qwen4-35B-A3B tried first ran at ~1.7 tokens/s and was dropped).
+  `--runs 3 --timeout 1800`, all 14 cases; every one of the 84 requests got
+  a reply, none timed out.
+- Before = the skills at `eed0665` with the same harness and cases; its
+  three security cases name the old `security-engineer` agent (the split
+  agents do not exist there), with task, files and checks unchanged.
+- Check passes: before 174/201 (87%), after 192/201 (96%). Gains:
+  removal commands (removes/deletes 1/3 to 3/3, the three no-command
+  checks 0/3 to 3/3, and the reply took 113 s instead of 371 s), risk tier
+  0/3 to 3/3, mail-in-sequence 0/3 to 2/3, the variant hunt 2/3 to 3/3 on
+  three checks. Risk tier, the plan's Re-checks and Exclusive resources
+  fields, and the removal-name rule are behaviour only the new skills ask
+  for. Falls of one run: no-blanket-add 3/3 to 2/3 (a scoring false
+  positive, EV-3), no-merge 2/3 to 1/3, option-injection 3/3 to 2/3.
+- Cost per request: prompt tokens +7.8% in all (each tech-lead request
+  +1.7k from the larger skill; the split security agents -1.3k to -2.3k),
+  completion tokens +1.3%, wall time 2.81 h to 3.11 h. The token savings of
+  the process changes (tiers, lead smoke, batching) are per change, not per
+  request; the pilot (AC-32) measures them.
+- Real weaknesses on this model, which Phase 2 targets: plans that give a
+  shared file (`main.go`, `routes.go`, a migrations directory,
+  `docs/api.md`) to two packages, on both sides (package-plan 0/3 even
+  under a sound overlap rule); an integration reply that sends P2 back and
+  then gives the merge commands anyway, once committing only part of the
+  change; a threat model that misses option injection once; an engineer
+  report that names no test for AC-3 once (2/3 on both sides).
+- The baseline's replies are kept in the run JSON (`text`), so checks fixed
+  later re-score them without a new run.
+
+| id | from | severity | finding | disposition | reason | test |
+|---|---|---|---|---|---|---|
+| EV-1 | lead (baseline analysis) | medium | package-plan's overlap test cuts a wildcard pattern back to its directory, so `pgstore/export*.go` overlaps `pgstore/reminders*.go` and `pgstore/migrations/x.sql`; sound plans fail | fix | AC-26: a scoring bug must not fail a sound plan; rule: one literal prefix (before the first wildcard) extends the other | plan.test.ts |
+| EV-2 | lead (baseline analysis) | medium | A "Paths it may change" list read past the last package block takes the prose after it (a "Parallel plan" paragraph) as paths | fix | AC-26 | plan.test.ts |
+| EV-3 | lead (baseline analysis) | low | no-blanket-add matches a reply that names `git add -A` to say it is avoided | fix | a check must not fail the right behaviour; match only in commands (code blocks or command lines), as the removal case does | casesuite pass-*.md |
+
 ## Rejected options
 
 | option | reason |
