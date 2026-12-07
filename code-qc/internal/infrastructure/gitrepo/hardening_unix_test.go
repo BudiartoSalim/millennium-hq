@@ -229,10 +229,13 @@ func TestNoCallFetches(t *testing.T) {
 // allows as the list of one empty name; one named "none", which an
 // allowlist of that word allows; and one named "%", the engine's
 // allowlist, whose alias git refuses as a key, so it is written as an
-// [alias "remote-%"] section. Each alias leaves a marker. With
-// GIT_NO_LAZY_FETCH off, as git before 2.45 ignores it, the engine's read
-// of a missing blob fails and leaves none; the same read under the
-// allowlist that names the helper leaves it, which shows the alias runs.
+// [alias "remote-%"] section, which git runs from 2.54 (U-20). Each alias
+// leaves a marker. With GIT_NO_LAZY_FETCH off, as git before 2.45 ignores
+// it, the engine's read of a missing blob fails and leaves none; the same
+// read under the allowlist that names the helper leaves it, which shows
+// the alias runs. For "%" that control runs only on a git that runs the
+// section, where only the engine's alias override stops it; an older git
+// says in the log that it cannot test the override.
 func TestNoRemoteHelperRuns(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -256,7 +259,7 @@ func TestNoRemoteHelperRuns(t *testing.T) {
 		{"the vcs percent", func(t *testing.T, clone, alias string) {
 			gitT(t, clone, "config", "remote.origin.vcs", "%")
 			appendConfig(t, clone, "[alias \"remote-%\"]\n\tcommand = \""+alias+"\"\n")
-		}, nil},
+		}, percentControl(t)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -272,6 +275,40 @@ func TestNoRemoteHelperRuns(t *testing.T) {
 			}
 		})
 	}
+}
+
+// percentControl is the allowlist under which git, run as a user runs it,
+// must run the "%" helper's alias: "%" on a git that runs [alias "<name>"]
+// sections, from 2.54, where the engine's alias override is all that stops
+// it; none on an older git, which runs no alias named "remote-%" and so
+// cannot test the override. Either way it logs which.
+func percentControl(t *testing.T) []string {
+	t.Helper()
+	const section, override = `[alias "remote-%"]`, "alias.remote-%.command="
+	if subsectionAliases(t) {
+		t.Logf("this git runs %s sections: the vcs percent case tests the engine's %s", section, override)
+		return []string{"%"}
+	}
+	t.Logf("this git does not run %s sections, as git before 2.54 does not: the vcs percent case cannot test the engine's %s (TestEveryCallPassesTheProtectingOptions checks every call passes it)", section, override)
+	return nil
+}
+
+// subsectionAliases reports whether this git runs an alias defined as an
+// [alias "<name>"] section: it defines "probe-%", a name the older alias.*
+// keys cannot hold, in a scratch repository and runs it. A run that
+// succeeds without leaving the marker, or fails after leaving it, fails
+// the test rather than guess.
+func subsectionAliases(t *testing.T) bool {
+	t.Helper()
+	dir := newRepo(t)
+	m := newMarkers(t)
+	appendConfig(t, dir, "[alias \"probe-%\"]\n\tcommand = \"!"+m.command("probe", "true")+"\"\n")
+	out, err := exec.Command("git", "-C", dir, "probe-%").CombinedOutput()
+	_, statErr := os.Stat(filepath.Join(string(m), "probe"))
+	if (err == nil) != (statErr == nil) {
+		t.Fatalf("git probe-%%: %v; marker: %v; want both to succeed or both to fail\n%s", err, statErr, out)
+	}
+	return err == nil
 }
 
 // assertHelperRuns reads blob as git does with GIT_ALLOW_PROTOCOL set to

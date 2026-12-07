@@ -392,11 +392,15 @@ reason rather than being checked half-way.
   allows a remote helper named `` (an empty `remote.<name>.vcs`, or a
   `::x` URL), and git runs that helper as `git remote-`, which a
   repository alias `alias.remote-` answers. Any word would name a helper
-  the same way (`remote.<name>.vcs=none` and `alias.remote-none`). `%`
-  cannot be an alias name, git refuses the key, and no helper git ships
-  has it. Below git 2.45, which ignores `GIT_NO_LAZY_FETCH`, the allowlist
-  is the only barrier. Run `git fetch` yourself, or check out the files,
-  first.
+  the same way (`remote.<name>.vcs=none` and `alias.remote-none`). No
+  helper git ships is named `%`, and before git 2.54 no alias can be named
+  `remote-%`: git refuses the key `alias.remote-%`. Git 2.54 added aliases
+  written as sections, `[alias "remote-%"]` with `command = ...`, which
+  can, so every call also passes `-c alias.remote-%.command=`: config on
+  the command line wins over the repository's, and git refuses to run an
+  empty alias. Below git 2.45, which ignores `GIT_NO_LAZY_FETCH`, the
+  allowlist and that override are the only barrier. Run `git fetch`
+  yourself, or check out the files, first.
 - **No bare repository is discovered.** A directory laid out as a bare
   repository is not taken for one, so an agent cannot make one inside the
   project whose config names another working tree. A linked worktree, whose

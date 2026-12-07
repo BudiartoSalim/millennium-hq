@@ -311,6 +311,51 @@ func assertOnlyTheDiffsBlock(t *testing.T, repo *Repository, want string) {
 	}
 }
 
+// SR-24 (U-20) and SR-26: every git call, Open's and those pinned after
+// it, passes before its subcommand the options that keep the repository's
+// config from choosing for it: alias.remote-%.command empty, so an
+// [alias "remote-%"] section, which git runs from 2.54, cannot answer the
+// "%" helper the transport allowlist names; core.fsmonitor off; and no
+// bare repository discovered. It reads the command line, so it fails on
+// any git when one of them goes.
+func TestEveryCallPassesTheProtectingOptions(t *testing.T) {
+	dir := t.TempDir()
+	gitDir := filepath.Join(dir, ".git")
+	calls := map[string]gitCall{
+		"Open's":        {dir: dir},
+		"a pinned call": (&Repository{root: dir, gitDir: gitDir, commonDir: gitDir}).pinned(),
+	}
+	want := [][2]string{{"-c", "alias.remote-%.command="}, {"-c", "core.fsmonitor=false"}, {"-c", "safe.bareRepository=explicit"}, {"-C", dir}}
+	for name, call := range calls {
+		for _, args := range [][]string{{"version"}, {"cat-file", "blob", "HEAD:a.go"}, {"diff", "--name-status", "-z", "HEAD", "--"}} {
+			options := optionsBefore(t, call.command(t.Context(), args).Args, args)
+			if missing := slices.DeleteFunc(slices.Clone(want), func(p [2]string) bool { return containsPair(options, p) }); len(missing) != 0 {
+				t.Errorf("%s: git %q: options %q before the subcommand lack %q", name, args, options, missing)
+			}
+		}
+	}
+}
+
+// optionsBefore returns the words of the command line between the program
+// and args, failing the test unless the line ends with args.
+func optionsBefore(t *testing.T, line, args []string) []string {
+	t.Helper()
+	if len(line) < len(args)+1 || !slices.Equal(line[len(line)-len(args):], args) {
+		t.Fatalf("command line %q does not end with git %q", line, args)
+	}
+	return line[1 : len(line)-len(args)]
+}
+
+// containsPair reports whether pair is two adjacent words of words.
+func containsPair(words []string, pair [2]string) bool {
+	for i := range len(words) - 1 {
+		if words[i] == pair[0] && words[i+1] == pair[1] {
+			return true
+		}
+	}
+	return false
+}
+
 // appendConfig adds text to the repository's own config file.
 func appendConfig(t *testing.T, dir, text string) {
 	t.Helper()
