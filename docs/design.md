@@ -318,8 +318,9 @@ Additional rules:
   defense in depth. Every git call runs without a shell, refuses
   revisions that look like options, and passes `-c core.fsmonitor=false`,
   `-c safe.bareRepository=explicit` (a directory laid out as a bare
-  repository is not discovered; git 2.38 and later), `GIT_ALLOW_PROTOCOL=%`
-  and `GIT_NO_LAZY_FETCH=1`. A partial clone fetches missing objects,
+  repository is not discovered; git 2.38 and later),
+  `-c alias.remote-%.command=`, `GIT_ALLOW_PROTOCOL=%` and
+  `GIT_NO_LAZY_FETCH=1`. A partial clone fetches missing objects,
   running the remote's programs, and the repository's config decides what
   makes a remote a promisor (`remote.<r>.partialclonefilter` alone does), so
   the engine does not try to recognise one: git's documentation makes a set
@@ -330,11 +331,17 @@ Additional rules:
   URL), run as `git remote-` and so answered by a repository alias
   `alias.remote-` (review round 3, R3-SEC-1). Nor can it be a word, since
   `remote.<r>.vcs` names any helper and `alias.remote-<word>` answers it.
-  It holds `%`, which git refuses as an alias key and which names no
-  helper git ships (user decision U-16, refining U-15). No call can use a
-  transport the repository can reach, on every git (U-15, replacing U-13's
-  partial-clone rule); `GIT_NO_LAZY_FETCH` (2.45) stops the fetch before it
-  starts, and below 2.45 the allowlist is the only barrier. `Open` asks git its version, then runs
+  It holds `%`, which names no helper git ships and which, before git
+  2.54, git refuses in an alias key (user decision U-16, refining U-15).
+  Git 2.54 added aliases written as sections, `[alias "remote-%"]` with
+  `command = ...`, which can name `remote-%` (release blocker REL-1), so
+  every call also sets `alias.remote-%.command` to empty (U-20):
+  command-line config wins over the repository's and reaches the git
+  processes git starts, and git refuses to run an empty alias; older gits
+  ignore it. No call can use a transport the repository can reach, on
+  every git (U-15, replacing U-13's partial-clone rule);
+  `GIT_NO_LAZY_FETCH` (2.45) stops the fetch before it starts, and below
+  2.45 the allowlist and the alias override are the only barrier. `Open` asks git its version, then runs
   one `rev-parse` for the absolute git
   directory, common directory and top level (`--path-format=absolute`,
   2.31; an older git is asked for the top level, then, there, for the two

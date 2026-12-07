@@ -294,16 +294,25 @@ func (c gitCall) limited(ctx context.Context, limit int, args ...string) ([]byte
 // helper named "" (remote.<r>.vcs empty, or a "::x" URL), run as
 // `git remote-`, which a repository alias "remote-" answers. Nor can it be
 // a word such as "none": remote.<r>.vcs names any helper, and
-// alias.remote-<word> answers it. It is "%", which git refuses as an alias
-// key and which names no helper git ships. GIT_NO_LAZY_FETCH, from git
-// 2.45, stops the fetch before it starts; below, the allowlist is the only
-// barrier. The environment's last value of a variable wins, so env
-// overrides what the engine inherited.
+// alias.remote-<word> answers it. It is "%", which names no helper git
+// ships, and which before git 2.54 no alias can be named: git refuses the
+// key alias.remote-%. Git 2.54 added subsection aliases, [alias "remote-%"]
+// command = ..., which can, so every call also sets
+// alias.remote-%.command to empty: command-line config wins over the
+// repository's, reaches the git processes git starts (such as `git
+// remote-%`) through GIT_CONFIG_PARAMETERS, and git refuses to run an
+// empty alias. Older gits ignore the setting. GIT_NO_LAZY_FETCH, from git
+// 2.45, stops the fetch before it starts; below, the allowlist and the
+// alias override are the only barrier. The environment's last value of a
+// variable wins, so env overrides what the engine inherited.
 func (c gitCall) command(ctx context.Context, args []string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit", "-C", c.dir}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append(append(slices.Clone(protectingOptions), "-C", c.dir), args...)...)
 	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_ALLOW_PROTOCOL=%", "GIT_NO_LAZY_FETCH=1"), c.env...)
 	return cmd
 }
+
+// protectingOptions go before every call's subcommand (see command).
+var protectingOptions = []string{"-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit", "-c", "alias.remote-%.command="}
 
 // limitedBuffer keeps up to limit bytes and fails the write that would pass
 // it, which closes the pipe, so the command stops instead of filling memory.

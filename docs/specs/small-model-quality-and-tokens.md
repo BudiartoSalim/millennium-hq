@@ -513,8 +513,11 @@ From the threat model (decisions file, T-1 to T-30).
   transport. The allowlist holds one word, `%`: an empty value is the list
   of one empty name, which allows a remote helper named `` (from
   `remote.<r>.vcs` = empty or a `::x` URL) and so a repository alias
-  `alias.remote-`; `%` cannot be an alias name (git refuses the key) and
-  names no helper git ships. Test: a `file://` blobless clone whose only
+  `alias.remote-`; `%` names no helper git ships, and before git 2.54 no
+  alias can be named `remote-%` (git refuses the key). Git 2.54 added
+  subsection aliases (`[alias "remote-%"] command = ...`), so every call
+  also passes `-c alias.remote-%.command=` (U-20): command-line config
+  wins over the repository's, and git refuses to run an empty alias. Test: a `file://` blobless clone whose only
   promisor setting is `partialclonefilter`, with `protocol.allow=always`,
   `protocol.file.allow=always` and a marker `remote.origin.uploadpack`;
   and, separately, `remote.origin.vcs` set to empty, to `none` and to `%`,
