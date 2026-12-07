@@ -252,6 +252,9 @@ commit; engine, pi and eval criteria by named tests.
 
 ### Phase 2: skills for smaller models (after the baseline and the pilot)
 
+Phase 2, the pilot (AC-32) included, runs in a follow-up session on the
+released 0.5.0 (U-19). This change delivers AC-34's baseline only.
+
 - AC-34: A baseline of every case on the user's model is recorded in the
   decisions file. Each skill that a failing case or the pilot exercises is
   revised, and the case is run again. The summary reports each case's pass

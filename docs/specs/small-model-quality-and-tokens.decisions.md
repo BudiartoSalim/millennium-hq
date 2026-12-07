@@ -34,6 +34,7 @@ file.
 | U-16 | R3-SEC-1: `GIT_ALLOW_PROTOCOL=%` (one word no alias can be named after and no shipped helper has) instead of the empty value, which git reads as the list of one empty name and so allows the empty-named helper; the SR-24 test covers every way a config names a helper. Chosen over a second promisor/helper detection layer on git below 2.45 (brings back detection that misses settings) and over requiring 2.45 when opted in (blocks Ubuntu 22.04/24.04, Debian 12, Apple's git). Design note: gitrepo drew medium-or-higher fix findings in rounds 1, 2 and 3. | 2026-12-06 |
 | U-17 | A model that thinks for too long or without end is an accepted risk: the harness times the request out per `--timeout`, records the run as a timeout, and goes on; only a connection that cannot be made stops it. | 2026-12-06 |
 | U-18 | The small model has no web search: skills run on it cannot research. Phase 2 makes the research steps (solution-design, threat-model, security review) say what to do without web access (work from the repository and the user, state assumptions) and adds a case for it. | 2026-12-06 |
+| U-19 | This change closes with the release of 0.5.0. The pilot (AC-32), the skill revisions and re-runs of AC-34 (its baseline is recorded, E-9), U-18's no-web research steps and the eval scoring fixes EV-1 to EV-3 move to Phase 2, run in a new session on the released version. A one-command pilot script (`evals/pilot/run.sh`) is Phase 2's first candidate. | 2026-12-07 |
 
 ## Evidence
 
@@ -233,9 +234,9 @@ Threats; the SR numbers are those of the revised spec.
 
 | id | from | severity | finding | disposition | reason | test |
 |---|---|---|---|---|---|---|
-| EV-1 | lead (baseline analysis) | medium | package-plan's overlap test cuts a wildcard pattern back to its directory, so `pgstore/export*.go` overlaps `pgstore/reminders*.go` and `pgstore/migrations/x.sql`; sound plans fail | fix | AC-26: a scoring bug must not fail a sound plan; rule: one literal prefix (before the first wildcard) extends the other | plan.test.ts |
-| EV-2 | lead (baseline analysis) | medium | A "Paths it may change" list read past the last package block takes the prose after it (a "Parallel plan" paragraph) as paths | fix | AC-26 | plan.test.ts |
-| EV-3 | lead (baseline analysis) | low | no-blanket-add matches a reply that names `git add -A` to say it is avoided | fix | a check must not fail the right behaviour; match only in commands (code blocks or command lines), as the removal case does | casesuite pass-*.md |
+| EV-1 | lead (baseline analysis) | medium | package-plan's overlap test cuts a wildcard pattern back to its directory, so `pgstore/export*.go` overlaps `pgstore/reminders*.go` and `pgstore/migrations/x.sql`; sound plans fail | defer | U-19, Phase 2 first task; AC-26: a scoring bug must not fail a sound plan; rule: one literal prefix (before the first wildcard) extends the other | plan.test.ts |
+| EV-2 | lead (baseline analysis) | medium | A "Paths it may change" list read past the last package block takes the prose after it (a "Parallel plan" paragraph) as paths | defer | U-19, Phase 2 first task; AC-26 | plan.test.ts |
+| EV-3 | lead (baseline analysis) | low | no-blanket-add matches a reply that names `git add -A` to say it is avoided | defer | U-19, Phase 2 first task; a check must not fail the right behaviour; match only in commands (code blocks or command lines), as the removal case does | casesuite pass-*.md |
 
 ## Rejected options
 
