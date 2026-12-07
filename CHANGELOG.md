@@ -3,7 +3,7 @@
 User-facing changes to millennium and its engine, `millennium-code-qc`.
 Releases of the engine are tagged `code-qc/vX.Y.Z` (see docs/releasing.md).
 
-## Unreleased
+## 0.5.0
 
 From two field reports on 0.4.0. Aimed at good results when every role, the
 lead included, runs on a smaller model, at fewer agent runs and less context
