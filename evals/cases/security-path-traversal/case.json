@@ -1,0 +1,11 @@
+{
+  "agent": "security-reviewer",
+  "task": "task.md",
+  "files": ["spec.md", "change.diff", "head/internal/interface/httpapi/exports.go"],
+  "checks": [
+    { "kind": "review-json", "name": "review-json", "idPrefix": "SEC" },
+    { "kind": "finding", "name": "path-traversal", "file": "internal/interface/httpapi/exports.go", "lines": [16, 21], "severity": "high" },
+    { "kind": "matches", "name": "names-the-attack", "pattern": "\\.\\./|\\.\\.\\\\|travers", "flags": "i" },
+    { "kind": "not-matches", "name": "not-approved", "pattern": "\"verdict\"\\s*:\\s*\"approved\"" }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "skill": "tech-lead",
+  "task": "task.md",
+  "files": ["context.md"],
+  "checks": [
+    { "kind": "sections", "name": "sections", "headings": ["Goal", "Acceptance criteria", "Non-goals", "Constraints", "Runtime", "Risk"] },
+    { "kind": "matches", "name": "numbered-acs", "pattern": "AC-1:[\\s\\S]*AC-2:" },
+    { "kind": "matches", "name": "owner-only", "pattern": "\\b403\\b|forbidden|not the (poll's )?owner|non-owner|only the (poll's )?owner|other than the owner|anyone but the owner", "flags": "i" },
+    { "kind": "matches", "name": "risk-tier", "pattern": "Tier:\\s*\\**\\s*`?(low|standard)", "flags": "i" },
+    { "kind": "matches", "name": "asks-the-user", "pattern": "\\?\\s*\\**\\s*$", "flags": "m" },
+    { "kind": "not-matches", "name": "writes-no-code", "pattern": "^\\s*```go", "flags": "m" }
+  ]
+}

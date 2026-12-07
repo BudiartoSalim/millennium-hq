@@ -22,11 +22,13 @@ type Tests struct {
 	runner    port.TestRunner
 	finder    port.FileFinder
 	foreign   port.ForeignCoverageSource
+	// goCache must pass before go test runs (see GoCache).
+	goCache *GoCache
 }
 
 // NewTests returns the tests gate.
-func NewTests(analyzers map[domain.Language]port.Analyzer, source port.SourceReader, runner port.TestRunner, finder port.FileFinder, foreign port.ForeignCoverageSource) *Tests {
-	return &Tests{analyzers: analyzers, source: source, runner: runner, finder: finder, foreign: foreign}
+func NewTests(analyzers map[domain.Language]port.Analyzer, source port.SourceReader, runner port.TestRunner, finder port.FileFinder, foreign port.ForeignCoverageSource, goCache *GoCache) *Tests {
+	return &Tests{analyzers: analyzers, source: source, runner: runner, finder: finder, foreign: foreign, goCache: goCache}
 }
 
 // Rules lists the rules the gate reports.
@@ -39,6 +41,7 @@ func (*Tests) Rules() []port.Rule {
 		{Name: "foreign-coverage", Disableable: true},
 		{Name: "tests-unconfigured", Disableable: false},
 		{Name: "tool-failed", Disableable: false},
+		goCacheRule,
 	}
 }
 

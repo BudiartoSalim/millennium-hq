@@ -40,6 +40,13 @@ Restate the goal in your own words and separate:
   (Claude Code runs bfs as `find` and ugrep as `grep`), toolchain versions
   and harnesses the code will run under. It goes in the spec's Runtime
   section; check behaviour on each entry rather than assume it;
+- the **consumer**, when the change serves a client or another program:
+  which protocols and integration points it already supports (an
+  OpenAI-compatible API, webhooks, a plugin interface, a file format), from
+  its documentation and settings as well as its source. Ask whether serving
+  one of them makes custom client-side work unnecessary: a client with a
+  built-in OpenAI-compatible connector needs no client script for a service
+  that speaks that API;
 - the **unknowns**: what you would have to guess.
 
 Ask now the questions whose answer changes the direction ("must a delayed
@@ -101,7 +108,10 @@ For each option:
 - the trade-offs: effort and complexity, correctness and guarantees,
   performance at the stated sizes, operations (what runs, what can fail, how
   it recovers), new dependencies, security, fit with the conventions;
-- the main risk, and how it would show up.
+- the main risk, and how it would show up;
+- when the change serves a consumer, which protocol it uses and what
+  client-side work it needs. Include an option that uses a protocol the
+  consumer already supports, or say why none fits.
 
 When an option makes a security decision (what to allow, deny, validate or
 sanitise), its defaults are:
@@ -140,8 +150,12 @@ Questions the research raised go to the user with the options, not after.
 
 ## The design note
 
-Report in this shape, as the tech lead in the spec's `## Approach` section,
-as an engineer in your final message to the lead:
+Report in this shape: as an engineer, in your final message to the lead;
+as the tech lead, the chosen approach in the spec's `## Approach` section and
+the evidence (E-n) and rejected options in `<slug>.decisions.md` beside it.
+Quote a spike's or probe's result word for word (the command and its exact
+output), with a link to its source or E-n entry; an acceptance criterion
+that rests on it quotes the same text and link.
 
 ```markdown
 ## Approach

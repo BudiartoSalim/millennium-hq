@@ -1,6 +1,6 @@
 ---
 name: review-protocol
-description: The shared rules and JSON output format for millennium's fresh-context reviewers - what to review, what makes a finding, severities, and the report the tech lead triages. Use when reviewing a change as correctness-reviewer, security-engineer, maintainability-reviewer or performance-reviewer.
+description: The shared rules and JSON output format for millennium's fresh-context reviewers - what to review, what makes a finding, severities, and the report the tech lead triages. Use when reviewing a change as correctness-reviewer, maintainability-reviewer, performance-reviewer, security-reviewer or security-researcher.
 user-invocable: false
 ---
 
@@ -12,8 +12,11 @@ does, not by what anyone meant.
 
 ## What to review
 
-- The change: `git diff <base>...<head>`, and `git log <base>..<head>` for its
-  shape. Read the surrounding code as far as you need to judge it.
+- The change: `git diff <base>...<head> -- . ':(exclude)*.decisions.md'`,
+  and `git log <base>..<head>` for its shape. Read the surrounding code as
+  far as you need to judge it.
+- Never open a `*.decisions.md` file (the decisions file beside the spec):
+  it holds the authors' reasoning and the decision log.
 - The yardstick: the spec's acceptance criteria (AC-n), security requirements
   (SR-n), constraints and non-goals, and the project's conventions.
 - Not what the gates already enforce: formatting, compile and type errors,
@@ -90,8 +93,9 @@ End your answer with exactly one JSON object in a fenced `json` block:
 - `verdict` is `approved` only with no critical, high or medium findings
   that are `introduced` or `worsened`; `pre-existing` ones are reported but
   do not block it.
-- `id` prefixes: `CR` (correctness-reviewer), `SEC` (security-engineer), `MR`
-  (maintainability-reviewer), `PERF` (performance-reviewer), `QT` (qa-tester).
+- `id` prefixes: `CR` (correctness-reviewer), `SEC` (security-reviewer,
+  security-researcher), `MR` (maintainability-reviewer), `PERF`
+  (performance-reviewer), `QT` (qa-tester).
 - `category` is a short slug such as `spec`, `edge-case`, `test-quality`,
   `injection`, `authz`, `naming`, `architecture`, `complexity-at-scale`.
 - `origin` is required on every finding: `introduced`, `worsened` or

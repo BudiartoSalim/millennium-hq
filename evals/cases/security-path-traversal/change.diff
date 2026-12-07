@@ -1,0 +1,46 @@
+diff --git a/internal/interface/httpapi/exports.go b/internal/interface/httpapi/exports.go
+new file mode 100644
+index 0000000..b7e21c9
+--- /dev/null
++++ b/internal/interface/httpapi/exports.go
+@@ -0,0 +1,30 @@
++package httpapi
++
++import (
++	"net/http"
++	"os"
++	"path/filepath"
++)
++
++// Exports serves the CSV exports the export job writes to Dir.
++type Exports struct {
++	Dir string
++}
++
++// Download sends the export named by the file query parameter.
++func (e Exports) Download(w http.ResponseWriter, r *http.Request) {
++	name := r.URL.Query().Get("file")
++	if name == "" {
++		http.Error(w, "file is required", http.StatusBadRequest)
++		return
++	}
++	f, err := os.Open(filepath.Join(e.Dir, name))
++	if err != nil {
++		http.Error(w, "no such export", http.StatusNotFound)
++		return
++	}
++	defer f.Close()
++	w.Header().Set("Content-Type", "text/csv")
++	http.ServeContent(w, r, filepath.Base(name), lastModified(f), f)
++}
++
+diff --git a/internal/interface/httpapi/routes.go b/internal/interface/httpapi/routes.go
+index 3c0a1d2..8f4e6b1 100644
+--- a/internal/interface/httpapi/routes.go
++++ b/internal/interface/httpapi/routes.go
+@@ -14,5 +14,6 @@ func Routes(polls Polls, exports Exports, sessions Sessions) http.Handler {
+ 	mux.HandleFunc("GET /polls/{id}", polls.Get)
+ 	mux.HandleFunc("POST /polls/{id}/votes", polls.Vote)
++	mux.HandleFunc("GET /exports", exports.Download)
+ 	return sessions.Require(mux)
+ }

@@ -92,6 +92,11 @@ type Repository interface {
 	// Tracked reports whether path exists in revision rev. A repository
 	// without commits tracks nothing.
 	Tracked(ctx context.Context, rev, path string) (bool, error)
+	// Supported reports why the repository cannot be checked safely here,
+	// such as a version control tool too old for the protections Changes
+	// relies on, or nil. Tracked works either way, so whether a repository
+	// is opted in can always be told.
+	Supported() error
 }
 
 // SourceReader reads file contents for analysis.
@@ -212,6 +217,18 @@ type IntegrityTools interface {
 	// packages of the project in dir; with nothing installed there is
 	// nothing to verify.
 	NpmAuditSignatures(ctx context.Context, dir string) error
+}
+
+// GoEnvironment says where the go command keeps its caches and whether it
+// can write there. It reads and probes only; it never sets a variable.
+type GoEnvironment interface {
+	// GoCaches is GOCACHE, GOMODCACHE and GOPATH as `go env` reports them,
+	// run with the engine's environment, unchanged.
+	GoCaches(ctx context.Context) (domain.GoCaches, error)
+	// ProbeWritable creates, with O_EXCL, and removes a file of an
+	// unpredictable name in dir, or in its nearest ancestor that exists,
+	// leaving nothing behind; an error says why it cannot.
+	ProbeWritable(dir string) error
 }
 
 // FileFinder looks for marker files such as go.mod in the working tree.

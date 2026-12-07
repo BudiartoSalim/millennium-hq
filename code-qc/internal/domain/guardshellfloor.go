@@ -2,6 +2,7 @@ package domain
 
 import (
 	"path"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -22,9 +23,9 @@ func shellFloor(command string, m shellMatch) (string, bool) {
 	if !m.writes {
 		return "", false
 	}
-	for _, protected := range ProtectedPaths() {
-		if ContainsFold(command, protected) {
-			return protected, true
+	for _, protected := range protectedPaths {
+		if protected.inText(command) {
+			return protected.name, true
 		}
 	}
 	return floorMatch(floorFields(command, m.words))
@@ -95,32 +96,24 @@ func floorMatch(fields []string) (string, bool) {
 	return lead, lead != ""
 }
 
-// protectedRoots are the first segments of the protected paths: every
-// protected path and every leading part of one starts with one of them.
-var protectedRoots = []string{".millennium", ".claude", ".pi"}
+// protectedRoots are the first segments of the protected paths, and the
+// stems of their short names with the `~` after them (see shortNames), in
+// lower case: every protected path and every leading part of one starts
+// with one of them, in one of its spellings. A later segment's short name
+// (`COMMON~1`) needs no root of its own, since it names a protected path
+// only after a first segment.
+var protectedRoots = []string{".millennium", ".claude", ".pi", ".git", "millen~", "claude~", "pi~", "git~"}
 
 // mayNameProtected reports whether field may hold a protected path or a
 // leading part of one: only if it holds one of protectedRoots as written,
-// without regard to ASCII case. Cleaning and reading segments as Win32
-// does only remove text, and no character outside ASCII folds to a letter
-// of these names, so a field without one names none.
+// without regard to case. Cleaning and reading segments as Win32 does only
+// remove text, and no character outside ASCII folds to a letter of these
+// names, so a field without one names none. Lowering a character outside
+// ASCII can give an ASCII letter (`İ` gives `i` and a dot above), which
+// only reads one more field.
 func mayNameProtected(field string) bool {
-	for i := strings.IndexByte(field, '.'); i >= 0; i = nextDot(field, i) {
-		for _, root := range protectedRoots {
-			if len(field)-i >= len(root) && strings.EqualFold(field[i:i+len(root)], root) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// nextDot is the index of the first dot of s after i, or -1.
-func nextDot(s string, i int) int {
-	if j := strings.IndexByte(s[i+1:], '.'); j >= 0 {
-		return i + 1 + j
-	}
-	return -1
+	lower := strings.ToLower(field)
+	return slices.ContainsFunc(protectedRoots, func(root string) bool { return strings.Contains(lower, root) })
 }
 
 // fieldSpellings are field as written and, if it holds a backslash, with

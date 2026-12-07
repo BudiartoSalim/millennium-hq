@@ -159,14 +159,6 @@ func IsWriteTool(tool string) bool { return slices.Contains(writeTools(), tool) 
 
 func readTools() []string { return []string{"Read", "Grep", "Glob"} }
 
-// ProtectedPaths are what no agent may write: the rules it is checked
-// against, and the settings and code that load the checks: Claude Code's
-// project settings, and pi's project settings and extensions (a project
-// extension runs inside pi and could switch millennium's off).
-func ProtectedPaths() []string {
-	return []string{".millennium", ".claude/settings.json", ".claude/settings.local.json", ".pi/settings.json", ".pi/extensions"}
-}
-
 // Guard decides a tool call: no agent may write protected paths or apply a
 // config; the software engineer may not change the acceptance tests it is checked
 // against; qa-tester may not read the implementation it tests black-box.
@@ -192,7 +184,7 @@ func Guard(cfg Config, call ToolCall) GuardDecision {
 func guardProtected(_ Config, call ToolCall) GuardDecision {
 	for _, p := range slices.Concat(call.Targets, call.Paths) {
 		if protected, ok := ProtectedPathIn(p); ok {
-			return deny("%s is protected: agents never change the rules they are checked against; the user changes them with `millennium-code-qc config apply`", protected)
+			return deny("%s is protected: no agent changes the rules it is checked against, nor the settings, extensions, git config and hooks that decide what runs, nor the files that choose which git directory and config git reads; the user changes them (the rules through a proposal they apply with `millennium-code-qc config apply`)", protected)
 		}
 	}
 	return GuardDecision{}
@@ -208,49 +200,6 @@ func guardAcceptanceTests(cfg Config, call ToolCall) GuardDecision {
 		}
 	}
 	return GuardDecision{}
-}
-
-// ProtectedPathIn reports the protected path that p, slash-separated, holds
-// as whole segments, anywhere in it, matched without regard to case and
-// with each segment read as Win32 opens it (a trailing dot or space, a
-// `:stream`): a protected path is protected in every checkout and every
-// directory, wherever it lies, and in whatever spelling reaches it.
-func ProtectedPathIn(p string) (string, bool) {
-	for _, protected := range ProtectedPaths() {
-		if hasSegmentsFold(p, protected) {
-			return protected, true
-		}
-	}
-	return "", false
-}
-
-// ProtectedLeadIn reports the leading part of a protected path that p,
-// slash-separated, ends with, a proper part such as `.pi` of
-// `.pi/extensions`, anywhere and matched as ProtectedPathIn matches
-// (`sub/.Pi`, `.claude.`). Whatever stands there holds protected paths:
-// a symlink or another directory put there brings its own (`.pi` a link
-// to `conf`, whose `extensions/x.ts` pi then loads), and in git such a
-// path can only be a file or a symlink.
-func ProtectedLeadIn(p string) (string, bool) {
-	for _, protected := range ProtectedPaths() {
-		for _, lead := range properLeads(protected) {
-			if endsWithSegmentsFold(p, lead) {
-				return lead, true
-			}
-		}
-	}
-	return "", false
-}
-
-// properLeads are the leading parts of protected, a slash-separated path,
-// shorter than it: `.claude` of `.claude/settings.json`.
-func properLeads(protected string) []string {
-	segments := strings.Split(protected, "/")
-	leads := make([]string, 0, len(segments)-1)
-	for n := 1; n < len(segments); n++ {
-		leads = append(leads, strings.Join(segments[:n], "/"))
-	}
-	return leads
 }
 
 // guardBlackBox keeps qa-tester out of component code: it may read the

@@ -236,7 +236,7 @@ func (r *Repository) ChangedLines(ctx context.Context, rev, p string) (domain.Li
 	if _, err := checkedPath(p); err != nil {
 		return domain.LineSet{}, err
 	}
-	out, err := r.git(ctx, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", rev, "--", p)
+	out, err := r.diffWorkingTree(ctx, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", rev, "--", p)
 	if err != nil {
 		return domain.LineSet{}, fmt.Errorf("diff %s against %s: %w", p, rev, err)
 	}
@@ -303,12 +303,8 @@ func parentDir(dir string) string {
 
 // Identity names the repository stably across its worktrees: the resolved
 // path of git's common directory, which every worktree of a clone shares.
-func (r *Repository) Identity(ctx context.Context) (string, error) {
-	dir, err := r.gitCommonDir(ctx)
-	if err != nil {
-		return "", err
-	}
-	resolved, err := filepath.EvalSymlinks(dir)
+func (r *Repository) Identity() (string, error) {
+	resolved, err := filepath.EvalSymlinks(r.commonDir)
 	if err != nil {
 		return "", fmt.Errorf("resolve the git directory: %w", err)
 	}

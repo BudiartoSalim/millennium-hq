@@ -45,6 +45,39 @@ type lenderFunc func(dir string) ([]domain.ForeignCoverage, error)
 
 func (f lenderFunc) GoForeignCoverage(dir string) ([]domain.ForeignCoverage, error) { return f(dir) }
 
+// The shape of GoEnvironment, as the gates' fakes and goenv.Environment
+// implement it: where the go command keeps its caches, and a probe of
+// whether a directory can be written. The port has no logic of its own to
+// run; this fails to compile when its shape changes.
+var _ GoEnvironment = goEnvironment{}
+
+type goEnvironment struct{}
+
+func (goEnvironment) GoCaches(context.Context) (domain.GoCaches, error) {
+	return domain.GoCaches{}, nil
+}
+
+func (goEnvironment) ProbeWritable(string) error { return nil }
+
+// The shape of Repository, as the use cases' fakes and gitrepo.Repository
+// implement it: the change set, the files, whether a revision tracks a
+// path, and why the repository cannot be checked safely here (SR-27). The
+// port has no logic of its own to run; this fails to compile when its shape
+// changes.
+var _ Repository = repository{}
+
+type repository struct{}
+
+func (repository) Changes(context.Context, string) (domain.ChangeSet, error) {
+	return domain.ChangeSet{}, nil
+}
+
+func (repository) Files(context.Context) ([]string, error) { return nil, nil }
+
+func (repository) Tracked(context.Context, string, string) (bool, error) { return false, nil }
+
+func (repository) Supported() error { return nil }
+
 func TestAnalyzeRuntime(t *testing.T) {
 	failure := errors.New("syntax error")
 	tests := []struct {

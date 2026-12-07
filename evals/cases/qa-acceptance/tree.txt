@@ -1,0 +1,12 @@
+go.mod                                  (module example.com/shorty)
+README.md
+cmd/shorty/main.go
+internal/domain/link.go
+internal/domain/link_test.go
+internal/domain/code.go
+internal/application/shorten.go
+internal/application/shorten_test.go
+internal/infrastructure/memstore/store.go
+internal/interface/httpapi/links.go
+internal/interface/httpapi/links_test.go
+tests/acceptance/                       (empty)

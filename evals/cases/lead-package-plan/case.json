@@ -1,0 +1,26 @@
+{
+  "skill": "tech-lead",
+  "task": "task.md",
+  "files": ["spec.md", "tree.txt"],
+  "checks": [
+    {
+      "kind": "package-plan",
+      "name": "package-plan",
+      "fields": [
+        "Spec slice",
+        "Runtime",
+        "Paths it may change",
+        "Contract it builds against",
+        "Prior findings",
+        "Docs to update",
+        "Hot paths to measure",
+        "Re-checks",
+        "Exclusive resources",
+        "Done when"
+      ],
+      "minPackages": 3
+    },
+    { "kind": "matches", "name": "covers-every-ac", "pattern": "^(?=[\\s\\S]*AC-1)(?=[\\s\\S]*AC-2)(?=[\\s\\S]*AC-3)(?=[\\s\\S]*AC-4)(?=[\\s\\S]*AC-5)(?=[\\s\\S]*AC-6)" },
+    { "kind": "matches", "name": "mail-in-sequence", "pattern": "Exclusive resources:[^\\n]*(mail|smtp|sandbox)", "flags": "i" }
+  ]
+}

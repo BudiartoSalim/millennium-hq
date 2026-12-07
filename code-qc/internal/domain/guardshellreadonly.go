@@ -307,7 +307,5 @@ func safeShellPath(p string) bool {
 	if _, ok := ProtectedPathIn(slashed); ok {
 		return false
 	}
-	return !slices.ContainsFunc(ProtectedPaths(), func(protected string) bool {
-		return slices.ContainsFunc(properLeads(protected), func(lead string) bool { return hasSegmentsFold(slashed, lead) })
-	})
+	return !holdsProtectedLead(slashed)
 }

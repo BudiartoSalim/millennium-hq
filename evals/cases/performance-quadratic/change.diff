@@ -1,0 +1,36 @@
+diff --git a/internal/application/importer.go b/internal/application/importer.go
+new file mode 100644
+index 0000000..e6a90d1
+--- /dev/null
++++ b/internal/application/importer.go
+@@ -0,0 +1,30 @@
++package application
++
++import (
++	"strings"
++
++	"example.com/pollbox/internal/domain"
++)
++
++// Importer adds the voters of an uploaded list to a poll.
++type Importer struct {
++	Voters VoterStore
++}
++
++// Import stores the rows of one upload, once per email address.
++func (i Importer) Import(pollID string, rows []domain.Voter) error {
++	unique := make([]domain.Voter, 0, len(rows))
++	for _, row := range rows {
++		seen := false
++		for _, kept := range unique {
++			if strings.EqualFold(kept.Email, row.Email) {
++				seen = true
++				break
++			}
++		}
++		if !seen {
++			unique = append(unique, row)
++		}
++	}
++	return i.Voters.AddAll(pollID, unique)
++}

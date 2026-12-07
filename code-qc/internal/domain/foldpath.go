@@ -55,37 +55,134 @@ func RebaseFold(target, from, to string) (string, bool) {
 	return strings.Join(append([]string{strings.TrimSuffix(to, "/")}, targetSegments[len(fromSegments):]...), "/"), true
 }
 
-// hasSegmentsFold reports whether p, slash-separated, holds the segments of
-// seq one after another anywhere, comparing whole segments without regard
-// to case and each of p's as Win32 opens it (see win32Name):
-// "/x/.Millennium/config.json" holds ".millennium", and
-// "a/.claude/settings.json." holds ".claude/settings.json".
-func hasSegmentsFold(p, seq string) bool {
-	segments, want := strings.Split(p, "/"), strings.Split(seq, "/")
-	for i, segment := range segments {
-		segments[i] = win32Name(segment)
-	}
-	for start := 0; start+len(want) <= len(segments); start++ {
-		if equalSegmentsFold(segments[start:start+len(want)], want) {
+// hasSegmentsFold reports whether names, a path's segments as Win32 opens
+// them (see win32Segments), hold patterns, the segments of a protected
+// path, one after another anywhere, each matched as segmentMatchesFold
+// matches it: "/x/.Millennium/config.json" holds ".millennium",
+// "a/.claude/settings.json." holds ".claude/settings.json", and
+// "/r/.git/worktrees/a/commondir" holds ".git/worktrees/*/commondir".
+func hasSegmentsFold(names, patterns []string) bool {
+	for start := 0; start+len(patterns) <= len(names); start++ {
+		if segmentsMatchFold(patterns, names[start:start+len(patterns)]) {
 			return true
 		}
 	}
 	return false
 }
 
-// endsWithSegmentsFold reports whether p, slash-separated, ends with the
-// segments of seq, compared as hasSegmentsFold compares them:
-// "sub/.PI" ends with ".pi", "sub/.pi/x" does not.
-func endsWithSegmentsFold(p, seq string) bool {
-	segments, want := strings.Split(p, "/"), strings.Split(seq, "/")
-	if len(segments) < len(want) {
+// endsWithSegmentsFold reports whether names, a path's segments as Win32
+// opens them, end with patterns, compared as hasSegmentsFold compares
+// them: "sub/.PI" ends with ".pi", "sub/.pi/x" does not.
+func endsWithSegmentsFold(names, patterns []string) bool {
+	return len(names) >= len(patterns) && segmentsMatchFold(patterns, names[len(names)-len(patterns):])
+}
+
+// win32Segments are the segments of p, slash-separated, each as Win32
+// opens it (see win32Name).
+func win32Segments(p string) []string {
+	segments := strings.Split(p, "/")
+	for i, segment := range segments {
+		segments[i] = win32Name(segment)
+	}
+	return segments
+}
+
+// segmentsMatchFold reports whether each of names, of the same length as
+// patterns, is what the pattern at its place names (see
+// segmentMatchesFold).
+func segmentsMatchFold(patterns, names []string) bool {
+	for i, pattern := range patterns {
+		if !segmentMatchesFold(pattern, names[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// segmentMatchesFold reports whether name, a segment as Win32 opens it, is
+// what pattern, a segment of a protected path, names: `*` names any
+// segment; any other pattern names itself without regard to case, and
+// each 8.3 short name Windows may open it by (see isShortNameFold).
+func segmentMatchesFold(pattern, name string) bool {
+	return pattern == "*" || strings.EqualFold(pattern, name) || isShortNameFold(name, pattern)
+}
+
+// isShortNameFold reports whether name is an 8.3 short name of long, a
+// segment of a protected path (see shortNames): its stem, `~`, one or
+// more digits, then its extension after a dot if it has one, without
+// regard to case.
+func isShortNameFold(name, long string) bool {
+	short, ok := shortNames[long]
+	tilde := strings.LastIndexByte(name, '~')
+	if !ok || tilde < 0 {
 		return false
 	}
-	tail := segments[len(segments)-len(want):]
-	for i, segment := range tail {
-		tail[i] = win32Name(segment)
+	number, ext, _ := strings.Cut(name[tilde+1:], ".")
+	return strings.EqualFold(name[:tilde], short.stem) && isDigits(number) && strings.EqualFold(ext, short.ext)
+}
+
+// shortName is the form of the 8.3 short names Windows may give a name
+// that is not a valid 8.3 name itself, each of which opens it as the long
+// name does: a stem, `~` and a number, then a dot and an extension if the
+// long name has one (`SETTIN~1.JSO` of `settings.json`).
+type shortName struct{ stem, ext string }
+
+// shortNameOf is the form of long's short names by Windows' rule: leading
+// dots dropped, the rest split at its last dot into a base and an
+// extension, each without the characters a short name cannot hold (see
+// shortChars), the stem the base's first six characters and the extension
+// its first three (`.git` is `GIT~1`, `config.worktree` `CONFIG~1.WOR`,
+// `settings.local.json` `SETTIN~1.JSO`). On a volume that makes short
+// names the number is 1, or up to 4 when other names took the lower ones;
+// after those Windows makes the stem up from a hash, which no rule can
+// derive.
+func shortNameOf(long string) shortName {
+	base, ext := strings.TrimLeft(long, "."), ""
+	if dot := strings.LastIndexByte(base, '.'); dot >= 0 {
+		base, ext = base[:dot], base[dot+1:]
 	}
-	return equalSegmentsFold(tail, want)
+	return shortName{stem: firstChars(shortChars(base), 6), ext: firstChars(shortChars(ext), 3)}
+}
+
+// shortChars is s as a short name holds it: without dots and spaces, and
+// with each of `+,;=[]`, which a long name may hold and a short one may
+// not, replaced by `_`. Case is left as it is, since names are matched
+// without regard to it.
+func shortChars(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '.' || r == ' ':
+			return -1
+		case strings.ContainsRune("+,;=[]", r):
+			return '_'
+		}
+		return r
+	}, s)
+}
+
+// firstChars is the first n characters of s.
+func firstChars(s string, n int) string {
+	if runes := []rune(s); len(runes) > n {
+		return string(runes[:n])
+	}
+	return s
+}
+
+// isValidShortName reports whether name is a valid 8.3 name, which
+// Windows gives no other short name: a base of one to eight characters
+// and, after a dot, an extension of one to three, each of letters, digits
+// and the punctuation a short name allows. Any other name, one outside
+// ASCII included, may have short names (see shortNameOf).
+func isValidShortName(name string) bool {
+	base, ext, dotted := strings.Cut(name, ".")
+	return base != "" && len(base) <= 8 && len(ext) <= 3 && (ext != "" || !dotted) &&
+		!strings.ContainsFunc(base+ext, func(r rune) bool { return !isShortNameChar(r) })
+}
+
+// isShortNameChar reports whether r may stand in a valid 8.3 name: an
+// ASCII letter or digit, or one of `!#$%&'()-@^_`{}~`.
+func isShortNameChar(r rune) bool {
+	return r <= unicode.MaxASCII && (unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune("!#$%&'()-@^_`{}~", r))
 }
 
 // win32Name is the name Win32 opens for a path segment: it cuts the

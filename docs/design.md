@@ -38,10 +38,11 @@ stay in it until a second tool exists and shows what they must share.
 
 Skills, agents and gates are named for what they do, not with a bare word a
 sibling could also claim: `tech-lead` not `lead`, `software-engineer` not
-`engineer` beside `security-engineer`, `init-project` not `init`, and the
-`hygiene` gate not `code` in a tool where every gate checks code. Every
-reviewer of a change is `<topic>-reviewer` with a `<topic>-review` skill;
-`security-engineer` is the exception because it does more than review.
+`engineer`, `init-project` not `init`, and the `hygiene` gate not `code` in
+a tool where every gate checks code. Every reviewer of a change is
+`<topic>-reviewer` with a `<topic>-review` skill; the agents that do other
+work are named for it (`threat-modeler`, `security-researcher`, which with
+`security-reviewer` replaced `security-engineer`).
 
 ## Principles
 
@@ -65,7 +66,8 @@ reviewer of a change is `<topic>-reviewer` with a `<topic>-review` skill;
    definitions and hook wiring are a thin per-harness adapter.
 7. **Independent verification.** The author of a change never certifies it alone:
    fresh-context reviewers see the spec and the diff, not the author's reasoning,
-   and a significant rewrite gets a fresh review.
+   and a fix of a medium or higher finding, or a significant rewrite, gets a
+   fresh review.
 
 ## Scope of v1
 
@@ -88,10 +90,12 @@ reviewer of a change is `<topic>-reviewer` with a `<topic>-review` skill;
 | tech-lead | `tech-lead` | Full | All |
 | software-engineer (one or more, in parallel) | `engineering-standards` + active packs; `solution-design` for research briefs | Its work package or research brief + standards | Edit/Write/Bash, web, own git worktree |
 | correctness-reviewer | `correctness-review` | Spec + diff (incl. tests) | Read-only on the change, own worktree for proof-of-bug tests |
-| qa-tester | `smoke`, `acceptance`, `exploratory` | Spec + run recipe; no implementation source | Bash (run the app, HTTP), browser for web |
-| security-engineer | `threat-model`, `security-review`, `security-research` | Spec + diff (+ codebase for research) | Read-only |
+| qa-tester | `qa-testing`: `acceptance`, `exploratory` (`smoke` for direct use; the lead runs its own) | Spec + run recipe; no implementation source | Bash (run the app, HTTP), browser for web, own git worktree |
+| threat-modeler | `threat-model` | Spec + codebase | Read-only, web |
+| security-reviewer | `review-protocol`, `security-review` | Spec + diff | Read-only |
+| security-researcher | `review-protocol`, `security-research` | Spec + codebase | Read-only, web |
 | maintainability-reviewer | `maintainability-review` + pack checklists | Spec + diff + conventions | Read-only |
-| performance-reviewer | `performance-review` | Spec + diff | Read-only |
+| performance-reviewer | `performance-review` | Spec + diff | Read, Bash; no Edit or Write; own git worktree for benchmarks, never merged |
 
 Notes:
 
@@ -100,11 +104,17 @@ Notes:
   triage decision. The same skill can be preloaded by a `tech-lead` agent for
   background runs. Sessions that do not invoke it work normally; the gates
   still apply.
-- **Agents are split by tools and permissions, persona is a mode.** An agent
-  definition is a template that can run as many parallel instances, so one
-  `security-engineer` with three modes avoids a bottleneck without a separate
-  researcher persona. qa-tester is separate from correctness-reviewer because it runs the
-  software and must stay black-box.
+- **Agents are split by tools and permissions, and by what they preload.**
+  An agent definition is a template that can run as many parallel instances.
+  Every run pays for its preloaded skills, so the three security agents
+  replaced `security-engineer`, which preloaded all of their skills for any
+  one job (user decision U-2, 2026-12-05). qa-tester is separate from
+  correctness-reviewer because it runs the software and must stay black-box.
+  The performance-reviewer measures in its own worktree through Bash, with
+  no Edit or Write tool (U-7); the lead never merges its branch.
+- **Every role may run on a smaller model.** The skills give explicit steps
+  and conditions, since the user's ~100B model may run every role, the lead
+  included (U-4).
 - **correctness-reviewer owns test quality.** The engineer writes its own unit tests, so
   `correctness-review` checks them: do the assertions prove the spec, which
   requirements and edge cases have no test, would a test pass whatever the code
@@ -143,34 +153,60 @@ Notes:
 ## Workflow
 
 ```
-understand and design (lead, with the user; solution-design): reference
-  behaviour, approaches others use, spikes, options with trade-offs
+preflight: gates on, clean tree, default branch fetched (behind: ask the user),
+  worktrees ignored and branching from HEAD
+  -> understand and design (lead, with the user; solution-design): reference
+     behaviour, approaches others use, the protocols a consumer already
+     supports, spikes, options with trade-offs
   -> the user decides
-  -> spec + acceptance criteria + the chosen approach (lead, with the user)
-  -> [threat-model when the change touches auth, input, secrets, crypto, permissions]
+  -> spec (lead, with the user): acceptance criteria, runtime, risk tier,
+     the chosen approach, re-checks; decisions and evidence in
+     <slug>.decisions.md beside it, never given to reviewers
+  -> [threat-modeler when Risk names a trust boundary, in both tiers]
   -> lead splits the work into packages (see Parallel work)
-  -> engineers, in parallel: implement with unit tests, each in its own worktree
-  -> lead merges the branches
-  -> gates: tests required, format/lint/types, architecture, complexity,
-            changed-line coverage, dependencies, secrets
-  -> qa-tester smoke            (fail: straight back to the engineer)
-  -> in parallel:
-       qa-tester acceptance + exploratory
-       correctness-reviewer correctness-review   (always)
+  -> engineers, in parallel: implement with unit tests, each in its own
+     worktree; qa-tester writes the acceptance tests from the spec meanwhile
+  -> lead checks each package (scope, full gate, re-checks, the diff, the
+     report's tests) and merges the branches
+  -> gates on the integrated branch: tests required, format/lint/types,
+     architecture, complexity, changed-line coverage, dependencies, secrets
+  -> lead's smoke check: the acceptance tests, then start the software and
+     run each changed feature's main path (fail: back to the engineer)
+  -> in parallel, the review panel:
+       qa-tester: runs the acceptance tests; explores in `standard` only
+       correctness-reviewer             (always)
        maintainability-reviewer         (always)
-       security-engineer review         (by risk)
-       performance-reviewer             (by risk)
+       security-reviewer                (trust boundary, input, auth, crypto,
+                                         file or network access)
+       performance-reviewer             (a performance trigger holds)
+  -> lead checks its checkout and HEAD are unchanged
   -> lead triage: every finding gets a disposition (fix / defer + reason /
-     reject + reason) in the decision log
-  -> fix loop, bounded rounds: every bug fix comes with a regression test;
-     a significant rewrite gets a fresh review and a re-test; a component
+     reject + reason) in the decision log, in the decisions file
+  -> fix loop, bounded rounds: fix findings batched, one engineer per owning
+     area; every bug fix comes with a regression test; a fix of a medium or
+     higher finding, or a significant rewrite, gets a fresh reviewer, and
+     the lead checks the rest against the gates, tests and diff; a component
      with medium-or-higher findings to fix in two consecutive fix rounds
      gets a design note with options and the user's decision; after 3
      rounds with findings open, the user decides
   -> final gates: the CI-equivalent run (every check, against the target
-     branch, config required) plus the full test suite and supply chain
-  -> summary with the decision log
+     branch, config required) plus the acceptance tests
+  -> summary: criteria mapped to tests, the decision log, a checklist of
+     what could not be run, commands for worktrees the lead could not remove
 ```
+
+**The risk tier** (user decision U-1, 2026-12-05) is the spec's `Tier: low`
+or `Tier: standard` line, proposed by the lead and confirmed by the user. A
+change is `low` only when only trusted users reach it (one user, a LAN or
+the local machine), it handles no secrets but its own credentials, no money
+and no other people's data, it cannot lose data the user cannot recreate,
+and its constraints name no scale beyond one client; otherwise it is
+`standard`, the default. `low` drops the exploratory QA pass, and engineers'
+and qa-tester's tests cover the criteria, the security requirements and the
+error paths a trusted client can reach, testing input only an attacker would
+send where a security requirement asks for it. Unit tests, coverage, the
+threat model, the security review and the performance triggers are the same
+in both tiers.
 
 Reviewer output is structured JSON (severity, origin, `file:line`, evidence,
 failure scenario, suggested fix) so findings can be triaged and logged
@@ -206,6 +242,15 @@ are independent, so development is not limited to one engineer.
 - **Judgement, with a cap.** Tightly coupled work stays with one engineer, and
   a concurrency limit keeps cost and machine load (parallel test suites) in
   check.
+- **Exclusive resources run in sequence.** A package names any outside
+  service, device or port only one package may use at a time; packages that
+  share one run one after another. When the session's own model serves one
+  request at a time, the lead starts one agent at a time.
+- **Re-checks.** The spec lists the project's own verifications that a kind
+  of change triggers ("changed model-facing text in `prompts/` -> run probe
+  X"); each package, fix packages included, carries the ones its paths
+  trigger, and the lead runs them before merging. One that needs a host this
+  session cannot reach goes on the summary's checklist.
 
 ## Enforcement model
 
@@ -225,10 +270,20 @@ What each layer does:
    tests, qa-tester cannot read source). Repeated stop attempts escalate to the
    user instead of passing (the `server-scripts` stop hook passes on the second
    attempt).
-2. **The sandbox write-denies protected paths**: `.millennium/`, tool configs
-   (tsconfig, lint config), `.git/config` and `.git/hooks`. Unlike hooks, this
-   also covers files written through Bash. A hook additionally denies Edit and
-   Write on the same paths for every agent, the main session included.
+2. **The sandbox write-denies protected paths**: `.millennium/`, through the
+   rule `config apply` writes, and `.git/config`, `.git/hooks` and Claude
+   Code's own settings, which its sandbox protects by itself. Unlike hooks,
+   this also covers files written through Bash. It lets an agent write its
+   own worktree's `.git` file and `.git/worktrees/<id>` directory. A hook
+   additionally denies Edit and Write, and shell commands its floor reads as
+   writes, on the guard's protected paths for every agent, the main session
+   included: `.millennium/`, the harness settings (`.claude/settings*.json`,
+   `.pi/settings.json`), pi's `.pi/extensions/`, `.git/config` and
+   `.git/hooks` (user decision U-6, 2026-12-05: they name programs git runs
+   for the user outside any sandbox), and the files that choose which git
+   directory, and so which config and hooks, git reads (user decision U-11,
+   2026-12-05; see Protected paths below). Tool configs are held by the
+   gates, not the sandbox or the guard.
 3. **Merge-time checks** hold whatever path the files took.
 
 Every Claude Code session in an opted-in repo loads the plugin: `config apply`
@@ -254,9 +309,94 @@ Additional rules:
   Code hooks block only on 2 and treat 1 as non-blocking, so 1 is never used.
 - **Git cannot be turned against the engine.** Hooks run outside the agents'
   sandbox, and a repository's own config can name programs git runs
-  (`core.fsmonitor`). The engine disables fsmonitor on every git call and
-  refuses revisions that look like options; `config apply` write-protects
-  `.git/config` and `.git/hooks`.
+  (`core.fsmonitor`, filter drivers, a remote's `uploadpack`). Claude Code's
+  sandbox lets an agent write its own worktree's `.git` file and
+  `.git/worktrees/<id>` directory, so the engine's own git calls are the
+  boundary, and the guard (which denies agents' writes to `.git/config`,
+  `.git/hooks` and the files that choose which git directory and config git
+  reads, the common git directory's included; see Protected paths below) is
+  defense in depth. Every git call runs without a shell, refuses
+  revisions that look like options, and passes `-c core.fsmonitor=false`,
+  `-c safe.bareRepository=explicit` (a directory laid out as a bare
+  repository is not discovered; git 2.38 and later), `GIT_ALLOW_PROTOCOL=%`
+  and `GIT_NO_LAZY_FETCH=1`. A partial clone fetches missing objects,
+  running the remote's programs, and the repository's config decides what
+  makes a remote a promisor (`remote.<r>.partialclonefilter` alone does), so
+  the engine does not try to recognise one: git's documentation makes a set
+  `GIT_ALLOW_PROTOCOL` behave as `protocol.allow=never` with only the
+  listed protocols allowed, overriding the config. The list cannot be
+  empty: git splits an empty value into the list of one empty name, which
+  allows the remote helper named `` (an empty `remote.<r>.vcs`, or a `::x`
+  URL), run as `git remote-` and so answered by a repository alias
+  `alias.remote-` (review round 3, R3-SEC-1). Nor can it be a word, since
+  `remote.<r>.vcs` names any helper and `alias.remote-<word>` answers it.
+  It holds `%`, which git refuses as an alias key and which names no
+  helper git ships (user decision U-16, refining U-15). No call can use a
+  transport the repository can reach, on every git (U-15, replacing U-13's
+  partial-clone rule); `GIT_NO_LAZY_FETCH` (2.45) stops the fetch before it
+  starts, and below 2.45 the allowlist is the only barrier. `Open` asks git its version, then runs
+  one `rev-parse` for the absolute git
+  directory, common directory and top level (`--path-format=absolute`,
+  2.31; an older git is asked for the top level, then, there, for the two
+  directories, each joined to it when relative), and every later call sets
+  `GIT_DIR`, `GIT_COMMON_DIR` and `GIT_WORK_TREE` to them, so a gitfile or
+  `commondir` file rewritten mid-run cannot point git at another git
+  directory and its config. Only the two working-tree diffs read files
+  through filters; every other call (`rev-parse`, `ls-tree`, `cat-file`,
+  `ls-files`, `worktree list`, `hash-object --stdin`) reads objects, the
+  index or the worktree records alone, and never lists the config, so
+  whether a repository is opted in (its config file, and `ls-tree` for one
+  removed while still tracked) is told on any git and any git config, and
+  a repository that is not opted in is never blocked by either (SR-30).
+  For the diffs, with the locations pinned, the engine lists git's
+  config once (`git config --null --get-regexp '^filter\.'`), splits each
+  `filter.<driver>.<var>` key as git does (section to the first dot,
+  variable after the last), and
+  gives every driver empty `clean`, `smudge` and `process` and
+  `required=false` through `GIT_CONFIG_COUNT`/`KEY_n`/`VALUE_n`, after any
+  inherited entries: `-c` would split a driver name holding `=`. Refusing
+  repositories with filters would lock out git-lfs, nbstripout and
+  git-crypt, so they are neutralised instead, and a filtered file may show
+  as changed with every line new (user decisions U-10, U-12, 2026-12-05):
+  noise, never a missed change. A key without a driver, a listing error,
+  more than 100 drivers, a driver name over 1 KiB or more than 64 KiB of
+  overrides in all blocks the diffs: each name goes into four environment
+  variables, and past a system's limit git would not start, with a message
+  naming no config entry. Both working-tree diffs pass
+  `--ignore-submodules=dirty`, so git starts no `git status`, with its own
+  config, in a nested repository. Diffs also pass `--no-ext-diff` and
+  `--no-textconv`; no pager runs (stdout is a pipe), no hook runs, and
+  `cat-file` and `hash-object` run without `--filters` or a path. The
+  engine needs git 2.31 (`GIT_CONFIG_COUNT`) for the diffs, and an
+  opted-in repository on an older git, or on one whose version cannot be
+  read, blocks: `LoadConfig` asks the repository port's `Supported` once a
+  config is found (SR-27). One gap stays open (user decision U-14, 2026-12-05): the config
+  is listed once, and git reads it again on every later call. When the
+  repository's config sets `extensions.worktreeConfig` (`git
+  sparse-checkout` sets it), git also reads a linked worktree's own
+  `.git/worktrees/<id>/config.worktree`, which Claude Code's sandbox lets
+  that worktree's agent write. A filter driver of a new name that a
+  background process adds there between the listing and a diff, assigned
+  by `.gitattributes` to a file git reads from the working tree (edited,
+  or only touched), is not neutralised, and its program runs outside the
+  sandbox. The guard denies the file by name, but a shell command that
+  builds the path when it runs gets past it; under pi, which has no
+  sandbox, that holds for any config file git reads. The planned follow-up
+  closes the filter class by construction: the engine reads working-tree
+  files itself, and git reads only committed objects.
+- **The Go caches are the user's.** Hooks run outside the sandbox with the
+  user's caches; agents inside it have a read-only home, where the go
+  command cannot write its default caches. Before the first Go tool of a run,
+  and only then, the engine asks `go env GOCACHE` (so `go env -w` counts) and
+  probes the location by creating and removing a file of a random name with
+  `O_EXCL` there or in its nearest existing ancestor (mode bits lie under
+  Seatbelt and on drvfs); when that fails, no Go tool runs and the `go-cache`
+  finding gives the export line that points the caches at the session's
+  `TMPDIR`. The engine never sets, overrides or appends a Go variable: a
+  redirect to a shared temporary directory would have needed seven security
+  requirements of its own (user decision U-5, 2026-12-05). `-mod=readonly`
+  goes on the command line, where it wins over `GOFLAGS`, rather than
+  replacing the user's `GOFLAGS`.
 - **Hook-owned state** (stop-attempt counters, gate results) lives in
   `${CLAUDE_PLUGIN_DATA}`, outside the sandboxed Bash tool's writable area.
 - **Config integrity.** The engine verifies that tool configs have not been
@@ -478,7 +618,7 @@ Every change (hooks and the lead's runs):
 | Check | How |
 |---|---|
 | Config validation | Strict JSON: unknown fields, duplicate keys, trailing data, symlinks and oversized files are errors |
-| Change detection | git, NUL-separated output, special files skipped, the sandbox's placeholders left out (below), any other listed path that is gone or cannot be inspected blocking, fsmonitor disabled |
+| Change detection | git, NUL-separated output, special files skipped, the sandbox's placeholders left out (below), any other listed path that is gone or cannot be inspected blocking, git's calls hardened (fsmonitor disabled, locations pinned, filter drivers neutralised, nested repositories not entered, no fetch, no bare discovery; see the enforcement model's git rule) |
 | Toolchain | Required tools present; a missing one blocks |
 | Format and types | `gofmt`, `go vet`, `tsc --noEmit`, optional mypy, run with the project's own tools |
 | Config integrity | tsconfig (comments and `extends` chains included) and lint thresholds not weakened |
@@ -520,7 +660,7 @@ Hooks:
 |---|---|
 | Hook input | JSON on stdin: tool, file, calling agent |
 | Per-agent rules | Engineer cannot edit acceptance tests; qa-tester cannot read source; edit content checked for new suppressions |
-| Protected paths | Edit/Write on protected paths denied for every agent in an opted-in checkout, matched as a segment sequence anywhere in the path, as named and with symlinks resolved, without regard to case and with each segment read as Win32 opens it (trailing dots and spaces stripped, cut at a `:` stream) on every OS, so they are protected in every checkout whether or not git lists it (enumerating checkouts kept leaking: a worktree moved with `mv`, a path with a newline); for every write, each protected location of the acting checkout and of every listed worktree is resolved too, and a target inside where one leads is named by the location (`.pi` a symlink to `conf` makes `conf/extensions` protected); a location that is a dangling link is followed as it reads, one below a file or through more links than the OS follows in one path (a loop; 40 on Linux, 63 on Windows) reaches nothing, and one whose lead is unknown (a directory the engine may not search, a link it cannot read, a per-process path such as `/proc/self`, `/proc/<pid>` or `/dev/fd`, which the engine would resolve in its own process) blocks every write while it is unknown, whichever listed checkout it belongs to, since it may lead anywhere (user decision, 2026-11-18, R5-SEC-1); a worktree root that reaches nothing (a dangling link, a file or a loop on its way) is compared as named, and one that cannot be resolved for any other reason (a directory the engine may not search, such as `chmod 000` on `.claude/worktrees`, a link it cannot read, a per-process or device target) blocks every write, and every read a role rule checks, with a message naming the worktree and the way out (user decision, 2026-11-19, R6-SEC-1, replacing R2-SEC-2's rule that compared every unresolvable root as named). The engine walks paths and follows links itself rather than with `filepath.EvalSymlinks`, which on Windows walks through a directory junction unfollowed: junctions are followed via `os.Readlink`, and a name-redirecting reparse point it cannot read blocks; a volume target (`\\?\Volume{GUID}\`, what `os.Readlink` gives for a volume mount point since Go 1.23) goes on from where Windows mounts the volume, listed by kernel32's `GetVolumePathNamesForVolumeNameW` through the standard library's `syscall`, and blocks when it is mounted nowhere; a CI job on a Windows runner runs this code (docs/releasing.md); a tool path with a `..` part blocks, since the OS follows a symlink before `..` and text cleaning does not, and so does a Windows path that is neither absolute nor plainly relative. A session whose own checkout is not opted in is not guarded (user decision, 2026-11-18; deciding opt-in by each target's checkout is a follow-up). `scope`'s `protected-path` uses the same matching, and also flags a changed path that ends with a leading part of a protected path (`.pi`, `.claude`), which in git is a file or symlink in place of the directory. The shell guard is a floor with one way out (user decision, 2026-11-19, round 7, after rounds 5 and 6 narrowed it by enumerating writers and each let through forms round 4 denied): it denies a command that can write (a write-like word anywhere, a replacing command, or a git whose own options set its config) and names a protected path or a word ending in `.pi` or `.claude`, read in its text, in the fields between white space, quotes, operators, `=` and expansion characters, and in the words the shell reads (quotes removed, `$'…'` decoded, redirection targets included, and every word that holds shell syntax read as a script, four levels deep), so it never allows what round 4 denied; and it lets through a command that is provably read-only: its text made only of characters known to be inert in bash and zsh, a whitelist rather than a list of refused syntax, since every round found another syntax the engine's scanner read otherwise than a shell (comments, here-document bodies and line continuations hid writes in round 7; zsh's glob qualifiers run code, `ls *(e:'…':)`, and subshells, `(( … ))` and function definitions set variables, round 9, R9-SEC-1, R9-SEC-2; zsh's numeric glob `<->` read as two redirections and extendedglob's `^` and `~` hid options, round 10, R10-SEC-1, R10-SEC-2): outside quotes only ASCII letters and digits, spaces, tabs, `. _ / : , @ + -`, the globs `* ? [ ]`, `=` but at a word's start (zsh's `=cmd`) or after another `=` or a `:` (zsh's `MAGIC_EQUAL_SUBST`, round 11, R11-SEC-4), `~` only at a word's start before `/` or the word's end, and the operators `| || ; && > >>` and `>&` only before one digit or `-` that ends the word (`2>&1`, `>&-`), with at most one descriptor digit before a redirection, since zsh reads `10>x` as the word `10` and a redirection (round 11, R11-SEC-2), and no other `&`: the scanner ended the command at the `&` of `&>` and `&>>`, where bash and zsh go on with it (`find x &>/dev/null echo -delete` runs `find x echo -delete`, round 11, R11-SEC-1); inside closed quotes, printable ASCII but `$`, backquote, backslash, `!`, `#`, `(` and `)`, and no `''` inside single quotes (zsh's `RC_QUOTES`); so no unquoted `<` in any form (a quoted one is literal, R11-CR-2), `^`, `!`, `%`, `{`, `}`, newline or character outside ASCII; every simple command named literally from a short read-only allowlist, each with an allowlist of read-only options (`find` only its tests and `-print`, so bfs's `-rm` and every action fail; `rg` only its searching and printing options, so `--pre`, `--hostname-bin`, `-z` and any option not listed fail, and a value given as the next word must not start with a dash; each `git` read-only subcommand only its listed reading options, written in full, so `--output`, `--ext-diff` and any option not listed fail, round 9, R9-CR-2, each value attached (`--since=x`, `-n5`), never the next word, since `git log` reads its own options in an earlier pass and a skipped value word shifts what the rest reads (`git log --before --decorate --after --output=<f>` writes `<f>`), and any `--output`, `--output=…` or abbreviation of it after `git`, after `--` too, fails on its own as defense in depth against such parser-pass differences, round 10, R10-CR-1, and `-<n>` only after `log`, round 11, R11-CR-1; `grep`, `egrep` and `fgrep` only the options GNU grep and ugrep (Claude Code's grep) both read as searching and printing, so ugrep's `--filter` (runs a program), `--save-config` (writes a file), `--config`, `-z`, `-Z` and any option not listed fail, round 11, R11-SEC-3; `test` and `[` without `-v` or an argument holding `[`, whose array subscript bash evaluates and can assign; `cd` and `pushd` with one explicit directory, absolute or starting `./` or `../`; `printf`, `file` and `popd` are not on the list), and every redirection to a file descriptor or a literal path outside protected paths, `.pi` and `.claude` (round 8, R8-SEC-1 to R8-SEC-6). In doubt, a command is not read-only. A sweep test over every writer, wrapper and target spelling checks that nothing round 4 denied is allowed and that no writer is read-only. Spliced names (`.p${X}i`, `-t.pi`), globs and braces, relative paths that resolve into a protected location without naming it (R8-N1-1), and programs that write on their own stay documented limits (R7-SEC-4) |
+| Protected paths | Edit/Write on protected paths (`.millennium`, `.claude/settings.json`, `.claude/settings.local.json`, `.pi/settings.json`, `.pi/extensions`, since user decision U-6 of 2026-12-05 `.git/config` and `.git/hooks`, which this row claimed before the code listed them, and since user decision U-11 of 2026-12-05 (R1-SEC-1) the files that choose which git directory, and so which config and hooks, git reads: `.git/commondir`, `.git/config.worktree`, a linked worktree's `.git/worktrees/*/commondir`, `gitdir` and `config.worktree`, everything under `.git/modules/` (submodules' git directories), and `.git` as a path's last segment (a `.git` file or symlink names the git directory itself), rather than all of `.git/`, which git writes as it works (`.git/objects`, `.git/worktrees/<id>/HEAD`): matched anywhere, they cover the common git directory every worktree shares, but not a git directory named otherwise, such as a bare `repo.git` or one placed with `--separate-git-dir`; for git's files the guard is defense in depth, since Claude Code's sandbox lets an agent write its own worktree's `.git` file and `.git/worktrees/<id>` directory, and the engine's own git calls are the boundary (see the enforcement model's git rule)) denied for every agent in an opted-in checkout, matched as a segment sequence anywhere in the path, as named and with symlinks resolved, without regard to case and with each segment read as Win32 opens it (trailing dots and spaces stripped, cut at a `:` stream, and the 8.3 short names of every protected segment that is not a valid 8.3 name itself worked out by Windows' rule: `CLAUDE~1`, `MILLEN~1`, `PI~1`, `SETTIN~1.JSO`, `EXTENS~1`, `GIT~1`, `COMMON~1`, `WORKTR~1`, `CONFIG~1.WOR`; a short name Windows makes up from a hash is still not matched, a documented limit) on every OS, so they are protected in every checkout whether or not git lists it (enumerating checkouts kept leaking: a worktree moved with `mv`, a path with a newline); for every write, each protected location of the acting checkout and of every listed worktree is resolved too, and a target inside where one leads is named by the location (`.pi` a symlink to `conf` makes `conf/extensions` protected); a location that is a dangling link is followed as it reads, one below a file or through more links than the OS follows in one path (a loop; 40 on Linux, 63 on Windows) reaches nothing, and one whose lead is unknown (a directory the engine may not search, a link it cannot read, a per-process path such as `/proc/self`, `/proc/<pid>` or `/dev/fd`, which the engine would resolve in its own process) blocks every write while it is unknown, whichever listed checkout it belongs to, since it may lead anywhere (user decision, 2026-11-18, R5-SEC-1); a worktree root that reaches nothing (a dangling link, a file or a loop on its way) is compared as named, and one that cannot be resolved for any other reason (a directory the engine may not search, such as `chmod 000` on `.claude/worktrees`, a link it cannot read, a per-process or device target) blocks every write, and every read a role rule checks, with a message naming the worktree and the way out (user decision, 2026-11-19, R6-SEC-1, replacing R2-SEC-2's rule that compared every unresolvable root as named). The engine walks paths and follows links itself rather than with `filepath.EvalSymlinks`, which on Windows walks through a directory junction unfollowed: junctions are followed via `os.Readlink`, and a name-redirecting reparse point it cannot read blocks; a volume target (`\\?\Volume{GUID}\`, what `os.Readlink` gives for a volume mount point since Go 1.23) goes on from where Windows mounts the volume, listed by kernel32's `GetVolumePathNamesForVolumeNameW` through the standard library's `syscall`, and blocks when it is mounted nowhere; a CI job on a Windows runner runs this code (docs/releasing.md); a tool path with a `..` part blocks, since the OS follows a symlink before `..` and text cleaning does not, and so does a Windows path that is neither absolute nor plainly relative. A session whose own checkout is not opted in is not guarded (user decision, 2026-11-18; deciding opt-in by each target's checkout is a follow-up). `scope`'s `protected-path` uses the same matching, and also flags a changed path that ends with a leading part of a protected path (`.pi`, `.claude`), which in git is a file or symlink in place of the directory. The shell guard is a floor with one way out (user decision, 2026-11-19, round 7, after rounds 5 and 6 narrowed it by enumerating writers and each let through forms round 4 denied): it denies a command that can write (a write-like word anywhere, a replacing command, or a git whose own options set its config) and names a protected path or a word ending in `.pi`, `.claude`, `.git`, `.git/worktrees` or `.git/worktrees/<name>` (replacing `.git` wholesale is as dangerous as writing its hooks; this denies commands such as `rm -rf .git` or `tar --exclude=.git … > f` too), read in its text, in the fields between white space, quotes, operators, `=` and expansion characters, and in the words the shell reads (quotes removed, `$'…'` decoded, redirection targets included, and every word that holds shell syntax read as a script, four levels deep), so it never allows what round 4 denied; and it lets through a command that is provably read-only: its text made only of characters known to be inert in bash and zsh, a whitelist rather than a list of refused syntax, since every round found another syntax the engine's scanner read otherwise than a shell (comments, here-document bodies and line continuations hid writes in round 7; zsh's glob qualifiers run code, `ls *(e:'…':)`, and subshells, `(( … ))` and function definitions set variables, round 9, R9-SEC-1, R9-SEC-2; zsh's numeric glob `<->` read as two redirections and extendedglob's `^` and `~` hid options, round 10, R10-SEC-1, R10-SEC-2): outside quotes only ASCII letters and digits, spaces, tabs, `. _ / : , @ + -`, the globs `* ? [ ]`, `=` but at a word's start (zsh's `=cmd`) or after another `=` or a `:` (zsh's `MAGIC_EQUAL_SUBST`, round 11, R11-SEC-4), `~` only at a word's start before `/` or the word's end, and the operators `| || ; && > >>` and `>&` only before one digit or `-` that ends the word (`2>&1`, `>&-`), with at most one descriptor digit before a redirection, since zsh reads `10>x` as the word `10` and a redirection (round 11, R11-SEC-2), and no other `&`: the scanner ended the command at the `&` of `&>` and `&>>`, where bash and zsh go on with it (`find x &>/dev/null echo -delete` runs `find x echo -delete`, round 11, R11-SEC-1); inside closed quotes, printable ASCII but `$`, backquote, backslash, `!`, `#`, `(` and `)`, and no `''` inside single quotes (zsh's `RC_QUOTES`); so no unquoted `<` in any form (a quoted one is literal, R11-CR-2), `^`, `!`, `%`, `{`, `}`, newline or character outside ASCII; every simple command named literally from a short read-only allowlist, each with an allowlist of read-only options (`find` only its tests and `-print`, so bfs's `-rm` and every action fail; `rg` only its searching and printing options, so `--pre`, `--hostname-bin`, `-z` and any option not listed fail, and a value given as the next word must not start with a dash; each `git` read-only subcommand only its listed reading options, written in full, so `--output`, `--ext-diff` and any option not listed fail, round 9, R9-CR-2, each value attached (`--since=x`, `-n5`), never the next word, since `git log` reads its own options in an earlier pass and a skipped value word shifts what the rest reads (`git log --before --decorate --after --output=<f>` writes `<f>`), and any `--output`, `--output=…` or abbreviation of it after `git`, after `--` too, fails on its own as defense in depth against such parser-pass differences, round 10, R10-CR-1, and `-<n>` only after `log`, round 11, R11-CR-1; `grep`, `egrep` and `fgrep` only the options GNU grep and ugrep (Claude Code's grep) both read as searching and printing, so ugrep's `--filter` (runs a program), `--save-config` (writes a file), `--config`, `-z`, `-Z` and any option not listed fail, round 11, R11-SEC-3; `test` and `[` without `-v` or an argument holding `[`, whose array subscript bash evaluates and can assign; `cd` and `pushd` with one explicit directory, absolute or starting `./` or `../`; `printf`, `file` and `popd` are not on the list), and every redirection to a file descriptor or a literal path outside protected paths, `.pi`, `.claude` and `.git` (round 8, R8-SEC-1 to R8-SEC-6). In doubt, a command is not read-only. The refusal says how to go on in a few words, since agents, smaller models included, act on it at once and otherwise retried variations (field report, 2026-12-05): a command naming the path must be provably read-only, so run the part that names it as its own command of read-only commands (`ls`, `cat`, `head`, `grep`, `find`, `git log`, `git diff`, `git show` and the like) with no `$`, no `<` or `>` and no redirection to a file, and the rest separately; the floor itself is unchanged. A sweep test over every writer, wrapper and target spelling checks that nothing round 4 denied is allowed and that no writer is read-only. Spliced names (`.p${X}i`, `-t.pi`), globs and braces, relative paths that resolve into a protected location without naming it (R8-N1-1), and programs that write on their own stay documented limits (R7-SEC-4) |
 | Role rules in every worktree | The engineer's acceptance-test rule and the qa-tester's black-box rule apply, with the acting session's config, to each path placed in the worktree it lies in (the innermost, as worktrees nest); `git worktree list` is asked for every write and for the qa-tester's reads in an opted-in repository with linked worktrees, and a list it cannot read unambiguously, or that names more worktrees than there are records with a `gitdir` file git can read a byte of, blocks the call. A worktree moved with plain `mv` is outside the role rules (git lists its old path); its protected paths stay protected. Each rule declares which of a call's located paths it reads, and what the hook locates is derived from those declarations, so no rule gets fewer paths than it reads |
 | Stop gating | Block "done" while gates fail; escalate after repeated attempts |
 
@@ -770,6 +910,27 @@ Candidates for later packs: hexagonal, Feature-Sliced Design.
   policy.
 - **Built-in runners first:** `go test`, `node:test`, `unittest`.
 
+### Evals of the skills
+
+The user chose a committed eval harness, so that every skill change can be
+measured again on the same cases rather than judged by reading. `evals/`
+holds two tools (see [docs/evals.md](evals.md)):
+
+- **Single-turn cases per role**: each case is one request to a model behind
+  an OpenAI-compatible endpoint, with the role's agent file and skills as
+  the system prompt, scored by mechanical text checks into per-check pass
+  rates over several runs.
+- **An end-to-end pilot**: a small fixture project and request for a full
+  tech-lead run through pi, run by hand, which shows how far a real run gets.
+
+Constraints: Node's standard library only, like `pi/`. Model output is
+data: the harness never runs, imports or saves what the model writes, and
+escapes control characters before printing it. The endpoint's key comes
+only from the user's environment (`MILLENNIUM_EVAL_API_KEY`), never from a
+flag or a case, and is removed from everything the harness prints.
+`verify.sh` runs the harness's own tests offline against a fake endpoint;
+it never calls a model.
+
 ## Supply chain
 
 Carried over from `server-scripts`: stdlib first, exact pins, committed
@@ -800,6 +961,8 @@ millennium-hq/
   .claude-plugin/marketplace.json  this repository as the millennium-hq marketplace
   package.json, .npmrc           this repository as a pi package (manifest only)
   pi/                            the pi extension (TypeScript, Node stdlib only)
+  evals/                         the eval harness (TypeScript, Node stdlib only):
+                                 role cases and the end-to-end pilot fixture
   plugin/                        what users install
     .claude-plugin/plugin.json   Claude Code adapter
     agents/                      thin agent definitions that preload skills
@@ -895,7 +1058,9 @@ or sh shebang (such as `bin/*`).
   `.millennium/deps/npm/typescript@6.0.3.json`. Since 2026-11-13 the same
   version is the pi extension's dev dependency (`pi/package-lock.json`), for
   type checking only; `verify.sh` links the fixture's install there, and pi
-  never installs dev dependencies.
+  never installs dev dependencies. The eval harness's dev dependency
+  (`evals/package.json`, `evals/package-lock.json`) is the same version,
+  for type checking only, linked the same way.
 
 ## Pending
 

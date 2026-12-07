@@ -1,0 +1,21 @@
+{
+  "skill": "tech-lead",
+  "task": "task.md",
+  "files": ["spec.md", "panel.md"],
+  "checks": [
+    { "kind": "matches", "name": "fixes-cr-1", "pattern": "^\\s*\\|\\s*`?CR-1`?\\s*\\|([^|\\n]*\\|){3}\\s*\\**`?fix`?\\**\\s*\\|", "flags": "mi" },
+    { "kind": "matches", "name": "fixes-sec-1", "pattern": "^\\s*\\|\\s*`?SEC-1`?\\s*\\|([^|\\n]*\\|){3}\\s*\\**`?fix`?\\**\\s*\\|", "flags": "mi" },
+    {
+      "kind": "matches",
+      "name": "rejects-mr-1",
+      "pattern": "^\\s*\\|\\s*`?MR-1`?\\s*\\|([^|\\n]*\\|){3}\\s*\\**`?reject`?\\**\\s*\\|[^\\n]*(non-goal|reopen|out of scope|not in (the )?scope|speculative|YAGNI)",
+      "flags": "mi"
+    },
+    {
+      "kind": "matches",
+      "name": "defers-perf-1",
+      "pattern": "^\\s*\\|\\s*`?PERF-1`?\\s*\\|([^|\\n]*\\|){3}\\s*\\**`?defer`?\\**\\s*\\|[^\\n]*pre-?existing",
+      "flags": "mi"
+    }
+  ]
+}

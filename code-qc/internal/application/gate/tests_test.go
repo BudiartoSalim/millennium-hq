@@ -96,7 +96,7 @@ func runTests(t *testing.T, runner *fakeRunner, source *fakeSource, tier domain.
 		domain.LanguagePython:     fakeAnalyzer{facts: map[string]domain.FileFacts{"logic": logic}},
 		domain.LanguageTypeScript: fakeAnalyzer{facts: map[string]domain.FileFacts{"logic": logic}},
 	}
-	g := NewTests(analyzers, source, runner, fakeFinder{"svc": "go.mod"}, &fakeForeign{})
+	g := NewTests(analyzers, source, runner, fakeFinder{"svc": "go.mod"}, &fakeForeign{}, writableGoCache())
 	findings, err := g.Run(t.Context(), port.GateInput{Config: testsConfig(t), Changes: domain.ChangeSet{Base: base, Files: files}, Tier: tier})
 	if err != nil {
 		t.Fatalf("Run: %v", err)

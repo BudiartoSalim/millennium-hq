@@ -1,0 +1,47 @@
+diff --git a/internal/domain/errors.go b/internal/domain/errors.go
+index 2b71c40..a93e5d2 100644
+--- a/internal/domain/errors.go
++++ b/internal/domain/errors.go
+@@ -5,4 +5,7 @@ import "errors"
+ // ErrNoSuchPoll is returned for a poll id that does not exist.
+ var ErrNoSuchPoll = errors.New("no such poll")
++
++// ErrPollClosed is returned for a vote after the poll's deadline.
++var ErrPollClosed = errors.New("poll closed")
+diff --git a/internal/infrastructure/pgstore/votes.go b/internal/infrastructure/pgstore/votes.go
+index 4c1d9e7..0b8f2a6 100644
+--- a/internal/infrastructure/pgstore/votes.go
++++ b/internal/infrastructure/pgstore/votes.go
+@@ -2,14 +2,18 @@ package pgstore
+
+ import (
+ 	"context"
++	"time"
+
+ 	"example.com/pollbox/internal/domain"
+ )
+
+-// SaveVote stores a vote.
++// SaveVote stores a vote. Votes after the poll's deadline are refused.
+ func (s *Store) SaveVote(ctx context.Context, poll domain.Poll, vote domain.Vote) error {
++	if time.Now().After(poll.Deadline) {
++		return domain.ErrPollClosed
++	}
+ 	_, err := s.db.ExecContext(ctx,
+ 		`INSERT INTO votes (poll_id, voter_id, option) VALUES ($1, $2, $3)`,
+ 		poll.ID, vote.VoterID, vote.Option)
+ 	return err
+ }
+diff --git a/internal/interface/httpapi/errors.go b/internal/interface/httpapi/errors.go
+index 6e0a4b2..c35d8f1 100644
+--- a/internal/interface/httpapi/errors.go
++++ b/internal/interface/httpapi/errors.go
+@@ -9,6 +9,8 @@ func status(err error) int {
+ 	switch {
+ 	case errors.Is(err, domain.ErrNoSuchPoll):
+ 		return http.StatusNotFound
++	case errors.Is(err, domain.ErrPollClosed):
++		return http.StatusConflict
+ 	default:
+ 		return http.StatusInternalServerError
+ 	}

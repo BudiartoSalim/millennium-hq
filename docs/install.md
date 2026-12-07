@@ -15,8 +15,23 @@ left alone.
 
 ## What every setup needs
 
-- **git**, and **`curl` or `wget`** plus **`sha256sum` or `shasum`**: the
-  launcher uses these to download the engine and verify it.
+- **git 2.31 or later** in the repositories you opt in, and **`curl` or
+  `wget`** plus **`sha256sum` or `shasum`**: the launcher uses these to
+  download the engine and verify it. In an opted-in repository the engine
+  blocks on an older git, since it cannot keep a repository's config from
+  running programs (see
+  [Reading the repository with git](checks.md#reading-the-repository-with-git));
+  repositories that are not opted in are left alone on any git. Partial
+  clones (`git clone --filter=...`) work on every supported git: the engine
+  never lets git fetch. The engine's refusal to take a directory laid out
+  as a bare repository for a project needs git 2.38 or later; every older
+  git ignores the setting, below 2.31 too, where the engine still finds the
+  repository to tell whether it is opted in. With such a git, an agent can
+  make a directory laid out as a bare repository, whose config names a
+  working tree elsewhere, inside an opted-in project; the engine, run from
+  a directory inside it, then takes the project for one that is not opted
+  in, so the gates do not run there.
+  Ubuntu 22.04 ships git 2.34, Debian 12 2.39, Ubuntu 24.04 2.43.
 - **The toolchains of the languages you use**, because the gates run them:
   Go; `node` and the project's installed dependencies for TypeScript
   (TypeScript 6 or older); Python 3.10 or newer; `bash` and `shellcheck` for
@@ -113,6 +128,25 @@ The guard matches shell commands only best-effort. Claude Code's OS sandbox
 is what stops a command from writing a protected path, so keep it enabled and
 do not approve unsandboxed retries. See
 [Hooks: Recommended settings](hooks.md#recommended-settings).
+
+**Go caches in the sandbox.** The sandbox keeps your home directory
+read-only, so the go command cannot write its default build cache
+(`~/.cache/go-build`, `~/Library/Caches/go-build` on macOS), module cache or
+`GOPATH`. Before it runs a Go tool, the engine checks that the build cache
+`go env GOCACHE` reports can be written, and blocks with a `go-cache`
+finding when it cannot (see [Checks](checks.md#go-caches)). Point the caches
+at the session's temporary directory, in the shell the agents use:
+
+```
+export GOCACHE="$TMPDIR/go-cache" GOMODCACHE="$TMPDIR/go-mod" GOPATH="$TMPDIR/go"
+```
+
+The engine prints this line; it never sets a Go variable itself, so what
+you set, `go env -w` included, is what the go command uses. A cache under
+the session's `TMPDIR` is shared with every agent of that session, each
+engineer's worktree included: they reuse each other's builds and
+downloads, and any of them can write what the others then build with.
+Hooks run outside the sandbox, with your own environment and caches.
 
 ### Update and remove
 

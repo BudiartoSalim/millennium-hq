@@ -1,6 +1,6 @@
 ---
 name: security-review
-description: Security review of a change's diff - injection, authentication and authorization, secrets, crypto, input limits, data exposure, file and network access - with an attacker scenario for every finding. Use as the security-engineer in security-review mode.
+description: Security review of a change's diff - injection, authentication and authorization, secrets, crypto, input limits, data exposure, file and network access - with an attacker scenario for every finding. Use as the security-reviewer agent.
 user-invocable: false
 ---
 

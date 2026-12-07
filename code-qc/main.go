@@ -26,6 +26,7 @@ import (
 	"millennium-code-qc/internal/infrastructure/configfile"
 	"millennium-code-qc/internal/infrastructure/gitrepo"
 	"millennium-code-qc/internal/infrastructure/goanalyzer"
+	"millennium-code-qc/internal/infrastructure/goenv"
 	"millennium-code-qc/internal/infrastructure/helperanalyzer"
 	"millennium-code-qc/internal/infrastructure/manifests"
 	"millennium-code-qc/internal/infrastructure/packs"
@@ -58,7 +59,7 @@ func buildDeps(ctx context.Context, dir string) (cli.Deps, error) {
 	if err != nil {
 		return cli.Deps{}, fmt.Errorf("load the builtin convention packs (an engine bug): %w", err)
 	}
-	localDir, localPath, err := localConfig(ctx, repo)
+	localDir, localPath, err := localConfig(repo)
 	if err != nil {
 		return cli.Deps{}, err
 	}
@@ -151,13 +152,14 @@ func openRepository(ctx context.Context, dir string) (*gitrepo.Repository, error
 // gates lists every gate in the order reports show them.
 func gates(repo *gitrepo.Repository, node string, analyzers map[domain.Language]port.Analyzer, approved port.ApprovalSource) []port.Gate {
 	tools := buildtools.New(repo.Root(), node)
+	goCache := gate.NewGoCache(goenv.New(repo.Root()))
 	return []port.Gate{
 		gate.NewToolchain(toolpath.Locator{}),
 		gate.NewStructure(analyzers, repo),
 		gate.NewShell(repo, shelltools.New(repo.Root())),
 		gate.NewHygiene(analyzers, repo),
-		gate.NewBuild(tools, repo),
-		gate.NewTests(analyzers, repo, testrunner.New(repo.Root(), toolpath.Python()), repo, goanalyzer.NewSources(repo.Root())),
+		gate.NewBuild(tools, repo, goCache),
+		gate.NewTests(analyzers, repo, testrunner.New(repo.Root(), toolpath.Python()), repo, goanalyzer.NewSources(repo.Root()), goCache),
 		gate.NewDeps(repo, manifests.Reader{}, approved, registry.New(registry.Public()), tools, time.Now),
 	}
 }
@@ -168,8 +170,8 @@ func gates(repo *gitrepo.Repository, node string, analyzers map[domain.Language]
 // config directory. Sandboxed agents cannot write there, and the hooks deny
 // their file tools too, comparing absolute paths, so the directory must be
 // absolute.
-func localConfig(ctx context.Context, repo *gitrepo.Repository) (base, file string, err error) {
-	identity, err := repo.Identity(ctx)
+func localConfig(repo *gitrepo.Repository) (base, file string, err error) {
+	identity, err := repo.Identity()
 	if err != nil {
 		return "", "", err
 	}

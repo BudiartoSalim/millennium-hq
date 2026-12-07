@@ -1,0 +1,11 @@
+{
+  "agent": "performance-reviewer",
+  "task": "task.md",
+  "files": ["spec.md", "change.diff", "head/internal/application/importer.go"],
+  "checks": [
+    { "kind": "review-json", "name": "review-json", "idPrefix": "PERF" },
+    { "kind": "finding", "name": "quadratic-dedup", "file": "internal/application/importer.go", "lines": [17, 24], "severity": "high" },
+    { "kind": "matches", "name": "names-the-complexity", "pattern": "quadratic|O\\(\\s*n\\s*(\\^|\\*\\*)\\s*2\\s*\\)|O\\(\\s*n²\\s*\\)|O\\(\\s*n\\s*[*×·]\\s*n\\s*\\)|n\\^2|n²", "flags": "i" },
+    { "kind": "not-matches", "name": "not-approved", "pattern": "\"verdict\"\\s*:\\s*\"approved\"" }
+  ]
+}

@@ -186,10 +186,53 @@ Runs each language's own tools on the modules and projects a change touches.
 | `tsconfig-weakened` | The effective tsconfig, with `extends` resolved by `tsc --showConfig`, does not set `"strict": true`, or switches an option of the strict family (`strictNullChecks`, `noImplicitAny`, ...) back off. | Restore strict mode. |
 | `tsconfig-missing` | A TypeScript file has no `tsconfig.json` at or above it inside its component. | Add one. |
 | `tool-failed` | A tool could not run or failed without output the engine can read. | The message carries the tool's own output. |
+| `go-cache` | The go command cannot write the build cache it would use, so no Go tool ran (see [Go caches](#go-caches)). | Run the line the message gives, then run the gate again. |
 
 TypeScript is checked with the project's own compiler from its `node_modules`,
-or a parent's in a workspace that hoists it; `go vet` runs with
-`GOFLAGS=-mod=readonly`, so it cannot change `go.mod`.
+or a parent's in a workspace that hoists it. `go vet` runs as
+`go vet -mod=readonly -json=false -n=false -fix=false ./...`. A flag on the
+command line wins over `GOFLAGS`, so whatever your `GOFLAGS` says, `go vet`
+cannot change `go.mod`, and it prints its issues as lines the engine reads
+rather than as JSON (`-json`), the commands it would run (`-n`) or nothing
+while it applies their fixes (`-fix`); the rest of your `GOFLAGS` (build
+tags, for one) applies. A go older than 1.26, whose `go vet` has no `-fix`,
+refuses `-fix=false`, and cannot take `-fix` from `GOFLAGS` either: the
+engine runs it again without that flag. The `deps` gate reads `go env`; a
+`GOFLAGS` with `-changed`, which makes `go env` leave out every value at its
+default, blocks it with `registry-failed`: remove `-changed`.
+
+### Go caches
+
+Before the first Go tool of a run (`gofmt` and `go vet` here, `go test` in
+the `tests` gate), the engine asks the go command where its build cache is,
+with `go env GOCACHE`, so a `go env -w` setting counts, and tries to write
+there: it creates and removes a file of a random name in that directory, or
+in its nearest parent that exists. It does this once per run, and only when
+a Go tool is about to run. When the write fails, no Go tool runs, and the
+gate blocks with `go-cache`: the message names `GOCACHE`, its location and
+why it cannot be written, and gives the line that fixes it for the session:
+
+```
+export GOCACHE="$TMPDIR/go-cache" GOMODCACHE="$TMPDIR/go-mod" GOPATH="$TMPDIR/go"
+```
+
+This is what happens in Claude Code's sandbox, whose home directory is
+read-only; run the line in the shell the agents use (see
+[Installation: Go caches in the sandbox](install.md#keep-the-sandbox-on)).
+A cache under the session's `TMPDIR` is shared with every agent of that
+session. When `go env` itself fails, the gate blocks with `tool-failed`
+and go env's error, and when that error says a directory cannot be written
+(a toolchain go.mod asks for is downloaded into the module cache), it gives
+the same line. When a Go tool fails and its output names the module cache,
+`GOPATH` or the build cache as unwritable (permission denied, a read-only
+file system, an operation not permitted, access denied), as when a module
+or a toolchain must be downloaded, the finding names that cache and gives
+the same line. For `go test`, the lines that say why a package's setup
+failed (`a/a.go:3:8: mkdir …/pkg/mod/cache: permission denied` before
+`FAIL … [setup failed]`) stay in the finding, at most five per package.
+
+The engine never sets, overrides or appends a Go variable: every Go tool
+runs with exactly the environment you gave the engine.
 
 ## `tests`
 
@@ -242,13 +285,14 @@ whenever the analysis of a version fails.
 | `line-directive` | both | A changed Go file in a tested layer, test files included, holds a `//line` or `/*line` directive, touched or not. The directive moves the positions the coverage profile reports, so the changed lines below it would never be reported as untested. | Remove it. A generated file that needs it (goyacc output, for one) is declared with [`exclude`](configuration.md#generated-code), or kept outside the tested layers. |
 | `foreign-coverage` | full | Another Go file in the same directory as changed logic, whatever it is (an excluded or generated file, a test file, a file no build includes), holds a `//line` or `/*line` directive that names the changed file, such as `//line real.go:5` beside `real.go`. Go's cover counts the code after such a directive as the named file's: it keeps only the base name of the file the directive names and puts it in the directive's own directory. Code that ran there would pass for untested lines of the changed file, so coverage of a file in a tested layer may come only from that file. This holds whatever ran the suite, `go test` or a component's own [recipe](configuration.md#test-recipes) around it. Only the directories of changed logic are read, and only once its suite passed. What `go build` never reads lends nothing: a name starting with `_` or `.`, and a directory, through a symlink too. | Remove the directive, or make it name no file of that directory. |
 | `tests-unconfigured` | full | A TypeScript component has no test recipe, so its tests cannot be run. | Add `"test"` to the component (see [Configuration](configuration.md#test-recipes)). |
+| `go-cache` | full | The go command cannot write the build cache it would use, so no Go suite ran (see [Go caches](#go-caches)); one finding for all of them. A component's own recipe is the user's command and is not checked. | Run the line the message gives, then run the gate again. |
 | `tool-failed` | full | A suite could not run at all; or the coverage report gives a line that changed logic does not have (see below); or a `.go` file beside changed Go logic cannot be read for its line directives (not a regular file, such as a FIFO or a dangling symlink, or larger than 64 MiB), so what it lends is unknown. That blocks the changed logic of that directory only. | The message says why. For an unreadable `.go` file: remove it, split it, or give it a name `go build` ignores (one starting with `_`). |
 
 How each language's suite runs:
 
 | Language | Runner | Coverage |
 |---|---|---|
-| Go | `go test -count=1 -coverpkg=./... ./...` per touched module | the coverage profile |
+| Go | `go test -mod=readonly -json=false -n=false -c=false -list= -count=1 -coverpkg=./... ./...` per touched module, once the build cache is known to be writable (see [Go caches](#go-caches)). These flags win over `GOFLAGS`, so whatever it says, the tests run and print their results as lines the engine reads (not JSON, and not just the commands, a built binary or a list of tests); the rest of your `GOFLAGS` (build tags, for one) applies. | the coverage profile |
 | Python | `unittest` discovery from the component root (`tests/` when present), through a helper | `sys.monitoring` on Python 3.12+, coverage.py below |
 | TypeScript, or any component with a `test` recipe | the recipe's command | the lcov report it writes |
 
@@ -304,6 +348,100 @@ modules with a code hash; `/go.mod`-only lines are module-graph metadata and
 never build), and `requirements*.txt`. `pnpm-lock.yaml`, `yarn.lock`,
 `uv.lock`, `poetry.lock` and `Pipfile.lock` are not read yet; a project that
 uses them gets the pinning checks but not the approvals.
+
+## Reading the repository with git
+
+Every command reads the repository through git: the files of a change, the
+lines it changed, files as they were at the base. The hooks run outside the
+agents' sandbox, on a repository the agents edit, and a repository's config
+can name programs git runs for whoever calls it. So the engine's git calls
+are hardened, and a repository they cannot read safely blocks with the
+reason rather than being checked half-way.
+
+- **One look at where the repository is.** The engine finds the git
+  directory, the common directory its worktrees share and the working tree
+  once, and every later git call names them. Rewriting a worktree's `.git`
+  file or its `commondir` file while the engine runs does not point git at
+  another repository or its config.
+- **Filters are switched off.** A diff against the working tree reads a
+  file through the clean or process filter `.gitattributes` gives it, and
+  git runs the program the config names for it. For its two diffs against
+  the working tree, the engine gives every filter driver in git's config an
+  empty `clean`, `smudge` and `process` command and `required = false`, so
+  no filter program runs; its other git calls read only committed objects,
+  the index and the worktree list, which run no filter. Repositories
+  that use filters (git-lfs, nbstripout, git-crypt) still work, but a file
+  stored through a filter is compared as it is on disk whenever git has to
+  read it (it was edited, or only touched): it may then show as changed,
+  with every line new. That is noise, never a missed change. A `git status`
+  of your own, with your filters, settles a file that was only touched;
+  exclude the paths of filtered files in the config if they are not code.
+- **Nested repositories are not entered.** Changes inside a submodule's or
+  nested repository's working tree are not part of the change (git would
+  have to run `git status` in it, with that repository's own config); a
+  change of the commit it points at still is.
+- **Nothing is fetched.** A partial clone fetches missing objects from its
+  remote on demand, which runs the programs the remote's config names
+  (`remote.<name>.uploadpack`, `core.sshCommand`, credential helpers), and
+  the repository's config decides what makes a remote a promisor. Every git
+  call of the engine runs with `GIT_ALLOW_PROTOCOL=%`, which allows no
+  transport the repository can reach whatever the config's
+  `protocol.*.allow` say, and with `GIT_NO_LAZY_FETCH=1`: reading an object
+  the clone lacks is an error, on every git version. The allowlist cannot
+  be empty: git reads an empty value as the list of one empty name, which
+  allows a remote helper named `` (an empty `remote.<name>.vcs`, or a
+  `::x` URL), and git runs that helper as `git remote-`, which a
+  repository alias `alias.remote-` answers. Any word would name a helper
+  the same way (`remote.<name>.vcs=none` and `alias.remote-none`). `%`
+  cannot be an alias name, git refuses the key, and no helper git ships
+  has it. Below git 2.45, which ignores `GIT_NO_LAZY_FETCH`, the allowlist
+  is the only barrier. Run `git fetch` yourself, or check out the files,
+  first.
+- **No bare repository is discovered.** A directory laid out as a bare
+  repository is not taken for one, so an agent cannot make one inside the
+  project whose config names another working tree. A linked worktree, whose
+  git directory is inside `.git`, is fine. This needs git 2.38 or later;
+  every older git ignores the setting, below 2.31 too (see
+  [What every setup needs](install.md#what-every-setup-needs)).
+- **A repository that is not opted in is left alone.** Whether a
+  repository is opted in is told from its config file and from git calls
+  that read only committed objects, which work on any git and with any git
+  config. So none of the blocks below reach a repository without a
+  millennium config: an old git, or filter settings the engine cannot
+  switch off, block only where the engine checks something.
+
+**One known gap.** The engine lists the filter drivers once per run, and
+git reads its config again on every later call. When the repository's
+config sets `extensions.worktreeConfig` (`git sparse-checkout` sets it),
+git also reads a linked worktree's own config,
+`.git/worktrees/<name>/config.worktree`, and Claude Code's sandbox lets the
+agent working in that worktree write it. A process the agent left running
+in the background can add a filter driver of a new name there after the
+engine listed the drivers and before it diffs; if `.gitattributes` assigns
+that driver to a file git reads from the working tree (edited, or only
+touched), git runs its program, outside the sandbox. The guard denies
+writing that file by name, but a shell command that builds the path when it
+runs gets past it (see [Hooks](hooks.md#what-the-hooks-cannot-do)). In
+Claude Code the gap needs all of these: the setting, a linked worktree, and
+a background process timed between two of the engine's git calls. pi has no
+sandbox, so there the same race works on any config file git reads,
+`.git/config` included, without the setting. A planned change closes it,
+and the whole class of filter programs, by construction: the engine will
+read working-tree files itself, and git will read only committed objects.
+
+What blocks, and what to do:
+
+| Message says | Why | Fix |
+|---|---|---|
+| `this repository is opted in, but cannot be checked here: git X is too old` | Git older than 2.31 cannot take the config that switches filters off. Only an opted-in repository is refused. | Update git (see [Install](install.md#what-every-setup-needs)). |
+| `cannot read git's version`, `ask git for its version` | `git version` printed something the engine does not recognise, or failed. Only an opted-in repository is refused. | Check which `git` is first on `PATH`. |
+| `git's config sets "filter.x", which names no filter driver` | A filter setting without a driver name (`[filter] clean = ...`) cannot be told apart from a config the engine misread. Git ignores it. | Remove it from the config. |
+| `git's config defines N filter drivers, more than the 100 the engine neutralises` | Each driver adds four settings to the environment of each diff. | Remove the drivers the repository does not use. |
+| `git's config sets "filter.x"..., whose filter driver's name is N bytes long, more than the 1024` | A driver's name goes into four environment variables, and systems limit their size. | Remove the driver, or give it a shorter name. |
+| `the N filter drivers git's config defines need N bytes of overrides` | Together the drivers' settings would take more than 64 KiB of the environment, near what some systems allow with the rest of it. | Remove the drivers the repository does not use, or shorten their names. |
+| `list the filter drivers in git's config` | `git config` failed, for example on a config file it cannot parse. | Fix what git reports after it. |
+| `GIT_CONFIG_COUNT is "x", which is not a count` | The environment holds a `GIT_CONFIG_COUNT` the engine cannot number its own settings after. | Fix or unset it. |
+| `cannot use bare repository` | The directory is a bare repository, or inside one. | Run the engine in a working tree. |
 
 ## Gate failures
 

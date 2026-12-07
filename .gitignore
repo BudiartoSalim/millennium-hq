@@ -5,6 +5,7 @@
 
 # Proposals are drafts for `millennium-code-qc config apply`, never committed.
 millennium.proposal.json
+millennium.proposal/
 
 # Engine binaries the launcher downloads when the plugin runs in place.
 /plugin/.code-qc/
@@ -13,6 +14,10 @@ millennium.proposal.json
 /pi/node_modules
 /pi/lcov.info
 
+# The eval harness's, likewise.
+/evals/node_modules
+/evals/lcov.info
+
 # Agent worktrees (config apply ignores these in every opted-in project).
-/.claude/worktrees/
-/.pi/worktrees/
+.claude/worktrees/
+.pi/worktrees/

@@ -61,14 +61,15 @@ func TestOtherWorktrees(t *testing.T) {
 // A repository decides how much git prints, so the listing is bounded.
 func TestWorktreeListIsBounded(t *testing.T) {
 	main, _, _ := worktreeRepo(t)
-	_, err := runLimited(t.Context(), main, 16, "worktree", "list", "--porcelain")
+	in := gitCall{dir: main}
+	_, err := in.limited(t.Context(), 16, "worktree", "list", "--porcelain")
 	if err == nil || !strings.Contains(err.Error(), "printed more than 16 bytes") {
 		t.Fatalf("err = %v, want the output limit", err)
 	}
-	if out, err := runLimited(t.Context(), main, maxWorktreeList, "rev-parse", "--is-inside-work-tree"); err != nil || trimLine(out) != "true" {
+	if out, err := in.limited(t.Context(), maxWorktreeList, "rev-parse", "--is-inside-work-tree"); err != nil || trimLine(out) != "true" {
 		t.Fatalf("within the limit: %q, %v", out, err)
 	}
-	if _, err := runLimited(t.Context(), main, maxWorktreeList, "rev-parse", "--verify", "no-such-rev"); err == nil || !strings.Contains(err.Error(), "git rev-parse") {
+	if _, err := in.limited(t.Context(), maxWorktreeList, "rev-parse", "--verify", "no-such-rev"); err == nil || !strings.Contains(err.Error(), "git rev-parse") {
 		t.Fatalf("a failing command: err = %v", err)
 	}
 }
@@ -92,7 +93,7 @@ func TestOtherWorktreesAsksGitOnlyWhenThereAreRecords(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo := open(t, tt.dir)
-			if _, err := repo.Identity(t.Context()); err != nil {
+			if _, err := repo.Identity(); err != nil {
 				t.Fatal(err)
 			}
 			got, err := repo.OtherWorktrees(cancelled)
@@ -103,8 +104,8 @@ func TestOtherWorktreesAsksGitOnlyWhenThereAreRecords(t *testing.T) {
 	}
 }
 
-// Records that cannot be read, and a common directory git cannot name,
-// fail the listing rather than hide a worktree.
+// Records that cannot be read, a config git cannot read and a common
+// directory gone since Open fail the listing rather than hide a worktree.
 func TestOtherWorktreesFailsClosed(t *testing.T) {
 	dir := newRepo(t)
 	if err := os.WriteFile(filepath.Join(dir, ".git", "worktrees"), []byte("not a directory"), 0o644); err != nil {
@@ -113,11 +114,16 @@ func TestOtherWorktreesFailsClosed(t *testing.T) {
 	if _, err := open(t, dir).OtherWorktrees(t.Context()); !errorMatches(err, "read the repository's worktree records") {
 		t.Fatalf("records in a file: err = %v", err)
 	}
-	gone := &Repository{root: filepath.Join(dir, "gone")}
-	if _, err := gone.OtherWorktrees(t.Context()); !errorMatches(err, "find the git directory") {
-		t.Fatalf("no repository: err = %v", err)
+	main, _, _ := worktreeRepo(t)
+	repo := open(t, main)
+	write(t, main, ".git/config", "[filter \"x\"\n")
+	if _, err := repo.OtherWorktrees(t.Context()); !errorMatches(err, "list the repository's worktrees") || !errorMatches(err, "bad config line") {
+		t.Fatalf("a config git cannot read: err = %v", err)
 	}
-	if _, err := gone.Identity(t.Context()); !errorMatches(err, "find the git directory") {
+	if err := os.Rename(filepath.Join(main, ".git"), filepath.Join(main, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Identity(); !errorMatches(err, "resolve the git directory") {
 		t.Fatalf("no repository: err = %v", err)
 	}
 }

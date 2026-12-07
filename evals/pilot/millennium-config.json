@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "languages": ["go"],
+  "conventions": ["clean-architecture"],
+  "paths": {
+    "acceptanceTests": "tests/acceptance"
+  },
+  "run": {
+    "start": "go run ./cmd/pollbox",
+    "healthUrl": "http://127.0.0.1:8080/healthz"
+  }
+}

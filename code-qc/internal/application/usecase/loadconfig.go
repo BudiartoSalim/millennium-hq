@@ -44,8 +44,23 @@ func (u *LoadConfig) WithLocal(local port.ConfigSource) *LoadConfig {
 // Execute returns the config and true when the repository is opted in, or a
 // zero Config and false when it never was. A config that is missing from the
 // working tree while still tracked at HEAD is ErrConfigRemoved, not "never
-// opted in", so deleting the file cannot disable the gates.
+// opted in", so deleting the file cannot disable the gates. An opted-in
+// repository that cannot be checked safely here is an error; one that is
+// not opted in is never refused for it, as nothing checks it.
 func (u *LoadConfig) Execute(ctx context.Context) (domain.Config, bool, error) {
+	cfg, enabled, err := u.find(ctx)
+	if err != nil || !enabled {
+		return domain.Config{}, false, err
+	}
+	if err := u.repo.Supported(); err != nil {
+		return domain.Config{}, false, fmt.Errorf("this repository is opted in, but cannot be checked here: %w", err)
+	}
+	return cfg, true, nil
+}
+
+// find returns the committed config, else the local one, and whether there
+// is one.
+func (u *LoadConfig) find(ctx context.Context) (domain.Config, bool, error) {
 	cfg, err := u.source.Load()
 	if err == nil {
 		return cfg, true, nil

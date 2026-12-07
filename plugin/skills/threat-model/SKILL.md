@@ -1,6 +1,6 @@
 ---
 name: threat-model
-description: Threat model for a planned change, before code is written - assets, entry points, trust boundaries, STRIDE threats and abuse cases, turned into testable security requirements for the spec. Use as the security-engineer in threat-model mode when a change touches a trust boundary.
+description: Threat model for a planned change, before code is written - assets, entry points, trust boundaries, STRIDE threats and abuse cases, turned into testable security requirements for the spec. Use as the threat-modeler agent when a change touches a trust boundary.
 user-invocable: false
 ---
 
@@ -53,7 +53,8 @@ crosses process or network boundaries.
 
 ## 3. Output
 
-Markdown the lead merges into the spec:
+Markdown for the lead, who adds the security requirements and runtime
+entries to the spec and the threat table to the decisions file:
 
 ```markdown
 ## Threat model
