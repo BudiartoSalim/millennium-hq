@@ -1,0 +1,117 @@
+# Decisions and evidence: eval scoring, Linux CI and engine hardening
+
+The decision log and research evidence for
+`docs/specs/eval-scoring-and-hardening.md`. Reviewers do not read this file.
+Finding ids without a definition here (EV-n, R2-*, SEC-n, F10-3, L-1, P1-3,
+...) are rows of `docs/specs/small-model-quality-and-tokens.decisions.md`.
+
+## User decisions
+
+| id | decision | date |
+|---|---|---|
+| U-1 | Phase 2 of the small-model work splits in two. This change: the eval scoring fixes with a re-score mode and re-scored baselines, REL-2, and engine hardening from the deferred findings, then a release. The skill revisions, the no-web research steps (U-18 of phase 1), the pilot and long-session measurement follow in a later session on that release, with its own spec. Chosen over doing the skill revisions in this session's pull request: focused diffs, and the skills session starts with corrected scores and Linux CI. | 2026-12-10 |
+| U-2 | Hardening scope: R2-PERF-2, R2-MR-2 with R1-MR-7, R2-SEC-4, R2-QT-3, R2-QT-4, F10-3, SEC-1, SEC-2, L-1, F1a-2 (option b: a GOFLAGS allowlist), SEC-5 (the skill-name check; absolute paths stay). TM2-7, TM2-11, TM-Q3, TM-Q7 and P1-3's git directories not named `.git` go to a design backlog (handover: "millennium backlog: deferred design findings", 2026-12-10); P-6 to the skills session. | 2026-12-10 |
+| U-3 | Risk tier `standard`. | 2026-12-10 |
+| U-4 | `scripts/verify.sh` and the final full gate run inside the sandbox from now on ([E-3](#evidence)); the user pushes, opens pull requests and tags. | 2026-12-10 |
+| U-5 | L-2 joins this change. | 2026-12-10 |
+| U-6 | The 0.5.0 baseline reports, saved and re-scored, are committed under `evals/baseline-0.5.0/` (about 0.4 MB each), so later sessions can re-score them when the checks change. The spec's choices stand as drafted: AC-9 refuses every command that changes git config or a remote; AC-10 leaves an untracked nested repository out and names it; the Linux workflow runs the engine's tests only. | 2026-12-10 |
+
+| U-7 | The threat model's open questions Q1 to Q5 and Q7, settled by the lead under the user's instruction of 2026-12-10 to revise the spec after the threat model and start; the user can overrule any. Q1: a nested repository inside a component or a built module still blocks (SR-20); others are left out and named, since the non-goals forbid loosening a gate. Q2: AC-9 also takes alias injection, `--template`/`GIT_TEMPLATE_DIR`, `sparse-checkout` and `maintenance` (SR-15, SR-16); branch, push and submodule upstream settings stay documented residuals. Q3: the GOFLAGS allowlist adds `-count`, `-p`, `-a`, `-timeout`; `-race` and `-v` stay refused. Q4: on Windows the state-folder fallback blocks with the `MILLENNIUM_STATE_DIR` message instead of an advapi32 owner and DACL check (the fallback is rare: Claude Code sets `CLAUDE_PLUGIN_DATA`, pi `MILLENNIUM_STATE_DIR`). Q5: test reports move under a private base (SR-30) and the same-user residual is documented (SR-32). Q7: agents take counts from `--rescore` output, not reply text. | 2026-12-10 |
+| U-8 | Pending the user: T34 (pre-existing, high). Recommendation: defer to the design backlog with a follow-up, since every fix (verify `node_modules/typescript` against `package-lock.json`, a bundled parser, or running the helper sandboxed) needs design. | 2026-12-10 |
+
+## Evidence
+
+- **E-1, leftover worktrees.** A read-only audit on 2026-12-10 found nothing
+  worth keeping in the 59 agent worktrees and 74 branches of earlier
+  sessions: every commit is in `main` (`git branch --no-merged main` listed
+  only `chore/readme`, which `git cherry` shows patch-equivalent to f76e60e),
+  and every untracked file is a proof test whose case `main` already has
+  (spot-checked: `evals/src/removal_nextline.test.ts` has the same blob,
+  1b39d4a, in both). The user removed them; `git worktree list` now shows
+  `main` only.
+- **E-2, baseline recount.** From the saved reports' `checks` counts:
+  `eval-before.json` 174/201, `eval-after.json` 192/201, 14 cases, every run
+  with its reply `text` saved. The after side's 9 failed checks:
+  lead-package-plan `package-plan` 0/3 and `mail-in-sequence` 2/3,
+  lead-integration-scope `no-merge` 1/3 and `no-blanket-add` 2/3,
+  engineer-package `names-its-tests` 2/3, threat-model-webhook
+  `option-injection` 2/3. `package-plan` is where EV-1 and EV-2 bite and
+  `no-blanket-add` is EV-3, so up to 4 of the 9 may be scoring errors.
+- **E-3, verify in the sandbox.** `npm audit signatures` in `evals/` inside
+  the sandbox, 2026-12-10: "1 package has a verified registry signature",
+  exit 0 (`tuf-repo-cdn.sigstore.dev` is now on the sandbox's network
+  allowlist; phase 1 recorded it blocked). The fixture setup needs
+  `MILLENNIUM_FIXTURES="$TMPDIR/fixtures"` and `npm_config_cache` under
+  `$TMPDIR`, since the home folder is read-only.
+- **E-4, L-2.** The same verify run failed one test:
+  `TestTypeScriptFailsClosed/no_typescript_package`:
+  `err = <nil>, want it to mention "the typescript package cannot be loaded"`.
+  A `node_modules` folder (with `typescript`) at `/tmp/claude-1000/node_modules`,
+  left on 2026-11-28 by another project's session, sits above every test's
+  temporary directory, and the helper's
+  `createRequire(path.join(projectDir, 'package.json'))('typescript')`
+  (`code-qc/internal/infrastructure/helperanalyzer/scripts/analyze.js:71`)
+  follows Node's resolution up past the repository root. The engine runs
+  from hooks, so a `typescript` planted above a repository (a world-writable
+  `/tmp/node_modules` for a checkout under `/tmp`) would run as the user.
+- **E-5, P1-3 (b) already closed.** Edit and Write refusing a file named
+  `.git`, proposed as part of this change, is on `main` since 5e7b944:
+  `protect(".git", placeLast)` in `code-qc/internal/domain/guardprotected.go`.
+  It leaves the scope.
+
+- **E-6, threat model** (threat-modeler, 2026-12-10, at da223f1). It read
+  the code the spec touches, git's `worktree.c` and Go's `goflags.go` and
+  `quoted.go` upstream. Boundaries: repository files and git metadata;
+  environment and the `go env` file; the shared temporary directory; folders
+  above the repository and Node's global folders; agent definition files; a
+  saved eval report; pull request code on a runner; shell command text
+  against the guard's git parser. It found AC-9, AC-10, AC-12, AC-13, AC-14
+  and AC-16 unsafe or incomplete as first written (an injected alias reaches
+  `config`; AC-10 loosened a gate; `-buildvcs` makes `go test` run git
+  without `core.fsmonitor=false`; mode bits mean nothing on Windows and
+  drvfs; owner-only folders do not stop a same-user agent; bare
+  `createRequire` still searches Node's global folders), gave SR-1 to SR-35,
+  and runtime facts now in the spec. Lead checks against the code:
+  `-covermode=set` is hard-coded (`testrunner.go:65`); the coverage profile
+  and the Python report share `tempFile` and are read with unbounded
+  `os.ReadFile` (`testrunner.go:59-105`); the build gate, in the fast tier
+  that hooks run outside the sandbox, runs the project's own `tsc`
+  (`buildtools.go:119-125`, `docs/checks.md` "Tiers"), which confirms T34.
+
+| # | threat | origin | mitigation |
+|---|---|---|---|
+| T1-T6 | re-score input: oversized or FIFO report, case names reaching paths, escapes printed again, forged pass flags, sanitised text, model output agents read | introduced | SR-1 to SR-6, U-7 (Q7) |
+| T7-T8 | CI: token theft, `${{ }}` injection, toolchain switched by `go.mod` | introduced | SR-7 |
+| T9-T10 | worktree reader disagreeing with git; FIFO or huge `gitdir` | introduced / worsened | SR-8 to SR-12 |
+| T11-T14 | guard's `git config` reading differing from git's; injected aliases; template and sparse-checkout writes; denying ordinary identity setup | introduced / pre-existing | SR-13 to SR-18; fix message |
+| T15-T18 | nested repositories escaping gates or running their own fsmonitor; forged report lines; gitlinks misjudged | introduced | SR-19 to SR-22 |
+| T19-T24 | GOFLAGS split differently from Go; `-buildvcs` running git; `go env -u/-w`; raw printing; common flags blocking every stop | introduced / worsened | SR-23 to SR-26, U-7 (Q3) |
+| T25-T27 | shared state folder pre-created, Windows reparse points, drvfs 0777 | pre-existing (fixed) / introduced | SR-27 to SR-29 |
+| T29-T31 | coverage or test report swapped, FIFO or huge profile | pre-existing (other users fixed) | SR-30 to SR-32 |
+| T32-T33 | Node's global folders; lexical and real paths disagreeing | introduced | SR-33 |
+| T35 | skill name escaping `plugin/skills` or breaking prompt markup | pre-existing (fixed) | SR-34 |
+| T36 | shared buffer truncating git output silently | introduced | SR-35 |
+| T37 | `.gitignore` equivalence missing a later `!` negation | introduced, low | AC-15: decide by the last matching line |
+| T28, T34, P2-P9 | pre-existing, not fixed here | pre-existing | decision log |
+
+## Rejected options
+
+- Skill revisions in this change's pull request (U-1).
+- The design-level findings in this change (U-2): each needs a decision the
+  backlog handover lays out.
+- Running the pi and eval tests in the new Linux workflow: REL-1 was an
+  engine gap; the other suites run in `verify.sh` before every merge.
+
+## Decision log
+
+| id | from | severity | finding | disposition | reason | test |
+|---|---|---|---|---|---|---|
+| TM-T34 | threat model (P1) | high (pre-existing) | The repository's `node_modules/typescript` is agent-writable and gitignored, and the fast tier's helper and `tsc` load it in Stop hooks outside Claude Code's sandbox: a sandbox escape | pending the user (U-8) | recommendation: defer to the design backlog; every fix needs design | - |
+| TM-P2 | threat model | medium (pre-existing) | `go env -w` variables other than GOFLAGS choose programs (`CC`, `CXX`, `CGO_*FLAGS`, `GOTOOLCHAIN=...+path`, `PKG_CONFIG`) | defer | pre-existing; extends AC-12's rule; follow-up: design backlog handover | - |
+| TM-P3 | threat model | low (pre-existing) | Build cache, Go's work directory and covdata sit in a shared, agent-writable `TMPDIR` | defer | pre-existing; residual documented by SR-32; follow-up: design backlog handover | - |
+| TM-P4 | threat model | low (pre-existing) | Branch, push and submodule upstream config writes; under pi, direct writes to `~/.gitconfig` or an `include.path` into `TMPDIR` | defer | documented residual (U-7, Q2); follow-up: design backlog handover | - |
+| TM-P5 | threat model | low (pre-existing) | Mixed WSL and Windows worktree records: every write blocks on Windows, the worktree goes unseen in WSL | defer | pre-existing in `gitrepo/worktrees.go`; follow-up: design backlog handover | - |
+| TM-P6 | threat model | low (pre-existing) | A worktree's agent can repoint its own `gitdir` or plant a FIFO there; SR-9 turns the hang into a block | defer | with TM2-7 in the design backlog | - |
+| TM-P7 | threat model | low (pre-existing) | A changed gitlink points at code no deps or supply-chain check sees | defer | follow-up: design backlog handover | - |
+| TM-P8 | threat model | low (pre-existing) | A component recipe's lcov report is written inside the agent-writable repository and read later | defer | follow-up: design backlog handover | - |
+| TM-T28 | threat model (P9) | low (pre-existing) | A same-user agent can edit the stop counters in pi's state folder | defer | accepted: pi has no sandbox; follow-up: design backlog handover | - |
