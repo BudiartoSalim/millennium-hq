@@ -41,7 +41,30 @@ var refusedGoFlags = []string{
 
 // problems is what GoFlags says of goflags set in the environment.
 func problems(goflags string) []string {
-	return GoFlags{Environment: goflags, GoEnv: goflags}.Problems()
+	return GoFlags{Environment: goflags}.Problems()
+}
+
+// The allowlist the messages show is docs/checks.md's table, written out
+// here, and each of its forms, with N and D filled in, is allowed by the
+// rules: the list shown and the rules cannot drift apart.
+func TestGoFlagsAllowedListsTheRules(t *testing.T) {
+	want := []string{"-mod=readonly", "-mod=vendor", "-tags=", "-trimpath", "-buildvcs=false", "-buildvcs=auto",
+		"-modcacherw", "-count=N", "-p=N", "-a", "-timeout=D"}
+	got := GoFlagsAllowed()
+	if !slices.Equal(got, want) {
+		t.Fatalf("GoFlagsAllowed() = %q, want %q", got, want)
+	}
+	for _, shown := range got {
+		word := strings.NewReplacer("=N", "=12", "=D", "=1h30m").Replace(shown)
+		if !goFlagAllowed(word) || !goFlagAllowed("-"+word) {
+			t.Errorf("%q is shown as allowed, but %q is refused", shown, word)
+		}
+	}
+	for _, refused := range []string{"-count=x", "-p=", "-timeout=N", "-mod=D"} {
+		if goFlagAllowed(refused) {
+			t.Errorf("%q is allowed, want the placeholders to stand for numbers and durations only", refused)
+		}
+	}
 }
 
 // Every allowed flag passes in its "-" and "--" forms, alone and together.
@@ -94,23 +117,29 @@ func TestGoFlagsWords(t *testing.T) {
 	}
 }
 
-// The message names each refused flag escaped, where it was set, and the
-// line that keeps the allowed flags: unset or go env -u when none is left,
-// otherwise the setting without the refused ones.
+// fixPrefix comes right before the fix in a message; everything after it is
+// the command, which a POSIX shell must run as pasted.
+const fixPrefix = "; to drop the refused flags, run: "
+
+// The message names each refused flag escaped, where it was set, and ends
+// with the command that keeps the allowed flags, and nothing else: unset or
+// go env -u when none is left, otherwise the setting without the refused
+// ones, quoted for a POSIX shell.
 func TestGoFlagsProblemsMessage(t *testing.T) {
 	tests := []struct {
 		name  string
 		flags GoFlags
-		want  []string
+		want  string
+		fix   string
 	}{
-		{"environment, nothing kept", GoFlags{Environment: "-race", GoEnv: "-race"},
-			[]string{`set in the environment, holds "-race"`, "; unset GOFLAGS"}},
-		{"environment, some kept", GoFlags{Environment: "-mod=vendor -run=X -tags=a", GoEnv: "-mod=vendor -run=X -tags=a"},
-			[]string{`holds "-run=X", which`, "; set GOFLAGS='-mod=vendor -tags=a' instead"}},
-		{"GOENV file, nothing kept", GoFlags{GoEnv: "-toolexec=x\x1b[2J"},
-			[]string{`set in the GOENV file (go env -w), holds "-toolexec=x\x1b[2J"`, "; run go env -u GOFLAGS"}},
-		{"GOENV file, some kept", GoFlags{GoEnv: "-trimpath -buildvcs -vettool=v"},
-			[]string{`holds "-buildvcs", "-vettool=v", which`, "; run go env -w 'GOFLAGS=-trimpath'"}},
+		{"environment, nothing kept", GoFlags{Environment: "-race"},
+			`set in the environment, holds "-race"`, "unset GOFLAGS"},
+		{"environment, some kept", GoFlags{Environment: "-mod=vendor -run=X -tags=a"},
+			`holds "-run=X", which`, "export GOFLAGS='-mod=vendor -tags=a'"},
+		{"GOENV file, nothing kept", GoFlags{File: "-toolexec=x\x1b[2J"},
+			`set in the GOENV file (go env -w), holds "-toolexec=x\x1b[2J"`, "go env -u GOFLAGS"},
+		{"GOENV file, some kept", GoFlags{File: "-trimpath -buildvcs -vettool=v --count=2"},
+			`holds "-buildvcs", "-vettool=v", which`, "go env -w GOFLAGS='-trimpath --count=2'"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -118,7 +147,10 @@ func TestGoFlagsProblemsMessage(t *testing.T) {
 			if len(got) != 1 {
 				t.Fatalf("Problems() = %q, want one", got)
 			}
-			assertHolds(t, got[0], append(tt.want, "no Go tool ran", "-mod=readonly -mod=vendor")...)
+			assertHolds(t, got[0], tt.want, "no Go tool ran", "-mod=readonly -mod=vendor")
+			if _, fix, _ := strings.Cut(got[0], fixPrefix); fix != tt.fix {
+				t.Errorf("Problems() = %q, want it to end with %q%s", got[0], fixPrefix, tt.fix)
+			}
 			if strings.ContainsAny(got[0], "\x1b\n\v") {
 				t.Errorf("Problems() = %q prints a control character raw", got[0])
 			}
@@ -126,10 +158,10 @@ func TestGoFlagsProblemsMessage(t *testing.T) {
 	}
 }
 
-// The value checked is the union of the environment's and go env's: with
-// the environment set the go command uses it, and go env reports the same
-// value, checked once; otherwise go env reports the GOENV file's. A value
-// go env reports that differs from a set environment is checked too.
+// The value checked is the union of the environment's and the GOENV
+// file's: the go command uses the environment's when it is set, and the
+// file's once it is unset, so each place that holds a refused flag gets a
+// problem of its own, with its own fix, even when both hold the same.
 func TestGoFlagsChecksEveryPlace(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -137,10 +169,12 @@ func TestGoFlagsChecksEveryPlace(t *testing.T) {
 		want  []string
 	}{
 		{"both empty", GoFlags{}, nil},
-		{"both allowed", GoFlags{Environment: "-trimpath", GoEnv: "-mod=vendor"}, nil},
-		{"the environment, reported by go env", GoFlags{Environment: "-race", GoEnv: "-race"}, []string{"the environment"}},
-		{"the GOENV file", GoFlags{GoEnv: "-race"}, []string{"the GOENV file"}},
-		{"both, differing", GoFlags{Environment: "-v", GoEnv: "-race"}, []string{"the environment", "the GOENV file"}},
+		{"both allowed", GoFlags{Environment: "-trimpath", File: "-mod=vendor"}, nil},
+		{"the environment", GoFlags{Environment: "-race", File: "-trimpath"}, []string{"the environment"}},
+		{"the GOENV file, hidden by the environment", GoFlags{Environment: "-trimpath", File: "-race"}, []string{"the GOENV file"}},
+		{"the GOENV file", GoFlags{File: "-race"}, []string{"the GOENV file"}},
+		{"both, differing", GoFlags{Environment: "-v", File: "-race"}, []string{"the environment", "the GOENV file"}},
+		{"both, the same", GoFlags{Environment: "-race", File: "-race"}, []string{"the environment", "the GOENV file"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

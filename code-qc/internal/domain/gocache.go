@@ -12,6 +12,14 @@ import (
 // variables itself: what the user set reaches the go command unchanged.
 const GoCacheFix = `export GOCACHE="$TMPDIR/go-cache" GOMODCACHE="$TMPDIR/go-mod" GOPATH="$TMPDIR/go"`
 
+// GoSettings is what the engine reads of the go command's settings before
+// the first Go tool of a run: where its caches are, and the GOFLAGS it
+// would run with.
+type GoSettings struct {
+	Caches GoCaches
+	Flags  GoFlags
+}
+
 // GoCaches are where the go command keeps what it builds and downloads, as
 // `go env` reports them with the engine's environment, so a `go env -w`
 // setting counts.
@@ -22,10 +30,6 @@ type GoCaches struct {
 	Modules string
 	// Path is GOPATH, a list of directories in the OS's list form.
 	Path string
-	// Flags is GOFLAGS, read by the same go env call: what decides where
-	// the caches are is checked together with what the Go tools would run
-	// with, before the first of them runs.
-	Flags GoFlags
 }
 
 // GoCacheUnwritable is the message of a build cache the go command cannot

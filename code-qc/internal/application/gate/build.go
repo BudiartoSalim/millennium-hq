@@ -16,16 +16,16 @@ import (
 // vet on their modules, tsc on the TypeScript projects (whose tsconfig must
 // keep strict mode on), and mypy when the config asks for it. Compile and
 // type errors anywhere in a touched module block, because the change may be
-// what broke them. The Go tools run only once the go command's build cache
-// is known to be writable (see GoCache).
+// what broke them. The Go tools run only once GOFLAGS is known to hold only
+// allowed flags and the build cache to be writable (see GoPreflight).
 type Build struct {
 	tools   port.BuildTools
 	finder  port.FileFinder
-	goCache *GoCache
+	goCache *GoPreflight
 }
 
 // NewBuild returns the build gate.
-func NewBuild(tools port.BuildTools, finder port.FileFinder, goCache *GoCache) *Build {
+func NewBuild(tools port.BuildTools, finder port.FileFinder, goCache *GoPreflight) *Build {
 	return &Build{tools: tools, finder: finder, goCache: goCache}
 }
 

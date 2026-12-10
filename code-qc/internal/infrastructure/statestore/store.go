@@ -3,7 +3,9 @@
 // sandbox) and sandboxed agents cannot write. Its fallback in the shared
 // temporary directory is checked before it is used, and every file is
 // reached through the directory opened, so the folder cannot be swapped
-// between the check and the use.
+// between the check and the use. It also decides where the engine's other
+// private files, the test reports, go (PrivateLocations), in the same order
+// of places.
 package statestore
 
 import (

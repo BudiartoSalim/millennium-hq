@@ -2,7 +2,8 @@
 // tests of the adapters that run it (goenv, buildtools, testrunner). A
 // test installs a copy of its own binary first on PATH under the name go;
 // the copy's TestMain sees it runs as go (Running) and plays the part the
-// test set up, such as recording the environment it was given.
+// test set up, such as recording the environment it was given. Only test
+// code may import it: it imports testing, which no engine binary may link.
 package fakego
 
 import (
