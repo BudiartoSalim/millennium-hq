@@ -21,7 +21,9 @@ code-qc/                      millennium-code-qc, the code quality engine; Go st
     usecase/                  load config, run gates, audit, explain, guard, stop, scope, apply, discover
   internal/infrastructure/    analysiscache, approvals, boundedio (bounded output buffers),
                               buildtools, configfile, gitrepo, goanalyzer,
-                              goenv (where go's caches are, and whether they are writable),
+                              goenv (the one go env reader: GOFLAGS in each place, where go's
+                              caches are and whether they are writable; goenv/fakego stands a
+                              test binary in for go, for tests only),
                               helperanalyzer (TypeScript and Python helpers, embedded), manifests,
                               packs (convention packs: the built-in ones embedded, the project's
                               read from .millennium/conventions), projectfiles, registry,

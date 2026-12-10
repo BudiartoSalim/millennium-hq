@@ -46,15 +46,16 @@ type lenderFunc func(dir string) ([]domain.ForeignCoverage, error)
 func (f lenderFunc) GoForeignCoverage(dir string) ([]domain.ForeignCoverage, error) { return f(dir) }
 
 // The shape of GoEnvironment, as the gates' fakes and goenv.Environment
-// implement it: where the go command keeps its caches, and a probe of
-// whether a directory can be written. The port has no logic of its own to
-// run; this fails to compile when its shape changes.
+// implement it: the GOFLAGS the go command would run with and where it
+// keeps its caches, and a probe of whether a directory can be written. The
+// port has no logic of its own to run; this fails to compile when its shape
+// changes.
 var _ GoEnvironment = goEnvironment{}
 
 type goEnvironment struct{}
 
-func (goEnvironment) GoCaches(context.Context) (domain.GoCaches, error) {
-	return domain.GoCaches{}, nil
+func (goEnvironment) GoSettings(context.Context) (domain.GoSettings, error) {
+	return domain.GoSettings{}, nil
 }
 
 func (goEnvironment) ProbeWritable(string) error { return nil }

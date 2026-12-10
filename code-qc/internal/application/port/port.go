@@ -222,14 +222,16 @@ type IntegrityTools interface {
 	NpmAuditSignatures(ctx context.Context, dir string) error
 }
 
-// GoEnvironment says where the go command keeps its caches and whether it
-// can write there. It reads and probes only; it never sets a variable.
+// GoEnvironment says what GOFLAGS the go command would run with, where it
+// keeps its caches and whether it can write there. It reads and probes
+// only; it never sets a variable.
 type GoEnvironment interface {
-	// GoCaches is GOCACHE, GOMODCACHE and GOPATH as `go env` reports them,
-	// run with the engine's environment, unchanged, and GOFLAGS as the
-	// environment holds it and as go env reports it. With an error, the
-	// environment's GOFLAGS is still set: it is known without go env.
-	GoCaches(ctx context.Context) (domain.GoCaches, error)
+	// GoSettings is GOCACHE, GOMODCACHE and GOPATH as `go env` reports them,
+	// run with the engine's environment, unchanged, and GOFLAGS in each
+	// place it is set: the environment, and the GOENV file, which a set
+	// environment hides from go env. With an error, the GOFLAGS read before
+	// it are still set: the environment's is known without go env.
+	GoSettings(ctx context.Context) (domain.GoSettings, error)
 	// ProbeWritable creates, with O_EXCL, and removes a file of an
 	// unpredictable name in dir, or in its nearest ancestor that exists,
 	// leaving nothing behind; an error says why it cannot.

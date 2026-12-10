@@ -15,19 +15,20 @@ import (
 // taken from the code under test.
 const fixLine = `export GOCACHE="$TMPDIR/go-cache" GOMODCACHE="$TMPDIR/go-mod" GOPATH="$TMPDIR/go"`
 
-// fakeGoEnv reports the caches it holds, fails the probe with probeErr,
-// and records what it was asked.
+// fakeGoEnv reports the caches and GOFLAGS it holds, with settingsErr,
+// fails the probe with probeErr, and records what it was asked.
 type fakeGoEnv struct {
-	caches    domain.GoCaches
-	cachesErr error
-	probeErr  error
-	asked     int
-	probed    []string
+	caches      domain.GoCaches
+	flags       domain.GoFlags
+	settingsErr error
+	probeErr    error
+	asked       int
+	probed      []string
 }
 
-func (f *fakeGoEnv) GoCaches(context.Context) (domain.GoCaches, error) {
+func (f *fakeGoEnv) GoSettings(context.Context) (domain.GoSettings, error) {
 	f.asked++
-	return f.caches, f.cachesErr
+	return domain.GoSettings{Caches: f.caches, Flags: f.flags}, f.settingsErr
 }
 
 func (f *fakeGoEnv) ProbeWritable(dir string) error {
@@ -39,8 +40,8 @@ func (f *fakeGoEnv) ProbeWritable(dir string) error {
 var sandboxCaches = domain.GoCaches{Build: "/home/u/.cache/go-build", Modules: "/home/u/go/pkg/mod", Path: "/home/u/go"}
 
 // writableGoCache is a check whose build cache can be written.
-func writableGoCache() *GoCache {
-	return NewGoCache(&fakeGoEnv{caches: domain.GoCaches{Build: "/cache/go-build"}})
+func writableGoCache() *GoPreflight {
+	return NewGoPreflight(&fakeGoEnv{caches: domain.GoCaches{Build: "/cache/go-build"}})
 }
 
 // A build cache the go command cannot write blocks the Go tools before any
@@ -50,7 +51,7 @@ func TestBuildBlocksTheGoToolsOnAnUnwritableBuildCache(t *testing.T) {
 	env := &fakeGoEnv{caches: sandboxCaches, probeErr: errors.New("cannot create a file in /home/u: read-only file system")}
 	tools := &fakeBuildTools{}
 	finder := fakeFinder{"services/game/api": "go.mod", "services/chat/api": "go.mod", "web": "tsconfig.json"}
-	findings, err := NewBuild(tools, finder, NewGoCache(env)).Run(t.Context(), port.GateInput{Config: buildConfig(t, false), Changes: domain.ChangeSet{Files: []domain.ChangedFile{
+	findings, err := NewBuild(tools, finder, NewGoPreflight(env)).Run(t.Context(), port.GateInput{Config: buildConfig(t, false), Changes: domain.ChangeSet{Files: []domain.ChangedFile{
 		modified("services/game/api/a.go"), modified("services/chat/api/b.go"), modified("web/src/a.ts"),
 	}}})
 	if err != nil {
@@ -83,7 +84,7 @@ func TestTestsBlocksGoSuitesOnAnUnwritableBuildCache(t *testing.T) {
 		domain.LanguageGo:     fakeAnalyzer{facts: map[string]domain.FileFacts{"logic": logic}},
 		domain.LanguagePython: fakeAnalyzer{facts: map[string]domain.FileFacts{"logic": logic}},
 	}
-	g := NewTests(analyzers, source, runner, fakeFinder{"svc": "go.mod"}, &fakeForeign{}, NewGoCache(env))
+	g := NewTests(analyzers, source, runner, fakeFinder{"svc": "go.mod"}, &fakeForeign{}, NewGoPreflight(env))
 	findings, err := g.Run(t.Context(), port.GateInput{Config: testsConfig(t), Tier: domain.TierFull, Changes: domain.ChangeSet{Files: []domain.ChangedFile{
 		modified("svc/internal/domain/user.go"), modified("svc/internal/domain/user_test.go"), modified("tts/pkg/domain.py"), added("tts/tests/test_domain.py"),
 	}}})
@@ -119,7 +120,7 @@ func TestGoCacheIsCheckedOncePerRunAndOnlyForGoTools(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env := &fakeGoEnv{caches: domain.GoCaches{Build: "/cache"}}
-			runner := runBuildAndTests(t, NewGoCache(env), tt.files)
+			runner := runBuildAndTests(t, NewGoPreflight(env), tt.files)
 			if env.asked != tt.want || len(env.probed) != tt.want {
 				t.Fatalf("go env asked %d times, probed %q; want %d each", env.asked, env.probed, tt.want)
 			}
@@ -132,7 +133,7 @@ func TestGoCacheIsCheckedOncePerRunAndOnlyForGoTools(t *testing.T) {
 
 // runBuildAndTests runs the build and the full-tier tests gates, sharing
 // check, on files, and returns the test runner they used.
-func runBuildAndTests(t *testing.T, check *GoCache, files []domain.ChangedFile) *fakeRunner {
+func runBuildAndTests(t *testing.T, check *GoPreflight, files []domain.ChangedFile) *fakeRunner {
 	t.Helper()
 	finder := fakeFinder{"services/game/api": "go.mod", "services/chat/api": "go.mod", "web": "tsconfig.json"}
 	runner := &fakeRunner{}
@@ -160,7 +161,7 @@ func TestGoCacheBlocksWhenGoEnvFails(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tools := &fakeBuildTools{}
-			findings := runBuildWithCache(t, tools, &fakeGoEnv{cachesErr: tt.err})
+			findings := runBuildWithCache(t, tools, &fakeGoEnv{settingsErr: tt.err})
 			if len(tools.calls) != 0 || len(findings) != 1 || findings[0].Rule != "tool-failed" || !strings.Contains(findings[0].Message, tt.err.Error()) {
 				t.Fatalf("calls %q, findings %+v; want no Go tool and one tool-failed finding with go env's error", tools.calls, findings)
 			}
@@ -177,7 +178,7 @@ func TestGoCacheBlocksWhenGoEnvFails(t *testing.T) {
 func runBuildWithCache(t *testing.T, tools *fakeBuildTools, env *fakeGoEnv) []domain.Finding {
 	t.Helper()
 	finder := fakeFinder{"services/game/api": "go.mod"}
-	findings, err := NewBuild(tools, finder, NewGoCache(env)).Run(t.Context(), port.GateInput{Config: buildConfig(t, false), Changes: domain.ChangeSet{Files: []domain.ChangedFile{modified("services/game/api/a.go")}}})
+	findings, err := NewBuild(tools, finder, NewGoPreflight(env)).Run(t.Context(), port.GateInput{Config: buildConfig(t, false), Changes: domain.ChangeSet{Files: []domain.ChangedFile{modified("services/game/api/a.go")}}})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -251,7 +252,7 @@ func suiteFailure(t *testing.T, runner *fakeRunner) domain.Finding {
 	t.Helper()
 	source := &fakeSource{working: map[string]string{"svc/internal/domain/user.go": "logic"}}
 	analyzers := map[domain.Language]port.Analyzer{domain.LanguageGo: fakeAnalyzer{facts: map[string]domain.FileFacts{"logic": logic}}}
-	g := NewTests(analyzers, source, runner, fakeFinder{"svc": "go.mod"}, &fakeForeign{}, NewGoCache(&fakeGoEnv{caches: sandboxCaches}))
+	g := NewTests(analyzers, source, runner, fakeFinder{"svc": "go.mod"}, &fakeForeign{}, NewGoPreflight(&fakeGoEnv{caches: sandboxCaches}))
 	findings, err := g.Run(t.Context(), port.GateInput{Config: testsConfig(t), Tier: domain.TierFull, Changes: domain.ChangeSet{Files: []domain.ChangedFile{modified("svc/internal/domain/user.go")}}})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -264,30 +265,37 @@ func suiteFailure(t *testing.T, runner *fakeRunner) domain.Finding {
 }
 
 // A GOFLAGS holding a flag off the allowlist stops the run before go vet,
-// gofmt or go test starts, in the environment or the GOENV file, with one
-// goflags finding per gate naming the flag and where it was set; the build
-// cache is not probed. The other languages' tools still run (SR-24).
+// gofmt or go test starts, in the environment, the GOENV file or both, with
+// one goflags finding per gate naming the flag, where it was set and the
+// fix for that place; the build cache is not probed. The other languages'
+// tools still run (SR-24).
 func TestARefusedGOFLAGSRunsNoGoTool(t *testing.T) {
 	tests := []struct {
 		name  string
 		flags domain.GoFlags
-		want  string
+		want  []string
 	}{
-		{"in the environment", domain.GoFlags{Environment: "-toolexec=x", GoEnv: "-toolexec=x"}, `GOFLAGS, set in the environment, holds "-toolexec=x"`},
-		{"in the GOENV file", domain.GoFlags{GoEnv: "-trimpath -run=TestNothing"}, `GOFLAGS, set in the GOENV file (go env -w), holds "-run=TestNothing"`},
+		{"in the environment", domain.GoFlags{Environment: "-toolexec=x"},
+			[]string{`GOFLAGS, set in the environment, holds "-toolexec=x"`, "run: unset GOFLAGS"}},
+		{"in the GOENV file", domain.GoFlags{File: "-trimpath -run=TestNothing"},
+			[]string{`GOFLAGS, set in the GOENV file (go env -w), holds "-run=TestNothing"`, "run: go env -w GOFLAGS='-trimpath'"}},
+		{"in both places", domain.GoFlags{Environment: "-mod=vendor -v", File: "-race"}, []string{
+			`GOFLAGS, set in the environment, holds "-v"`, "run: export GOFLAGS='-mod=vendor'",
+			`GOFLAGS, set in the GOENV file (go env -w), holds "-race"`, "run: go env -u GOFLAGS",
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			env := &fakeGoEnv{caches: domain.GoCaches{Build: "/cache", Flags: tt.flags}}
+			env := &fakeGoEnv{caches: domain.GoCaches{Build: "/cache"}, flags: tt.flags}
 			tools, runner := &fakeBuildTools{}, &fakeRunner{}
-			findings := buildAndTestGoAndTypeScript(t, NewGoCache(env), tools, runner)
+			findings := buildAndTestGoAndTypeScript(t, NewGoPreflight(env), tools, runner)
 			if want := []string{"tsc web"}; !slices.Equal(tools.calls, want) || len(runner.calls) != 0 {
 				t.Fatalf("build tools ran %q, tests %q; want only tsc: no Go tool may run", tools.calls, runner.calls)
 			}
 			if len(env.probed) != 0 {
 				t.Fatalf("probed %q, want nothing: GOFLAGS was refused first", env.probed)
 			}
-			assertGoFlagsFindings(t, findings, tt.want)
+			assertGoFlagsFindings(t, findings, tt.want...)
 		})
 	}
 }
@@ -295,7 +303,7 @@ func TestARefusedGOFLAGSRunsNoGoTool(t *testing.T) {
 // buildAndTestGoAndTypeScript runs the build and the full-tier tests gates,
 // sharing check, on a changed Go file and a changed TypeScript file, and
 // returns their findings but the TypeScript component's missing recipe.
-func buildAndTestGoAndTypeScript(t *testing.T, check *GoCache, tools *fakeBuildTools, runner *fakeRunner) []domain.Finding {
+func buildAndTestGoAndTypeScript(t *testing.T, check *GoPreflight, tools *fakeBuildTools, runner *fakeRunner) []domain.Finding {
 	t.Helper()
 	finder := fakeFinder{"services/game/api": "go.mod", "web": "tsconfig.json"}
 	in := port.GateInput{Config: buildConfig(t, false), Tier: domain.TierFull, Changes: domain.ChangeSet{Files: []domain.ChangedFile{
@@ -313,39 +321,55 @@ func buildAndTestGoAndTypeScript(t *testing.T, check *GoCache, tools *fakeBuildT
 }
 
 // assertGoFlagsFindings fails unless findings are one goflags finding of
-// the build gate and one of the tests gate, each holding want.
-func assertGoFlagsFindings(t *testing.T, findings []domain.Finding, want string) {
+// the build gate and one of the tests gate, each holding every want.
+func assertGoFlagsFindings(t *testing.T, findings []domain.Finding, wants ...string) {
 	t.Helper()
 	if len(findings) != 2 || findings[0].Gate != "build" || findings[1].Gate != "tests" {
 		t.Fatalf("findings = %+v, want one per gate", findings)
 	}
 	for _, f := range findings {
-		if f.Rule != "goflags" || !strings.Contains(f.Message, want) {
-			t.Fatalf("finding %+v, want goflags with %q", f, want)
+		for _, want := range wants {
+			if f.Rule != "goflags" || !strings.Contains(f.Message, want) {
+				t.Fatalf("finding %+v, want goflags with %q", f, want)
+			}
+		}
+	}
+}
+
+// assertHolds fails unless text holds each of wants.
+func assertHolds(t *testing.T, text string, wants ...string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(text, want) {
+			t.Errorf("%q does not hold %q", text, want)
 		}
 	}
 }
 
 // GOFLAGS is checked even when go env failed, since the environment's
 // value is known without it: a GOFLAGS of go env's own flags (-changed,
-// -u, -w) makes it fail, and the finding names the flag, not only go env's
-// error. A GOFLAGS on the allowlist leaves go env's error the finding.
+// -u, -w) makes it fail, and the finding names the flag and keeps go env's
+// error, which may be the GOENV file's GOFLAGS that could not be read. A
+// GOFLAGS on the allowlist leaves go env's error the finding.
 func TestGOFLAGSIsCheckedWhenGoEnvFails(t *testing.T) {
+	const goEnvErr = "exit status 1 go: cannot use -json with -w"
 	tests := []struct {
-		name, environment, wantRule, want string
+		name, environment, wantRule string
+		want                        []string
 	}{
-		{"-w", "-w", "goflags", `holds "-w"`},
-		{"-changed", "-trimpath -changed", "goflags", `holds "-changed"`},
-		{"allowed", "-trimpath", "tool-failed", "go: cannot use -json with -w"},
+		{"-w", "-w", "goflags", []string{`holds "-w"`, "run: unset GOFLAGS; go env failed as well: " + goEnvErr}},
+		{"-changed", "-trimpath -changed", "goflags", []string{`holds "-changed"`, "go env failed as well: " + goEnvErr}},
+		{"allowed", "-trimpath", "tool-failed", []string{"go env, asked where the build cache is: " + goEnvErr}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tools := &fakeBuildTools{}
-			env := &fakeGoEnv{caches: domain.GoCaches{Flags: domain.GoFlags{Environment: tt.environment}}, cachesErr: errors.New("exit status 1 go: cannot use -json with -w")}
+			env := &fakeGoEnv{flags: domain.GoFlags{Environment: tt.environment}, settingsErr: errors.New(goEnvErr)}
 			findings := runBuildWithCache(t, tools, env)
-			if len(tools.calls) != 0 || len(findings) != 1 || findings[0].Rule != tt.wantRule || !strings.Contains(findings[0].Message, tt.want) {
-				t.Fatalf("calls %q, findings %+v; want no Go tool and one %s finding with %q", tools.calls, findings, tt.wantRule, tt.want)
+			if len(tools.calls) != 0 || len(findings) != 1 || findings[0].Rule != tt.wantRule {
+				t.Fatalf("calls %q, findings %+v; want no Go tool and one %s finding", tools.calls, findings, tt.wantRule)
 			}
+			assertHolds(t, findings[0].Message, tt.want...)
 		})
 	}
 }

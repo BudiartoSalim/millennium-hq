@@ -263,10 +263,13 @@ test flags included, so it could choose which tests run (`-run`, `-skip`,
 `-exec`, `-overlay`, `-modfile`), or stamp version-control information
 (`-buildvcs`), which runs git in the repository without the protections the
 engine gives its own git calls. So before the first Go tool of a run, the
-engine reads `GOFLAGS` from its environment and from `go env -json GOFLAGS`
-(which reports the GOENV file's value, `go env -w`, when the environment
-sets none) in the same `go env` call that finds the build cache, and
-allows only these flags:
+engine reads `GOFLAGS` in both places it can be set: its environment, and
+the GOENV file (`go env -w`), which `go env -json GOFLAGS` reports in the
+same `go env` call that finds the build cache. While the environment sets
+`GOFLAGS`, go env reports that value instead, and the file's would apply
+as soon as you unset it, so the engine reads the file's with a second
+`go env -json GOFLAGS`, run with `GOFLAGS` empty. Both places may hold only
+these flags:
 
 | Flag | Values |
 |---|---|
@@ -283,15 +286,17 @@ before any Go tool runs: every other test flag (`-run`, `-v`, `-race`, ...),
 `-gcflags`, `-o`, go env's own `-u`, `-w` and `-changed`, an unknown flag,
 a word that does not start with `-`, and any quote. `GOFLAGS` is split as
 the go command splits it, at spaces, tabs and line ends only. The finding
-names each refused flag (escaped), where it was set (the environment, or
-the GOENV file) and the line that keeps the allowed rest: `unset GOFLAGS`
-or `GOFLAGS='<kept>'`, `go env -u GOFLAGS` or
-`go env -w 'GOFLAGS=<kept>'`. The engine always passes `-json` to `go env`,
-which makes the go command refuse `-u` and `-w`, so no `GOFLAGS` can make it
-change the GOENV file; a `GOFLAGS` that makes `go env` fail is still named
-when it is the environment's, and otherwise go env's error is the
-`tool-failed` finding. The `deps` gate still reports `-mod=mod` and
-`-insecure` as `integrity-weakened`.
+names each refused flag (escaped) and where it was set, and when both
+places hold one it names both, each with its own fix. A fix is the last
+thing in its part of the message, a command a POSIX shell runs as pasted,
+which keeps the allowed rest: for the environment `unset GOFLAGS` or
+`export GOFLAGS='<kept>'`, for the GOENV file `go env -u GOFLAGS` or
+`go env -w GOFLAGS='<kept>'`. The engine always passes `-json` to
+`go env`, which makes the go command refuse `-u` and `-w`, so no `GOFLAGS`
+can make it change the GOENV file. A `GOFLAGS` that makes `go env` fail is
+still named when it is the environment's, with go env's error added;
+otherwise go env's error is the `tool-failed` finding. The `deps` gate
+still reports `-mod=mod` and `-insecure` as `integrity-weakened`.
 
 ## `tests`
 

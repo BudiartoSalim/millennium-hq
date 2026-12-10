@@ -2,13 +2,13 @@
 // reader the engine has, and probes whether a directory can be written. It
 // reads the engine's environment and never changes it: the go command runs
 // with exactly the variables the user set, so a `go env -w` setting in the
-// GOENV file counts as well.
+// GOENV file counts as well. The one exception reads that file's GOFLAGS,
+// which a set GOFLAGS variable hides: that go env runs with GOFLAGS unset.
+// Its subpackage fakego lets the tests stand a test binary in for go.
 package goenv
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,22 +34,40 @@ type Environment struct {
 // New returns the environment of the go command run in root.
 func New(root string) *Environment { return &Environment{root: root} }
 
-// GoCaches is GOCACHE, GOMODCACHE and GOPATH as `go env` reports them, with
-// GOFLAGS as the environment holds it and as `go env` reports it, from one
-// go env call in the repository. With an error, the environment's GOFLAGS
-// is still set.
-func (e *Environment) GoCaches(ctx context.Context) (domain.GoCaches, error) {
-	environment := os.Getenv("GOFLAGS")
+// GoSettings is GOCACHE, GOMODCACHE and GOPATH as `go env` reports them in
+// the repository, and GOFLAGS in each place it is set. go env reports only
+// the GOFLAGS the go command uses, the environment's when it is set, so the
+// GOENV file's is then read by a second go env, run with GOFLAGS unset.
+// With an error, the GOFLAGS read before it are still set: a GOFLAGS that
+// made go env fail (-changed, -u or -w) is named, not only its error.
+func (e *Environment) GoSettings(ctx context.Context) (domain.GoSettings, error) {
+	flags := domain.GoFlags{Environment: os.Getenv("GOFLAGS")}
+	if flags.Environment != "" {
+		file, err := read(ctx, e.root, withGoFlagsUnset(), "GOFLAGS")
+		if err != nil {
+			return domain.GoSettings{Flags: flags}, fmt.Errorf("asked for the GOENV file's GOFLAGS, with the environment's unset: %w", err)
+		}
+		flags.File = file["GOFLAGS"]
+	}
 	env, err := Read(ctx, e.root, "GOCACHE", "GOMODCACHE", "GOPATH", "GOFLAGS")
 	if err != nil {
-		// The environment's GOFLAGS is known without go env: a GOFLAGS that
-		// made go env fail (-changed, -u or -w) is named, not only its error.
-		return domain.GoCaches{Flags: domain.GoFlags{Environment: environment}}, err
+		return domain.GoSettings{Flags: flags}, err
 	}
-	return domain.GoCaches{
-		Build: env["GOCACHE"], Modules: env["GOMODCACHE"], Path: env["GOPATH"],
-		Flags: domain.GoFlags{Environment: environment, GoEnv: env["GOFLAGS"]},
+	if flags.Environment == "" {
+		flags.File = env["GOFLAGS"]
+	}
+	return domain.GoSettings{
+		Caches: domain.GoCaches{Build: env["GOCACHE"], Modules: env["GOMODCACHE"], Path: env["GOPATH"]},
+		Flags:  flags,
 	}, nil
+}
+
+// withGoFlagsUnset is the engine's environment with GOFLAGS empty, which
+// the go command reads as unset, falling back to the GOENV file. exec uses
+// the last of duplicate names (on Windows, compared without case), so the
+// empty one added last wins over the engine's.
+func withGoFlagsUnset() []string {
+	return append(os.Environ(), "GOFLAGS=")
 }
 
 // Read runs `go env -json` for names in dir, with the engine's environment,
@@ -61,8 +79,13 @@ func (e *Environment) GoCaches(ctx context.Context) (domain.GoCaches, error) {
 // default: a name missing from its output is an error, not an empty
 // setting. Output past maxOutput is an error, never a truncated parse.
 func Read(ctx context.Context, dir string, names ...string) (map[string]string, error) {
+	return read(ctx, dir, nil, names...)
+}
+
+// read is Read with environ as go env's environment, nil for the engine's.
+func read(ctx context.Context, dir string, environ []string, names ...string) (map[string]string, error) {
 	cmd := exec.CommandContext(ctx, "go", append([]string{"env", "-json"}, names...)...)
-	cmd.Dir = dir
+	cmd.Dir, cmd.Env = dir, environ
 	stdout := boundedio.New(maxOutput, boundedio.Refuse)
 	stderr := boundedio.New(maxOutput, boundedio.KeepHead)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
@@ -87,11 +110,12 @@ func Read(ctx context.Context, dir string, names ...string) (map[string]string, 
 }
 
 // ProbeWritable decides whether dir can be written by writing it: it
-// creates a file with O_EXCL, under a name no one can guess, in dir or, as
-// the go command creates the directories it needs, in dir's nearest
-// ancestor that exists, and removes it. Mode bits cannot decide it: a
-// sandbox policy (macOS's Seatbelt) can deny a write that they allow, and
-// a drvfs mount shows every file as writable.
+// creates a file with os.CreateTemp (O_EXCL, a random name, a fresh one
+// while a name exists), in dir or, as the go command creates the
+// directories it needs, in dir's nearest ancestor that exists, and removes
+// it. Mode bits cannot decide it: a sandbox policy (macOS's Seatbelt) can
+// deny a write that they allow, and a drvfs mount shows every file as
+// writable.
 func (e *Environment) ProbeWritable(dir string) error {
 	if !filepath.IsAbs(dir) {
 		return errors.New("it is not an absolute path")
@@ -100,11 +124,11 @@ func (e *Environment) ProbeWritable(dir string) error {
 	if err != nil {
 		return err
 	}
-	name := filepath.Join(existing, ".millennium-probe-"+randomName())
-	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := os.CreateTemp(existing, ".millennium-probe-*")
 	if err != nil {
 		return fmt.Errorf("cannot create a file in %s: %w", existing, err)
 	}
+	name := f.Name()
 	closeErr := f.Close()
 	if err := os.Remove(name); err != nil {
 		return fmt.Errorf("created %s to test it, but cannot remove it: %w", name, err)
@@ -134,14 +158,4 @@ func nearestExisting(dir string) (string, error) {
 		}
 		dir = parent
 	}
-}
-
-// randomName is 128 random bits, in hex: a name no other process can
-// predict and plant first.
-func randomName() string {
-	b := make([]byte, 16)
-	// crypto/rand.Read never returns an error; it crashes the program
-	// instead, since Go 1.24.
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
 }
