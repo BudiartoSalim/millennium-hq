@@ -19,7 +19,8 @@ code-qc/                      millennium-code-qc, the code quality engine; Go st
     port/                     interfaces the core needs
     gate/                     the checks (toolchain, structure, shell, hygiene, build, tests, deps); each reports findings
     usecase/                  load config, run gates, audit, explain, guard, stop, scope, apply, discover
-  internal/infrastructure/    analysiscache, approvals, buildtools, configfile, gitrepo, goanalyzer,
+  internal/infrastructure/    analysiscache, approvals, boundedio (bounded output buffers),
+                              buildtools, configfile, gitrepo, goanalyzer,
                               goenv (where go's caches are, and whether they are writable),
                               helperanalyzer (TypeScript and Python helpers, embedded), manifests,
                               packs (convention packs: the built-in ones embedded, the project's
@@ -34,6 +35,9 @@ pi/                           the pi extension: pi events -> the engine's hook p
 evals/                        the eval harness: role cases and the end-to-end pilot fixture;
                               TypeScript, Node standard library only (docs/evals.md). Its
                               tests run in verify.sh, offline
+tests/acceptance/             black-box acceptance tests written from specs: Node standard library
+                              and bash, run with bash tests/acceptance/run.sh against an engine
+                              built from the checkout (not part of verify.sh)
 package.json, .npmrc          this repository as a pi package: a manifest only, never
                               dependencies or scripts (pi runs npm install in the clone)
 plugin/                       what users install

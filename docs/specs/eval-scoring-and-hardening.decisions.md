@@ -18,6 +18,7 @@ Finding ids without a definition here (EV-n, R2-*, SEC-n, F10-3, L-1, P1-3,
 
 | U-7 | The threat model's open questions Q1 to Q5 and Q7, settled by the lead under the user's instruction of 2026-12-10 to revise the spec after the threat model and start; the user can overrule any. Q1: a nested repository inside a component or a built module still blocks (SR-20); others are left out and named, since the non-goals forbid loosening a gate. Q2: AC-9 also takes alias injection, `--template`/`GIT_TEMPLATE_DIR`, `sparse-checkout` and `maintenance` (SR-15, SR-16); branch, push and submodule upstream settings stay documented residuals. Q3: the GOFLAGS allowlist adds `-count`, `-p`, `-a`, `-timeout`; `-race` and `-v` stay refused. Q4: on Windows the state-folder fallback blocks with the `MILLENNIUM_STATE_DIR` message instead of an advapi32 owner and DACL check (the fallback is rare: Claude Code sets `CLAUDE_PLUGIN_DATA`, pi `MILLENNIUM_STATE_DIR`). Q5: test reports move under a private base (SR-30) and the same-user residual is documented (SR-32). Q7: agents take counts from `--rescore` output, not reply text. | 2026-12-10 |
 | U-8 | Pending the user: T34 (pre-existing, high). Recommendation: defer to the design backlog with a follow-up, since every fix (verify `node_modules/typescript` against `package-lock.json`, a bundled parser, or running the helper sandboxed) needs design. | 2026-12-10 |
+| U-9 | Pending the user: IF-1 (pre-existing, fail-open; Go code in a component below its `go.mod` is never built or tested). Recommendation: fix in this change, failing closed as TypeScript's `tsconfig-missing` does: a Go file whose module lies above its component blocks with a finding saying to make the component's path the module's folder (or one above it). The alternative, building the module found above the component, changes which code a component's gates cover and needs design. | 2026-12-10 |
 
 ## Evidence
 
@@ -179,6 +180,30 @@ Finding ids without a definition here (EV-n, R2-*, SEC-n, F10-3, L-1, P1-3,
   outside: AC-6 (keepalive), AC-7's real run, AC-17/SR-34 behaviour (a pi
   session), AC-18; unit-level only: SR-27's other-owner case, SR-28,
   SR-29 on drvfs, SR-11's Windows rules, the Python half of AC-14.
+
+- **E-13, P4's implementation choices**, accepted by the lead: a nested
+  repository blocks when it overlaps a component (inside it, at its root,
+  or holding it, since then it hides the component's files from git);
+  config `exclude` patterns do not exempt one; the block is a use-case error
+  (exit 2), not a gate rule; gitlinks are left out of every gate, wherever
+  they are; `scope` checks left-out paths against `--allow` and the
+  protected paths, or it would have let an out-of-scope gitlink through;
+  the `.gitignore` matcher applies to every line `config apply` adds, and
+  any negation it cannot rule out counts as re-including (the cost is a
+  duplicate line, never an unignored folder). P4 assumed every Go module or
+  TypeScript project the gates build lies inside a component, since both are
+  found with `NearestUp` bounded by the component's root; IF-1 shows the
+  gap that leaves.
+- **IF-1, integration finding: Go code below its module is never built or
+  tested (pre-existing, fail-open).** Found by the acceptance test "AC-10
+  SR-20: a nested repository inside a Go module the gates build still
+  blocks". A Go component at `svc/pkg` with its only `go.mod` at `svc/`:
+  the structure gate's analyzer finds the module and passes, but the build
+  and tests gates look for `go.mod` only up to the component's root
+  (`build.go` `addToPlan`, `suites.go`), find none, and skip the file
+  silently. A compile error there passes both tiers, at da223f1 as at
+  6f69743 (probe: `$TMPDIR/probe/below-module.mjs`). A component at `svc`
+  blocks as expected. Decision pending the user (U-9).
 
 ## Rejected options
 
