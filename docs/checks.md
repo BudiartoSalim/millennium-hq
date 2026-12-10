@@ -119,6 +119,20 @@ by `audit`. The layers and their rules come from the convention: see
 | `analysis-unavailable` | A component lists a language whose code checks this engine version does not have. | None: the code cannot pass until an analyzer for it ships. |
 | `convention-unavailable` | A component's convention has no pack (only possible when the config was not loaded through the engine), or its pack governs the component's language but has no layer paths for it. | Add the language's paths to the pack, or remove the language from the pack's `languages`. |
 
+TypeScript is read with the project's own `typescript` package, which the
+engine loads only from a `node_modules` folder inside the repository: it
+looks for `node_modules/typescript` in the folder of the file's nearest
+`package.json` and in each folder above it up to the repository root, and
+nowhere else. A `node_modules` folder above the repository, `NODE_PATH` and
+Node's global folders (`~/.node_modules`, `~/.node_libraries`,
+`<prefix>/lib/node`) are never searched: the engine runs from hooks, and a
+`typescript` anyone could put there would run with your rights. A
+`node_modules` inside the repository that links elsewhere (pnpm's layout)
+counts, since where it stands is judged before the link is followed. When
+none is found, `analysis-failed` says `the typescript package cannot be
+loaded for <file>`, lists each folder it searched, and asks you to install
+the project's dependencies (`npm ci`) inside the repository.
+
 ## `shell`
 
 Runs on every changed script of a component that lists `shell`.
@@ -145,6 +159,9 @@ linted as bash.
 ## `hygiene`
 
 Runs on the lines a change touched (every line, for a new file or an audit).
+A changed gitlink is a submodule's commit, not a file, and is left out
+rather than reported as `scan-failed` (see
+[Nested repositories and gitlinks](#nested-repositories-and-gitlinks)).
 
 | Rule | Fires when | Fix |
 |---|---|---|
@@ -190,7 +207,9 @@ Runs each language's own tools on the modules and projects a change touches.
 | `goflags` | `GOFLAGS` holds a flag off the allowlist, so no Go tool ran (see [GOFLAGS](#goflags)). | Run the line the message gives: it keeps the allowed flags and drops the rest. |
 
 TypeScript is checked with the project's own compiler from its `node_modules`,
-or a parent's in a workspace that hoists it. `go vet` runs as
+or a parent's in a workspace that hoists it (the code checks load its
+`typescript` package only from inside the repository: see
+[`structure`](#problems-that-block-because-a-check-cannot-run)). `go vet` runs as
 `go vet -mod=readonly -json=false -n=false -fix=false ./...`. A flag on the
 command line wins over `GOFLAGS`, so whatever your `GOFLAGS` says, `go vet`
 cannot change `go.mod`, and it prints its issues as lines the engine reads
@@ -441,8 +460,9 @@ reason rather than being checked half-way.
   exclude the paths of filtered files in the config if they are not code.
 - **Nested repositories are not entered.** Changes inside a submodule's or
   nested repository's working tree are not part of the change (git would
-  have to run `git status` in it, with that repository's own config); a
-  change of the commit it points at still is.
+  have to run `git status` in it, with that repository's own config). See
+  [Nested repositories and gitlinks](#nested-repositories-and-gitlinks)
+  for what the gates do with them.
 - **Nothing is fetched.** A partial clone fetches missing objects from its
   remote on demand, which runs the programs the remote's config names
   (`remote.<name>.uploadpack`, `core.sshCommand`, credential helpers), and
@@ -509,6 +529,37 @@ What blocks, and what to do:
 | `list the filter drivers in git's config` | `git config` failed, for example on a config file it cannot parse. | Fix what git reports after it. |
 | `GIT_CONFIG_COUNT is "x", which is not a count` | The environment holds a `GIT_CONFIG_COUNT` the engine cannot number its own settings after. | Fix or unset it. |
 | `cannot use bare repository` | The directory is a bare repository, or inside one. | Run the engine in a working tree. |
+
+### Nested repositories and gitlinks
+
+Two kinds of directory hold no file of the repository for a gate to read,
+and `gate` and `audit` leave them out and name each on every report, text
+(`left out: "<path>", <why>`, the path quoted so a name holding a newline
+or an escape sequence prints escaped) and JSON (`leftOut`, see
+[the CLI](cli.md#json-reports)):
+
+- **An untracked nested repository**: a directory, not ignored, that holds
+  a repository of its own (a `.git` directory, or a `.git` file pointing
+  at one), such as a clone of another project dropped into the working
+  tree. Git lists it as the directory with a trailing `/` and none of its
+  files. The engine looks at the directory and its `.git` without
+  following a link and opens neither; it runs no git in the nested
+  repository, so nothing of it is read or run. It is left out only when it
+  lies outside every component: inside a component's directory, at its
+  root, or holding one, every Go module and TypeScript project the gates
+  build there would read its files while no gate checks them, so the run
+  blocks with `nested repository where a component's files are`, naming
+  each and its component. Move it out of the component, or add it to
+  `.gitignore`. Anything else git lists with a trailing `/` blocks too: a
+  symbolic link, a `.git` that is a link, a named pipe or anything but a
+  directory or a regular file, or a directory without `.git` (remove it or
+  ignore it).
+- **A gitlink**: a submodule's entry, the commit of another repository
+  that the index records. One the change moves or adds is left out of
+  every gate when git gives its new side the gitlink mode (160000) and it
+  is a directory on disk; the commits it points at are not checked (a
+  dependency check of their code is a known gap). A gitlink replaced by a
+  file, or anything else in its place, is checked like any changed file.
 
 ## Gate failures
 

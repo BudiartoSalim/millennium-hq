@@ -116,6 +116,15 @@ func (p Pattern) Covers(target string) bool {
 	return false
 }
 
+// Overlaps reports whether a directory the prefix pattern matches could be
+// dir, lie inside it or contain it: the pattern's segments and dir's agree
+// as far as both go. The root pattern overlaps every directory.
+func (p Pattern) Overlaps(dir string) bool {
+	segments := splitPath(dir)
+	n := min(len(p.segments), len(segments))
+	return matchSegments(p.segments[:n], segments[:n])
+}
+
 // Matches reports whether the pattern matches target as a whole: unlike
 // Covers, a directory whose name happens to match covers nothing inside it,
 // so "**/*_test.go" cannot be stretched over "x_test.go/impl.go". A trailing

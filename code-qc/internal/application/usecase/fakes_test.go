@@ -19,6 +19,8 @@ type fakeRepo struct {
 	changesErr error
 	files      []string
 	filesErr   error
+	// leftOut is what both Changes and Files list apart.
+	leftOut    []domain.LeftOut
 	tracked    bool
 	trackedErr error
 	gotBase    string
@@ -26,10 +28,12 @@ type fakeRepo struct {
 
 func (f *fakeRepo) Changes(_ context.Context, base string) (domain.ChangeSet, error) {
 	f.gotBase = base
-	return domain.ChangeSet{Base: "base-tree", Files: f.changes}, f.changesErr
+	return domain.ChangeSet{Base: "base-tree", Files: f.changes, LeftOut: f.leftOut}, f.changesErr
 }
 
-func (f *fakeRepo) Files(context.Context) ([]string, error) { return f.files, f.filesErr }
+func (f *fakeRepo) Files(context.Context) (domain.WorkingFiles, error) {
+	return domain.WorkingFiles{Paths: f.files, LeftOut: f.leftOut}, f.filesErr
+}
 
 func (f *fakeRepo) Tracked(context.Context, string, string) (bool, error) {
 	return f.tracked, f.trackedErr

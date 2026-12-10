@@ -64,17 +64,19 @@ func untrackedKept(p string, state entryState) bool {
 	return state == entryAnalysable || (state == entryEmpty && !sandboxPlaceholder(p))
 }
 
-// untracked lists the non-ignored untracked files, settled.
-func (r *Repository) untracked(ctx context.Context) ([]domain.ChangedFile, error) {
-	paths, err := r.listPaths(ctx, "--others", "--exclude-standard")
+// untracked lists the non-ignored untracked files, settled, and the
+// nested repositories git lists in place of their files.
+func (r *Repository) untracked(ctx context.Context) ([]domain.ChangedFile, []domain.LeftOut, error) {
+	paths, nested, err := r.listOthers(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	added := make([]domain.ChangedFile, len(paths))
 	for i, p := range paths {
 		added[i] = domain.ChangedFile{Path: p, Kind: domain.ChangeAdded}
 	}
-	return r.settle(added, listedUntracked)
+	added, err = r.settle(added, listedUntracked)
+	return added, nested, err
 }
 
 // sandboxProtectedNames are the paths outside .claude that Claude Code's

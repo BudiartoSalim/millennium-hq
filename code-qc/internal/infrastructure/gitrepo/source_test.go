@@ -27,8 +27,8 @@ func TestFilesListsTrackedAndUntrackedButNotIgnoredOrDeleted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Files: %v", err)
 	}
-	if want := []string{".gitignore", "kept.go", "new/file.ts"}; !slices.Equal(files, want) {
-		t.Fatalf("files = %q, want %q", files, want)
+	if want := []string{".gitignore", "kept.go", "new/file.ts"}; !slices.Equal(files.Paths, want) || files.LeftOut != nil {
+		t.Fatalf("files = %+v, want paths %q and nothing left out", files, want)
 	}
 }
 

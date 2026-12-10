@@ -632,7 +632,14 @@ additions, not rewrites:
   the engine (`go/ast`); TypeScript and Python by two small helpers of ours (a
   JS file using the project's own `typescript`, a stdlib Python script using
   `ast`), run with the project's runtime, because a correct TS or Python parser
-  in Go would be a large source of bugs. A new language is a new analyzer
+  in Go would be a large source of bugs. The JS helper loads `typescript` by
+  absolute path from the first `node_modules/typescript` in the folders from
+  the file's project up to the repository root, judged by name so a linked
+  `node_modules` (pnpm) counts; it never requires a bare `typescript`, whose
+  resolution goes on above the repository, to `NODE_PATH` and Node's global
+  folders, where anyone could plant one that runs from the hooks (L-2,
+  AC-16 of `docs/specs/eval-scoring-and-hardening.md`). The repository's own
+  `node_modules` stays agent-writable (T34, a design backlog item). A new language is a new analyzer
   producing the same facts.
 - **Convention packs** are rules over those facts, written as data, with a
   guide for the agents. A project adds its own without an engine release
@@ -646,7 +653,7 @@ Every change (hooks and the lead's runs):
 | Check | How |
 |---|---|
 | Config validation | Strict JSON: unknown fields, duplicate keys, trailing data, symlinks and oversized files are errors |
-| Change detection | git, NUL-separated output, special files skipped, the sandbox's placeholders left out (below), any other listed path that is gone or cannot be inspected blocking, git's calls hardened (fsmonitor disabled, locations pinned, filter drivers neutralised, nested repositories not entered, no fetch, no bare discovery; see the enforcement model's git rule) |
+| Change detection | git, NUL-separated output, special files skipped, the sandbox's placeholders left out (below), any other listed path that is gone or cannot be inspected blocking, git's calls hardened (fsmonitor disabled, locations pinned, filter drivers neutralised, nested repositories not entered, no fetch, no bare discovery; see the enforcement model's git rule); changed gitlinks (new-side mode 160000 in `git diff --raw`, a directory by `Lstat`) and untracked nested repositories (listed by `git ls-files --others` with a trailing `/`, a directory by `Lstat` whose `.git` is a directory or a regular file, neither followed nor opened) are left out and named on every report, while a nested repository a component's root overlaps, and any other entry listed with a trailing `/`, blocks (R2-QT-3, R2-QT-4, U-7: no gate is loosened for code the gates build) |
 | Toolchain | Required tools present; a missing one blocks |
 | Format and types | `gofmt`, `go vet`, `tsc --noEmit`, optional mypy, run with the project's own tools |
 | Config integrity | tsconfig (comments and `extends` chains included) and lint thresholds not weakened |

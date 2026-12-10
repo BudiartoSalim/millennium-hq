@@ -84,11 +84,14 @@ type ProjectWriter interface {
 type Repository interface {
 	// Changes lists files that differ between base and the working tree,
 	// untracked files included, with the resolved base revision. An empty
-	// base means HEAD.
+	// base means HEAD. A changed gitlink and an untracked nested repository
+	// are not files: they are listed in LeftOut, and an entry that only
+	// looks like one blocks.
 	Changes(ctx context.Context, base string) (domain.ChangeSet, error)
 	// Files lists every file in the working tree that is tracked or not
-	// ignored.
-	Files(ctx context.Context) ([]string, error)
+	// ignored, with its gitlinks and untracked nested repositories in
+	// LeftOut.
+	Files(ctx context.Context) (domain.WorkingFiles, error)
 	// Tracked reports whether path exists in revision rev. A repository
 	// without commits tracks nothing.
 	Tracked(ctx context.Context, rev, path string) (bool, error)

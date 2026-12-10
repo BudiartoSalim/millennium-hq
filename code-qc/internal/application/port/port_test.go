@@ -72,7 +72,9 @@ func (repository) Changes(context.Context, string) (domain.ChangeSet, error) {
 	return domain.ChangeSet{}, nil
 }
 
-func (repository) Files(context.Context) ([]string, error) { return nil, nil }
+func (repository) Files(context.Context) (domain.WorkingFiles, error) {
+	return domain.WorkingFiles{}, nil
+}
 
 func (repository) Tracked(context.Context, string, string) (bool, error) { return false, nil }
 

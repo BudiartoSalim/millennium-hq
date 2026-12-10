@@ -389,6 +389,42 @@ func TestDisabledChecksAreAlwaysShown(t *testing.T) {
 	}
 }
 
+// AC-10, AC-11, SR-21: every report names each nested repository and
+// gitlink left out, with why, passing or blocked; a name holding a
+// newline or an escape sequence is quoted, so it cannot forge a line.
+func TestLeftOutIsAlwaysShown(t *testing.T) {
+	leftOut := []domain.LeftOut{
+		{Path: "a\nb\x1b[31mc", Reason: domain.LeftOutNestedRepository},
+		{Path: "sub", Reason: domain.LeftOutGitlink},
+	}
+	want := []string{
+		`  left out: "a\nb\x1b[31mc", a nested repository outside every component: git lists none of its files, so no gate reads them` + "\n",
+		`  left out: "sub", a gitlink: its files are the submodule's own repository's, so no gate reads them` + "\n",
+	}
+	blocked := domain.Report{Enabled: true, Results: []domain.GateResult{{Gate: "g", Findings: []domain.Finding{{Gate: "g", Rule: "r", Message: "m"}}}}}
+	pass := passing
+	for _, report := range []domain.Report{pass, blocked} {
+		report.LeftOut = leftOut
+		h := &harness{gates: &fakeGates{report: report}}
+		h.run(t, "gate")
+		assertContainsAll(t, h.stderr.String(), want)
+		if strings.Contains(h.stderr.String(), "\x1b") || strings.Count(h.stderr.String(), "\n") != strings.Count(h.stderr.String(), "\n  ")+1 {
+			t.Fatalf("a left-out name was printed raw: %q", h.stderr.String())
+		}
+		h = &harness{gates: &fakeGates{report: report}}
+		h.run(t, "gate", "--format", "json")
+		var out jsonReport
+		if err := json.Unmarshal(h.stdout.Bytes(), &out); err != nil || !slices.Equal(out.LeftOut, []jsonLeftOut{{Path: "a\nb\x1b[31mc", Reason: "nested-repository"}, {Path: "sub", Reason: "gitlink"}}) {
+			t.Fatalf("json left out = %+v, %v", out.LeftOut, err)
+		}
+	}
+	plain := &harness{gates: &fakeGates{report: passing}}
+	plain.run(t, "gate", "--format", "json")
+	if strings.Contains(plain.stdout.String(), "leftOut") || strings.Contains(plain.stderr.String(), "left out") {
+		t.Fatalf("a report with nothing left out names something: %s", plain.stdout.String())
+	}
+}
+
 func TestDisabledPathsAreShown(t *testing.T) {
 	pattern, err := domain.ParsePattern("tests/**", domain.RecursivePattern)
 	if err != nil {

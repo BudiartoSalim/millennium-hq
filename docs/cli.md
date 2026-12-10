@@ -47,6 +47,13 @@ path with one of those names (shell profiles, `.gitconfig`, `.gitmodules`,
 inside a `.claude` directory, is left out when it is empty or already gone. Any other path that git lists but that
 is gone when the engine looks blocks the gate; run it again.
 
+A changed gitlink (a submodule's commit) and an untracked nested repository
+outside every component hold no file of the repository: they are left out,
+and every report names each (`left out: "<path>", <why>`). A nested
+repository inside a component blocks; see
+[Nested repositories and gitlinks](checks.md#nested-repositories-and-gitlinks).
+`audit` treats them the same way.
+
 | Flag | Default | Meaning |
 |---|---|---|
 | `--base REV` | `HEAD` | Compare against REV instead, for example `--base main` to check a whole branch. An empty value (`--base ""`, from an unset variable, say) is refused rather than read as `HEAD`. |
@@ -127,7 +134,9 @@ counts and the draft (`proposal`) as JSON.
 
 Checks that a branch stays inside its work package. The tech lead runs it in
 an engineer's worktree before merging, so it holds however the files were
-written.
+written. A gitlink the branch changes and an untracked nested repository
+are changed paths too, though no gate reads them: each must be inside the
+package's paths, and one at a protected path is flagged.
 
 | Flag | Meaning |
 |---|---|
@@ -252,5 +261,7 @@ With `--format json`, `gate` and `audit` write one JSON object to stdout:
 carries an `error` message instead of findings. `disabled` lists the checks
 the config switched off, each with its `reason`, its `paths` when it is
 limited to some, and the number of findings it `suppressed`. `proposed` is `true` when the run used a proposal's config
-(`--proposal`) rather than the applied one. `file` and `line` are left out
-when a finding is not about one place.
+(`--proposal`) rather than the applied one. `leftOut` lists the nested
+repositories and gitlinks no gate read, each with its `path` and its
+`reason` (`nested-repository` or `gitlink`), and is absent when there are
+none. `file` and `line` are left out when a finding is not about one place.

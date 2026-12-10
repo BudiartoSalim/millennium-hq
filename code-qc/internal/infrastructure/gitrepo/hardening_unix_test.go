@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -170,7 +171,7 @@ func TestDiffsBlockOnAnUnreadableFilterListing(t *testing.T) {
 
 // SR-23: a nested repository's own config is not read: git starts no
 // `git status` in it, so its filters cannot run; a change of the commit it
-// is at still shows.
+// is at still shows, as a gitlink left out (AC-11).
 func TestDiffsRunNothingInANestedRepository(t *testing.T) {
 	dir := newRepo(t)
 	m := newMarkers(t)
@@ -189,7 +190,10 @@ func TestDiffsRunNothingInANestedRepository(t *testing.T) {
 
 	gitT(t, inner, "config", "--unset", "filter.nested.clean")
 	gitT(t, inner, "commit", "-q", "--allow-empty", "-m", "moved")
-	assertChanges(t, changes(t, repo, ""), domain.ChangedFile{Path: "sub", Kind: domain.ChangeModified})
+	set, err := repo.Changes(t.Context(), "")
+	if err != nil || len(set.Files) != 0 || !slices.Equal(set.LeftOut, []domain.LeftOut{{Path: "sub", Reason: domain.LeftOutGitlink}}) {
+		t.Fatalf("Changes = %+v, %v; want only the gitlink sub, left out", set, err)
+	}
 }
 
 // SR-24: no git call can use a transport, so none fetches, whatever makes

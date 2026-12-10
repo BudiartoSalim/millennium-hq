@@ -99,38 +99,44 @@ func (r *Repository) Root() string { return r.root }
 // Changes lists files that differ between base and the working tree, staged,
 // unstaged and untracked alike, sorted by path, with the tree they were
 // compared against. An empty base means HEAD, or the empty tree in a
-// repository without commits.
+// repository without commits. Changed gitlinks and untracked nested
+// repositories are not files: they are listed apart, in LeftOut.
 func (r *Repository) Changes(ctx context.Context, base string) (domain.ChangeSet, error) {
 	tree, err := r.baseTree(ctx, base)
 	if err != nil {
 		return domain.ChangeSet{}, err
 	}
-	files, err := r.changedFiles(ctx, base, tree)
+	files, gitlinks, err := r.changedFiles(ctx, base, tree)
 	if err != nil {
 		return domain.ChangeSet{}, err
 	}
-	return domain.ChangeSet{Base: tree, Files: files}, nil
-}
-
-func (r *Repository) changedFiles(ctx context.Context, base, tree string) ([]domain.ChangedFile, error) {
-	diff, err := r.diffWorkingTree(ctx, "diff", "--name-status", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", tree, "--")
+	added, nested, err := r.untracked(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("diff against %s: %w", describeBase(base), err)
-	}
-	files, err := parseNameStatus(diff)
-	if err != nil {
-		return nil, err
-	}
-	if files, err = r.settle(files, listedByDiff); err != nil {
-		return nil, err
-	}
-	added, err := r.untracked(ctx)
-	if err != nil {
-		return nil, err
+		return domain.ChangeSet{}, err
 	}
 	files = append(files, added...)
 	slices.SortFunc(files, func(a, b domain.ChangedFile) int { return strings.Compare(a.Path, b.Path) })
-	return files, nil
+	return domain.ChangeSet{Base: tree, Files: files, LeftOut: sortedLeftOut(gitlinks, nested)}, nil
+}
+
+// changedFiles lists what the diff against tree reports, settled, with the
+// changed gitlinks apart. The raw format gives each path's new mode, which
+// tells a gitlink from a directory that only stands where a file was.
+func (r *Repository) changedFiles(ctx context.Context, base, tree string) ([]domain.ChangedFile, []domain.LeftOut, error) {
+	diff, err := r.diffWorkingTree(ctx, "diff", "--raw", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", tree, "--")
+	if err != nil {
+		return nil, nil, fmt.Errorf("diff against %s: %w", describeBase(base), err)
+	}
+	entries, err := parseRaw(diff)
+	if err != nil {
+		return nil, nil, err
+	}
+	files, gitlinks, err := r.splitGitlinks(entries)
+	if err != nil {
+		return nil, nil, err
+	}
+	files, err = r.settle(files, listedByDiff)
+	return files, gitlinks, err
 }
 
 // Tracked reports whether path exists in revision rev.

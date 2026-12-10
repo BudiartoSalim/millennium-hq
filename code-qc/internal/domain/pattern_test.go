@@ -80,6 +80,30 @@ func TestPatternCovers(t *testing.T) {
 	}
 }
 
+// A nested repository's directory overlaps a component's root when it is
+// the root, lies inside it or holds it.
+func TestPatternOverlaps(t *testing.T) {
+	tests := []struct {
+		pattern, dir string
+		want         bool
+	}{
+		{".", "vendor/lib", true},
+		{"services/*/api", "services/game/api/vendor/lib", true},
+		{"services/*/api", "services/game/api", true},
+		{"services/*/api", "services/game", true},
+		{"services/*/api", "services", true},
+		{"services/*/api", "services/game/web", false},
+		{"services/*/api", "tools/lib", false},
+		{"code-qc", "code-qcx", false},
+		{"code-qc", "scratch/code-qc", false},
+	}
+	for _, tt := range tests {
+		if got := mustPattern(t, tt.pattern, PrefixPattern).Overlaps(tt.dir); got != tt.want {
+			t.Errorf("%q.Overlaps(%q) = %v, want %v", tt.pattern, tt.dir, got, tt.want)
+		}
+	}
+}
+
 func TestPatternSpecificity(t *testing.T) {
 	p := mustPattern(t, "services/*/api", PrefixPattern)
 	if p.Depth() != 3 || p.Literals() != 2 {

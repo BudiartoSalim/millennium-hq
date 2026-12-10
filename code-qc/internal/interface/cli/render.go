@@ -59,10 +59,12 @@ func writeText(w io.Writer, r domain.Report, filesLabel string) {
 		fmt.Fprintf(w, "millennium-code-qc: passed (gates: %d, %s: %d)\n", len(r.Results), filesLabel, r.ChangedFiles)
 		writeProposed(w, r.Proposed)
 		writeDisabled(w, r.Disabled)
+		writeLeftOut(w, r.LeftOut)
 	default:
 		fmt.Fprintf(w, "millennium-code-qc: BLOCKED (findings: %d, %s: %d)\n", r.FindingCount(), filesLabel, r.ChangedFiles)
 		writeProposed(w, r.Proposed)
 		writeDisabled(w, r.Disabled)
+		writeLeftOut(w, r.LeftOut)
 		fmt.Fprintf(w, "  by rule: %s\n", ruleCounts(r.Findings()))
 		for _, f := range r.Findings() {
 			fmt.Fprintf(w, "  [%s/%s] %s%s\n", f.Gate, f.Rule, location(f), f.Message)
@@ -84,6 +86,22 @@ func writeDisabled(w io.Writer, disabled []domain.DisabledResult) {
 	for _, d := range disabled {
 		fmt.Fprintf(w, "  disabled: %s%s (hid %d findings): %s\n", d.Check, disabledWhere(d.DisabledCheck), d.Suppressed, d.Reason)
 	}
+}
+
+// writeLeftOut names every nested repository and gitlink no gate read,
+// with why. The paths are the repository's, so they are quoted: a name
+// holding a newline or an escape sequence cannot forge a report line.
+func writeLeftOut(w io.Writer, leftOut []domain.LeftOut) {
+	for _, entry := range leftOut {
+		fmt.Fprintf(w, "  left out: %q, %s\n", entry.Path, leftOutReason(entry.Reason))
+	}
+}
+
+func leftOutReason(reason domain.LeftOutReason) string {
+	if reason == domain.LeftOutGitlink {
+		return "a gitlink: its files are the submodule's own repository's, so no gate reads them"
+	}
+	return "a nested repository outside every component: git lists none of its files, so no gate reads them"
 }
 
 // disabledWhere names the paths of a disable limited to some, and nothing
@@ -180,7 +198,13 @@ type jsonReport struct {
 	Findings []jsonFinding  `json:"findings"`
 	Disabled []jsonDisabled `json:"disabled"`
 	Proposed bool           `json:"proposed,omitempty"`
+	LeftOut  []jsonLeftOut  `json:"leftOut,omitempty"`
 	Error    string         `json:"error,omitempty"`
+}
+
+type jsonLeftOut struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
 }
 
 type jsonDisabled struct {
@@ -202,6 +226,9 @@ func toJSON(r domain.Report) jsonReport {
 	out := jsonReport{Status: jsonStatus(r), Files: r.ChangedFiles, Gates: []string{}, Findings: []jsonFinding{}, Disabled: []jsonDisabled{}, Proposed: r.Proposed}
 	for _, d := range r.Disabled {
 		out.Disabled = append(out.Disabled, jsonDisabled{Check: d.Check, Reason: d.Reason, Paths: d.PathNames(), Suppressed: d.Suppressed})
+	}
+	for _, entry := range r.LeftOut {
+		out.LeftOut = append(out.LeftOut, jsonLeftOut{Path: entry.Path, Reason: string(entry.Reason)})
 	}
 	for _, result := range r.Results {
 		out.Gates = append(out.Gates, result.Gate)

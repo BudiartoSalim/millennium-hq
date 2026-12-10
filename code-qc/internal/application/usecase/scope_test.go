@@ -67,3 +67,29 @@ func TestCheckScopeFlagsALinkInPlaceOfAProtectedDirectory(t *testing.T) {
 		t.Fatalf("findings %+v, want one protected-path finding for .pi", findings)
 	}
 }
+
+// A gitlink the branch moves and a nested repository it adds are changes,
+// though no gate reads them: each must be inside the package's paths, and
+// one at a protected path is flagged.
+func TestCheckScopeChecksWhatTheGatesLeaveOut(t *testing.T) {
+	repo := &fakeRepo{
+		changes: []domain.ChangedFile{{Path: "pkg/a.go", Kind: domain.ChangeModified}},
+		leftOut: []domain.LeftOut{
+			{Path: "pkg/vendored", Reason: domain.LeftOutGitlink},
+			{Path: "other/sub", Reason: domain.LeftOutGitlink},
+			{Path: "pkg/.pi", Reason: domain.LeftOutNestedRepository},
+		},
+	}
+	uc := NewCheckScope(NewLoadConfig(enabledSourceWithDefaults(t), repo), repo)
+	report, err := uc.Execute(t.Context(), ScopeInput{Base: "main", Allow: []string{"pkg/**"}})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	var got []string
+	for _, f := range report.Findings() {
+		got = append(got, f.Rule+" "+f.File)
+	}
+	if strings.Join(got, ", ") != "out-of-scope other/sub, protected-path pkg/.pi" {
+		t.Fatalf("findings = %q, want other/sub out of scope and pkg/.pi protected", got)
+	}
+}

@@ -317,7 +317,18 @@ For a config in the repository, it writes:
 - the proposed convention packs in `.millennium/conventions/<name>/`;
 - `millennium.proposal.json`, the `millennium.proposal/` folder of draft
   packs, and the agent worktrees (`.claude/worktrees/`, and
-  `.pi/worktrees/` for [pi](pi.md)) in `.gitignore`.
+  `.pi/worktrees/` for [pi](pi.md)) in `.gitignore`, each added at the
+  end unless the file already ignores it. An equivalent spelling counts:
+  with or without a leading `/` (`/.claude/worktrees/`), and for a folder
+  with or without the trailing `/`. As in git, the last line that matches
+  decides, so a later negation (`!/.claude/worktrees/`) re-includes the
+  folder and the line is added after it. The command does not re-implement
+  git's matching: a line it cannot read for certain counts against the
+  existing entry, so a negation with a glob, an escape or a carriage
+  return, or one naming a parent or the folder's base name, gets the line
+  added too, as does an ignoring line it does not recognise as covering
+  the path (a parent such as `.claude/`, a glob, an escape). At worst
+  that is a duplicate line, never a folder left unignored.
 
 The applied default proposal is removed; its draft packs stay in
 `millennium.proposal/` until you delete them. Inside an agent's sandbox the command

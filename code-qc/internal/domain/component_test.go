@@ -117,6 +117,25 @@ func TestComponentForReportsTiesAndMisses(t *testing.T) {
 	}
 }
 
+func TestOverlappingComponent(t *testing.T) {
+	cfg := serverScriptsConfig(t)
+	tests := []struct {
+		dir, component string
+	}{
+		{"services/game/api/third_party", "services/*/api"},
+		{"services/kokoro", "services/*/api"},
+		{"services", "services/*/api"},
+		{"x/identity/api/lib", "*/identity/api"},
+		{"tools/upstream", ""},
+	}
+	for _, tt := range tests {
+		component, ok := cfg.OverlappingComponent(tt.dir)
+		if ok != (tt.component != "") || ok && component.Name() != tt.component {
+			t.Errorf("OverlappingComponent(%q) = %v, %v; want %q", tt.dir, component.Patterns, ok, tt.component)
+		}
+	}
+}
+
 // Reaches decides what qa-tester may read, so it matches without regard to
 // case: on a case-insensitive file system each spelling is the same file.
 func TestReaches(t *testing.T) {

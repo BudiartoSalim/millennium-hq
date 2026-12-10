@@ -3,20 +3,36 @@ package gitrepo
 import (
 	"bytes"
 	"fmt"
+	"strings"
 
 	"millennium-code-qc/internal/domain"
 )
 
-// parseNameStatus reads `git diff --name-status -z --no-renames` output: a
-// status letter and a path per entry, every field NUL-terminated.
-func parseNameStatus(out []byte) ([]domain.ChangedFile, error) {
+// gitlinkMode is the mode git gives a gitlink: a submodule's commit.
+const gitlinkMode = "160000"
+
+// listedEntry is a path git lists with the mode it gives it: the new side's
+// for a diff, the index's for ls-files.
+type listedEntry struct {
+	file domain.ChangedFile
+	mode string
+}
+
+// parseRaw reads `git diff --raw -z --no-renames` output: per entry a
+// header ":<old mode> <new mode> <old id> <new id> <status>" and a path,
+// each NUL-terminated.
+func parseRaw(out []byte) ([]listedEntry, error) {
 	fields := splitNUL(out)
 	if len(fields)%2 != 0 {
-		return nil, fmt.Errorf("unexpected git diff output: %d fields, want status/path pairs", len(fields))
+		return nil, fmt.Errorf("unexpected git diff output: %d fields, want header/path pairs", len(fields))
 	}
-	files := make([]domain.ChangedFile, 0, len(fields)/2)
+	entries := make([]listedEntry, 0, len(fields)/2)
 	for i := 0; i < len(fields); i += 2 {
-		kind, err := changeKind(fields[i])
+		mode, status, err := rawHeader(fields[i])
+		if err != nil {
+			return nil, err
+		}
+		kind, err := changeKind(status)
 		if err != nil {
 			return nil, err
 		}
@@ -24,9 +40,50 @@ func parseNameStatus(out []byte) ([]domain.ChangedFile, error) {
 		if err != nil {
 			return nil, err
 		}
-		files = append(files, domain.ChangedFile{Path: path, Kind: kind})
+		entries = append(entries, listedEntry{file: domain.ChangedFile{Path: path, Kind: kind}, mode: mode})
 	}
-	return files, nil
+	return entries, nil
+}
+
+// rawHeader returns the new mode and the status of a raw diff header.
+func rawHeader(header string) (mode, status string, err error) {
+	words := strings.Split(strings.TrimPrefix(header, ":"), " ")
+	if !strings.HasPrefix(header, ":") || len(words) != 5 || !isMode(words[1]) {
+		return "", "", fmt.Errorf("unexpected git diff output: header %q, want \":<mode> <mode> <id> <id> <status>\"", header)
+	}
+	return words[1], words[4], nil
+}
+
+// parseStage reads the entries of `git ls-files --stage -z`:
+// "<mode> <object> <stage>\t<path>".
+func parseStage(fields []string) ([]listedEntry, error) {
+	entries := make([]listedEntry, 0, len(fields))
+	for _, field := range fields {
+		header, name, ok := strings.Cut(field, "\t")
+		words := strings.Split(header, " ")
+		if !ok || len(words) != 3 || !isMode(words[0]) {
+			return nil, fmt.Errorf("unexpected git ls-files output: %q, want \"<mode> <object> <stage>\\t<path>\"", field)
+		}
+		path, err := checkedPath(name)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, listedEntry{file: domain.ChangedFile{Path: path, Kind: domain.ChangeAdded}, mode: words[0]})
+	}
+	return entries, nil
+}
+
+// isMode reports whether s is a mode as git prints it: six octal digits.
+func isMode(s string) bool {
+	if len(s) != 6 {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '7' {
+			return false
+		}
+	}
+	return true
 }
 
 // changeKind maps a status letter. A type change (T) and an unmerged path (U)
