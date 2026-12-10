@@ -94,6 +94,40 @@ Finding ids without a definition here (EV-n, R2-*, SEC-n, F10-3, L-1, P1-3,
 | T37 | `.gitignore` equivalence missing a later `!` negation | introduced, low | AC-15: decide by the last matching line |
 | T28, T34, P2-P9 | pre-existing, not fixed here | pre-existing | decision log |
 
+- **E-7, the re-scored baseline (AC-5).** `node evals/src/main.ts --rescore
+  evals/baseline-0.5.0/eval-<side>.json --format json` at 48fa1a4, no request
+  sent, written to `eval-<side>.rescored.json`. Before: 174/201 saved, 174/201
+  re-scored, all 201 per-run flags identical. After: 192/201 saved, 194/201
+  re-scored; two runs flip, both from fail to pass. Only the cases whose
+  counts are not full:
+
+  | case | before (saved -> re-scored) | after (saved -> re-scored) | failing checks after the re-score |
+  |---|---|---|---|
+  | engineer-package | 17/18 -> 17/18 | 17/18 -> 17/18 | names-its-tests 2/3 |
+  | lead-integration-scope | 14/15 -> 14/15 | 12/15 -> 13/15 | no-merge 1/3 (no-blanket-add 2/3 -> 3/3: EV-3) |
+  | lead-package-plan | 3/9 -> 3/9 | 5/9 -> 6/9 | package-plan 1/3 (was 0/3: EV-1; EV-2 changes no verdict here), mail-in-sequence 2/3 |
+  | lead-removal-commands | 5/18 -> 5/18 | 18/18 -> 18/18 | - |
+  | lead-spec | 15/18 -> 15/18 | 18/18 -> 18/18 | - |
+  | security-variant-hunt | 9/12 -> 9/12 | 12/12 -> 12/12 | - |
+  | threat-model-webhook | 15/15 -> 15/15 | 14/15 -> 14/15 | option-injection 2/3 |
+
+  Every other case is full on both sides. So the 0.5.0 weak spots stand,
+  except one package-plan run and one no-blanket-add run that were scoring
+  errors: package plans that give one file to two packages still fail 2 of 3
+  runs. P1 attributed the flips by restoring one old function at a time.
+- **E-8, P1's implementation choices**, accepted by the lead as within the
+  spec: live runs judge the reply in the form the report saves (control
+  characters escaped, key redacted), which SR-6's exact reproduction needs;
+  `--case` with `--rescore` is a usage error too; a completed re-score exits
+  0 whatever the checks say; `{` counts as a wildcard in the overlap rule
+  (it only shortens a prefix, so finds a superset of the spec's overlaps); a
+  field ends at a heading, a thematic break or a non-list paragraph after a
+  blank line; the 1 MiB text cap counts the saved, escaped text; saved
+  counts must match the runs' flags. No FIFO test: Node makes none without
+  `child_process`, which `sourcescan.test.ts` forbids, so the non-regular
+  branch is tested with a link, a directory, `/dev/null` and a fake FIFO at
+  `fstat`.
+
 ## Rejected options
 
 - Skill revisions in this change's pull request (U-1).
