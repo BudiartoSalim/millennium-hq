@@ -128,6 +128,46 @@ Finding ids without a definition here (EV-n, R2-*, SEC-n, F10-3, L-1, P1-3,
   branch is tested with a link, a directory, `/dev/null` and a fake FIFO at
   `fstat`.
 
+- **E-9, P2's implementation choices**, accepted by the lead as within the
+  spec or stricter: any `-c` (not only `alias.*`) with a non-built-in
+  command counts as injection, since `include.path` can bring an alias in;
+  `git clone -c/--config` counts as a config write; `sparse-checkout` and
+  `maintenance` are allowlists (`list`, `check-rules`, `reapply`; `run`);
+  any word naming `GIT_TEMPLATE_DIR` or `GIT_CONFIG*` anywhere in the call
+  counts; built-ins are those of git 2.31 to 2.53, compared with case. Bare
+  `git config` (usage) passes. `git init "$dir"` is denied (a computed word
+  before `--` could be `--template=...`) and `git init -- "$dir"` passes; the
+  refusal and `docs/hooks.md` say so. A commit message naming
+  `git config core.x y` is denied (documented). A worktree record git may
+  not read (EACCES) is skipped as git skips it. Measured: a guarded Edit
+  with 50 worktree records, 40 runs on ext4, 11-12 ms before, 7 ms after;
+  drvfs not measured (building the benchmark inside the project was
+  denied). `code-qc/main_test.go`'s `TestHookProtectsCheckoutsGitDoesNotList`
+  changed with the behaviour: a worktree path holding a newline is one path
+  when read directly; the ambiguous listing stays tested through the
+  fallback.
+- **E-10, P3's implementation choices**, accepted by the lead: GOFLAGS is
+  read once per run at the repository root by the `go env` call that finds
+  the caches (SR-23 says the module directory; they differ only for a
+  `go.mod` that switches toolchain, whose checksum-verified `go.env` sets no
+  GOFLAGS); the deps gate's own `go env -json` is not behind the allowlist,
+  so `integrity-weakened` still fires for `-mod=mod`; `-changed`, `-u` or
+  `-w` in the GOENV file make `go env` fail first and block as `tool-failed`;
+  test reports fall through to the next base when one cannot be created, so
+  the full gate works inside the sandbox; an empty `-tags=` and `-count=0`
+  are allowed; `gitrepo`'s `cmd.Output()` calls in `locate.go`,
+  `gitversion.go` and `source.go` stay unbounded as before. The quote and
+  `---` checks overlap with the name and value allowlists, so removing
+  either alone changes no test result.
+- **E-11, integration under a shared checkout.** After the usage-limit
+  restart, resumed agents could not create worktrees (`.git/worktrees` is
+  read-only to the new session's sandbox), so P1, P2, P3 and qa-tester
+  worked in the main checkout, each on its own paths. The lead checked each
+  package in a fresh clone at the branch head with only its files copied
+  in: scope clean for all three; full gate passed for P1; for P2 and P3 it
+  blocked only on `TestTypeScriptFailsClosed`, the E-4 artefact that AC-16
+  removes, so their coverage is confirmed by the integrated gate after P4.
+
 ## Rejected options
 
 - Skill revisions in this change's pull request (U-1).
