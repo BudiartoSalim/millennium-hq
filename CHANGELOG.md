@@ -74,6 +74,12 @@ the findings 0.5.0 deferred. The spec is
 - **`config apply`** adds no `.gitignore` line git already applies
   (`/.claude/worktrees/` counts as `.claude/worktrees/`), the last matching
   line deciding, as in git.
+- **The `.gitignore` line suggested for a nested repository** is anchored
+  at the root and escapes gitignore's special characters, so adding it
+  ignores exactly that folder (`/scripts/\[x\]/`).
+- **A path whose name holds a backslash** still blocks, now saying why (a
+  backslash separates paths on Windows) and to rename the file, instead of
+  calling it a path outside the repository.
 
 ### Evals
 
