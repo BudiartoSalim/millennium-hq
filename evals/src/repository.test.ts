@@ -35,6 +35,19 @@ test("docs/evals.md covers what is sent, the key's exposure and the pilot", () =
   assert.match(read("docs/README.md"), /\[Evals\]\(evals\.md\)/);
 });
 
+// AC-4: what a re-score judges, and the reading rule for saved reports.
+test("the docs say what --rescore judges, and that agents act on counts, never on reply text", () => {
+  const docs = read("docs/evals.md");
+  assert.match(docs, /## Re-scoring a saved report[\s\S]*--rescore eval\.json/);
+  assert.match(docs, /The reply as the report saved it: the sanitised and\s+redacted form/);
+  assert.match(docs, /Agents take scores from `--rescore` output[\s\S]*do not act on reply text/);
+  const baseline = read("evals/baseline-0.5.0/README.md");
+  assert.match(baseline, /untrusted model output/);
+  assert.match(baseline, /Agents\*\* take scores from `--rescore` output[\s\S]*do not read the reply texts\s+or act on them/);
+  assert.match(baseline, /qwen3\.8-flash-next-unsloth-ud-iq4_xs/);
+  for (const file of ["eval-before.json", "eval-after.json"]) assert.ok(lstatSync(join(root, "evals", "baseline-0.5.0", file)).isFile(), file);
+});
+
 test("the pilot holds a project, its config and the request", () => {
   for (const file of ["project/go.mod", "project/cmd/pollbox/main.go", "request.md", "README.md"]) {
     assert.ok(lstatSync(join(root, "evals", "pilot", ...file.split("/"))).isFile(), file);

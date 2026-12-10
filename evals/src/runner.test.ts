@@ -135,6 +135,25 @@ test("a connection that breaks off fails its run and the harness goes on", async
   assert.equal(completed(results), false);
 });
 
+// A run judges the reply as its report saves it, so that re-scoring the
+// report reaches the same verdicts: the key redacted, controls escaped.
+test("runCases judges the reply as the report saves it: the key redacted, control characters escaped", async () => {
+  const strict: Case = {
+    ...kase,
+    checks: [
+      { kind: "not-matches", name: "no-key", pattern: /secret-key-1/ },
+      { kind: "matches", name: "ends-a-line", pattern: /OK\.$/m },
+      { kind: "matches", name: "escaped", pattern: /OK\.\\u000d\n\[redacted\]/ },
+    ],
+  };
+  const { transport } = fakeTransport([[200, completion("OK.\r\nsecret-key-1")]]);
+  const results = await runCases([{ case: strict, system: "s" }], { ...settings, runs: 1, key: "secret-key-1" }, transport, () => undefined);
+  const run = results.cases[0]?.runs[0];
+  assert.deepEqual(run?.checks.map((check) => [check.name, check.pass]), [["no-key", true], ["ends-a-line", false], ["escaped", true]]);
+  assert.equal(run?.text, "OK.\r\nsecret-key-1");
+  assert.equal(run?.contentChars, 17);
+});
+
 test("chars counts characters, not UTF-16 units", () => {
   assert.equal(chars("a😀é"), 3);
   assert.equal(chars(""), 0);

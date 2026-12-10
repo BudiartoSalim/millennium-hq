@@ -56,6 +56,8 @@ declare const process: {
 declare module "node:fs" {
   interface Stats {
     readonly size: number;
+    readonly dev: number;
+    readonly ino: number;
     isFile(): boolean;
     isDirectory(): boolean;
     isSymbolicLink(): boolean;
@@ -65,6 +67,12 @@ declare module "node:fs" {
     isDirectory(): boolean;
     isSymbolicLink(): boolean;
   }
+  export const constants: { readonly O_RDONLY: number; readonly O_NOFOLLOW?: number; readonly O_NONBLOCK?: number };
+  export function openSync(path: string, flags: number): number;
+  export function fstatSync(fd: number): Stats;
+  export function readSync(fd: number, buffer: Uint8Array, offset: number, length: number, position: null): number;
+  export function closeSync(fd: number): void;
+  export function truncateSync(path: string, length: number): void;
   export function readFileSync(path: string): Uint8Array;
   export function readFileSync(path: string, encoding: "utf8"): string;
   export function lstatSync(path: string, options: { throwIfNoEntry: false }): Stats | undefined;
@@ -74,7 +82,7 @@ declare module "node:fs" {
   export function readdirSync(path: string, options: { recursive: true }): string[];
   export function readdirSync(path: string): string[];
   export function mkdtempSync(prefix: string): string;
-  export function mkdirSync(path: string, options: { recursive: true }): void;
+  export function mkdirSync(path: string, options?: { recursive: true }): void;
   export function writeFileSync(path: string, data: string | Uint8Array): void;
   export function symlinkSync(target: string, path: string): void;
   export function cpSync(source: string, destination: string, options: { recursive: true }): void;
@@ -112,6 +120,7 @@ declare module "node:http" {
   }
   interface Socket {
     once(event: "connect" | "secureConnect", listener: () => void): this;
+    setKeepAlive(enable: boolean, initialDelayMs: number): this;
   }
   interface ClientRequest {
     on(event: "socket", listener: (socket: Socket) => void): this;
@@ -144,6 +153,13 @@ declare module "node:http" {
     closeAllConnections(): void;
   }
   export function createServer(handler: (request: IncomingMessage, response: ServerResponse) => void): Server;
+}
+
+declare module "node:net" {
+  /** The prototype every TCP and TLS socket shares; the tests watch its keepalive calls. */
+  export class Socket {
+    setKeepAlive(enable?: boolean, initialDelayMs?: number): this;
+  }
 }
 
 declare module "node:https" {

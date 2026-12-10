@@ -30,9 +30,11 @@ const forbiddenCode: Array<[string, RegExp]> = [
 ];
 
 // Only these modules, and only these names from node:fs: reading, never writing.
-// node:http and node:https send the requests (transport.ts).
+// node:http and node:https send the requests (transport.ts). openSync opens
+// the report a re-score reads (savedfile.ts), with read-only flags only.
 const harnessModules = ["node:fs", "node:http", "node:https", "node:path", "node:url"];
-const readOnlyFs = ["lstatSync", "readFileSync", "realpathSync", "readdirSync"];
+const readOnlyFs = ["lstatSync", "readFileSync", "realpathSync", "readdirSync", "openSync", "fstatSync", "readSync", "closeSync", "constants"];
+const writeFlags = /\bO_(?:WRONLY|RDWR|CREAT|TRUNC|APPEND|EXCL)\b|openSync\([^)]*,\s*["'`]/;
 
 function imports(text: string): Array<{ names: string; module: string }> {
   const found = [...text.matchAll(/^\s*(?:import|export)\s+(?:type\s+)?([^;()=]*?)\s*from\s*"([^"]+)"/gm)];
@@ -65,6 +67,14 @@ test("the harness imports only node:fs, node:http, node:https, node:path, node:u
       for (const name of used) assert.ok(readOnlyFs.includes(name), `${file.path} imports ${name} from node:fs`);
     }
   }
+});
+
+test("the harness opens files with read-only flags only", () => {
+  for (const file of files.filter((f) => !f.test)) assert.doesNotMatch(file.text, writeFlags, file.path);
+  const opener = files.find((file) => file.path.endsWith("savedfile.ts"))?.text ?? "";
+  assert.match(opener, /const readOnly = constants\.O_RDONLY \| /);
+  assert.deepEqual([...opener.matchAll(/openSync\(([^)]*)\)/g)].map((m) => m[1]), ["path, readOnly"]);
+  for (const bad of ["constants.O_WRONLY", "O_RDWR", "O_CREAT", 'openSync(path, "w")', "openSync(p, 'a+')"]) assert.match(bad, writeFlags, bad);
 });
 
 // Node's fetch has 300 s limits of its own on the headers and the body,

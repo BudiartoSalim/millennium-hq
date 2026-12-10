@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatURL, parseArgs, UsageError } from "./args.ts";
+import { chatURL, parseArgs, parseCommand, UsageError } from "./args.ts";
 
 const minimal = ["--endpoint", "http://127.0.0.1:8080", "--model", "m"];
 
@@ -107,4 +107,44 @@ test("chatURL refuses other schemes, user info, queries and garbage without echo
       assert.doesNotMatch((error as Error).message, /hunter2pass/);
     }
   }
+});
+
+test("parseCommand reads a re-score: the report, and the format", () => {
+  assert.deepEqual(parseCommand(["--rescore", "eval.json"]), { mode: "rescore", options: { file: "eval.json", format: "text" } });
+  assert.deepEqual(parseCommand(["--format", "json", "--rescore", "eval.json"]), { mode: "rescore", options: { file: "eval.json", format: "json" } });
+  assert.deepEqual(parseCommand(minimal), { mode: "run", options: parseArgs(minimal) });
+  assert.deepEqual(parseCommand(["--rescore", "eval.json", "--help"]), { mode: "run", options: parseArgs(["--help"]) });
+});
+
+// SR-3: a re-score sends no request, so a flag that would shape one is a
+// usage error rather than silently ignored.
+test("parseCommand refuses --rescore beside any flag that shapes a request", () => {
+  const combined: Array<[string, string]> = [
+    ["--endpoint", "http://127.0.0.1:8080"],
+    ["--model", "m"],
+    ["--runs", "3"],
+    ["--timeout", "60"],
+    ["--body-extra", "extra.json"],
+    ["--case", "lead-*"],
+  ];
+  for (const [flag, value] of combined) {
+    for (const args of [["--rescore", "eval.json", flag, value], [flag, value, "--rescore", "eval.json"]]) {
+      const want = `--rescore cannot be combined with ${flag}: a re-score judges a saved report and sends no request`;
+      assert.throws(() => parseCommand(args), (error: unknown) => error instanceof UsageError && error.message === want, args.join(" "));
+    }
+  }
+});
+
+test("parseCommand refuses a re-score it does not understand", () => {
+  const cases: Array<[string[], RegExp]> = [
+    [["--rescore"], /--rescore needs a value/],
+    [["--rescore", "--format", "json"], /--rescore needs a value/],
+    [["--rescore", ""], /--rescore is required/],
+    [["--rescore", "a.json", "--rescore", "b.json"], /--rescore is given twice/],
+    [["--rescore", "a.json", "--format", "yaml"], /--format must be text or json/],
+    [["--rescore", "a.json", "--bogus", "x"], /unknown argument "--bogus"/],
+    [["--rescore", "a.json", "extra"], /unknown argument "extra"/],
+  ];
+  for (const [args, want] of cases) assert.throws(() => parseCommand(args), want, args.join(" "));
+  assert.throws(() => parseArgs(["--rescore", "a.json"]), /unknown argument "--rescore"/);
 });

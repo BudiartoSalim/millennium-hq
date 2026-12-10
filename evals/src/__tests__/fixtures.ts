@@ -59,3 +59,44 @@ export function cases(tree: Record<string, Record<string, string | Uint8Array>>)
   for (const [name, files] of Object.entries(tree)) writeTree(join(root, name), files);
   return root;
 }
+
+/** savedRun is one run of a saved report, as a run writes it: a reply that passed says-ok. */
+export function savedRun(run: number, more: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    run,
+    outcome: "reply",
+    failure: null,
+    durationMs: 1200,
+    contentChars: 9,
+    reasoningChars: 0,
+    finishReason: "stop",
+    promptTokens: 100,
+    completionTokens: 20,
+    checks: [{ name: "says-ok", pass: true, reason: "passed" }],
+    text: "Looks OK.",
+    ...more,
+  };
+}
+
+/** savedReport is a report a --format json run of reviewCase wrote: two runs, both passing says-ok. */
+export function savedReport(more: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    model: "test-model",
+    endpoint: "http://127.0.0.1:8080/v1/chat/completions",
+    runsPerCase: 2,
+    timeoutSeconds: 300,
+    bodyExtra: null,
+    stopped: null,
+    cases: [
+      {
+        name: "review",
+        role: "agent reviewer",
+        systemChars: 120,
+        userChars: 40,
+        checks: [{ name: "says-ok", passed: 2, runs: 2 }],
+        runs: [savedRun(1), savedRun(2)],
+      },
+    ],
+    ...more,
+  };
+}

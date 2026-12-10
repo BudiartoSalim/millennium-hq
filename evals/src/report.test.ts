@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { excerptBytes, rates, renderJson, renderText, type Header } from "./report.ts";
+import { excerptBytes, rates, renderComparison, renderJson, renderText, type Header } from "./report.ts";
 import type { CaseResult, Results, RunResult } from "./runner.ts";
 
 const header: Header = { model: "qwen", endpoint: "http://127.0.0.1:8080/v1/chat/completions", runs: 2, timeoutMs: 300_000, bodyExtra: undefined };
@@ -125,4 +125,24 @@ test("renderJson gives every case, check rate and run, replies in full", () => {
     ["failed", "timed out after 300 s", 41_234, 2, 900, null, null, null],
   );
   assert.equal(JSON.parse(renderJson(header, results([]), undefined)).bodyExtra, null);
+});
+
+test("renderComparison gives each check's count as saved and as re-scored, with - for a check only one side has", () => {
+  const now = results([run({}), run({ run: 2, checks: [{ name: "says-ok", pass: false, reason: "x" }, { name: "no-lgtm", pass: true, reason: "passed" }] })]);
+  const saved = new Map([["review", [{ name: "says-ok", passed: 2, runs: 2 }, { name: "gone\u001b[2J", passed: 1, runs: 2 }]]]);
+  assert.equal(
+    renderComparison("eval-\u202e.json", now, saved, undefined),
+    [
+      "re-scored eval-\\u202e.json with the checks in evals/cases; no request was sent",
+      "check pass counts, as saved and as re-scored:",
+      "",
+      "case review",
+      "  check          saved  re-scored",
+      "  says-ok        2/2    1/2",
+      "  no-lgtm        -      2/2",
+      "  gone\\u001b[2J  1/2    -",
+      "",
+    ].join("\n"),
+  );
+  assert.equal(renderComparison("x.json", { cases: [], stopped: undefined }, new Map(), undefined), "re-scored x.json with the checks in evals/cases; no request was sent\ncheck pass counts, as saved and as re-scored:\n");
 });

@@ -19,8 +19,18 @@ export interface Options {
   timeoutMs: number;
 }
 
+/** RescoreOptions are a re-score's command line: the saved report, and the format to write. */
+export interface RescoreOptions {
+  file: string;
+  format: Format;
+}
+
+/** Command is what the command line asks for: a run against an endpoint, or a re-score of a saved report. */
+export type Command = { mode: "run"; options: Options } | { mode: "rescore"; options: RescoreOptions };
+
 export const usage = `usage: node evals/src/main.ts --endpoint URL --model NAME [--case GLOB] [--runs N]
                     [--body-extra FILE] [--format text|json] [--timeout SECONDS]
+       node evals/src/main.ts --rescore REPORT [--format text|json]
 
   --endpoint URL      the server's base URL; requests go to URL/v1/chat/completions
   --model NAME        the model name sent in each request
@@ -29,29 +39,35 @@ export const usage = `usage: node evals/src/main.ts --endpoint URL --model NAME 
   --body-extra FILE   a JSON object merged into every request body
   --format text|json  text on stderr (default), or JSON on stdout
   --timeout SECONDS   per request, connection to last byte; default 300, at most 86400 (24 h)
+  --rescore REPORT    judge the replies a --format json report saved with the current checks;
+                      sends no request, so it takes none of the flags above but --format
 
 The key, if the endpoint needs one, comes from MILLENNIUM_EVAL_API_KEY.
 `;
 
-const flags = ["--endpoint", "--model", "--case", "--runs", "--body-extra", "--format", "--timeout"] as const;
+const runFlags = ["--endpoint", "--model", "--case", "--runs", "--body-extra", "--format", "--timeout"] as const;
+const flags = [...runFlags, "--rescore"] as const;
 type Flag = (typeof flags)[number];
 
-function isFlag(value: string): value is Flag {
-  return (flags as readonly string[]).includes(value);
+// A re-score reads the saved report and sends nothing: every flag that
+// shapes a request, or picks the cases to send, is refused beside it.
+const requestFlags: readonly Flag[] = ["--endpoint", "--model", "--case", "--runs", "--timeout", "--body-extra"];
+
+const isHelp = (args: readonly string[]) => args.includes("--help") || args.includes("-h");
+
+/** parseCommand reads the command line: a re-score when --rescore is given, otherwise a run (or --help). */
+export function parseCommand(args: readonly string[]): Command {
+  if (isHelp(args) || !args.includes("--rescore")) return { mode: "run", options: parseArgs(args) };
+  const values = readFlags(args, flags);
+  const conflict = requestFlags.find((flag) => values.has(flag));
+  if (conflict !== undefined) throw new UsageError(`--rescore cannot be combined with ${conflict}: a re-score judges a saved report and sends no request`);
+  return { mode: "rescore", options: { file: required(values, "--rescore"), format: format(values.get("--format") ?? "text") } };
 }
 
-/** parseArgs reads the command line; anything it does not understand is a UsageError. */
+/** parseArgs reads a run's command line; anything it does not understand is a UsageError. */
 export function parseArgs(args: readonly string[]): Options {
-  if (args.includes("--help") || args.includes("-h")) return { ...defaults(), help: true };
-  const values = new Map<Flag, string>();
-  for (let i = 0; i < args.length; i += 2) {
-    const flag = args[i] ?? "";
-    const value = args[i + 1];
-    if (!isFlag(flag)) throw new UsageError(`unknown argument ${JSON.stringify(flag)}`);
-    if (values.has(flag)) throw new UsageError(`${flag} is given twice`);
-    if (value === undefined || value.startsWith("--")) throw new UsageError(`${flag} needs a value`);
-    values.set(flag, value);
-  }
+  if (isHelp(args)) return { ...defaults(), help: true };
+  const values = readFlags(args, runFlags);
   return {
     help: false,
     endpoint: required(values, "--endpoint"),
@@ -62,6 +78,19 @@ export function parseArgs(args: readonly string[]): Options {
     format: format(values.get("--format") ?? "text"),
     timeoutMs: timeout(values.get("--timeout") ?? "300"),
   };
+}
+
+function readFlags(args: readonly string[], known: readonly Flag[]): Map<Flag, string> {
+  const values = new Map<Flag, string>();
+  for (let i = 0; i < args.length; i += 2) {
+    const flag = known.find((name) => name === args[i]);
+    const value = args[i + 1];
+    if (flag === undefined) throw new UsageError(`unknown argument ${JSON.stringify(args[i] ?? "")}`);
+    if (values.has(flag)) throw new UsageError(`${flag} is given twice`);
+    if (value === undefined || value.startsWith("--")) throw new UsageError(`${flag} needs a value`);
+    values.set(flag, value);
+  }
+  return values;
 }
 
 function defaults(): Options {

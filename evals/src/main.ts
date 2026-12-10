@@ -3,6 +3,7 @@
 //
 //   node evals/src/main.ts --endpoint URL --model NAME [--case GLOB] [--runs N]
 //                          [--body-extra FILE] [--format text|json] [--timeout SECONDS]
+//   node evals/src/main.ts --rescore REPORT [--format text|json]
 //
 // Exit 0: every run got a usable reply, whether or not checks passed.
 // Exit 2: it could not run: a bad argument, a malformed case, an agent or
@@ -10,16 +11,22 @@
 // which stops the harness at once; or a run that timed out, was cut at the
 // size cap, got a non-200 status or a malformed reply, or broke off, which
 // fails that run while the harness goes on with the next.
+// --rescore judges the replies of a saved --format json report again with
+// the current checks and sends no request: exit 0 once it is re-scored,
+// exit 2 with no report when the file cannot be read or is not a report.
 // Model output is data: it is never executed, imported or written to a file.
 import { lstatSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { chatURL, parseArgs, usage, UsageError, type Options } from "./args.ts";
+import { chatURL, parseCommand, usage, UsageError, type Options, type RescoreOptions } from "./args.ts";
 import { loadCase, selectCases } from "./cases.ts";
 import type { Transport } from "./client.ts";
 import { CaseError } from "./files.ts";
 import { agentPrompt, PromptError, skillPrompt } from "./prompt.ts";
-import { renderJson, renderText, type Header } from "./report.ts";
+import { renderComparison, renderJson, renderText, type Header } from "./report.ts";
+import { rescore } from "./rescore.ts";
 import { completed, runCases, type Planned } from "./runner.ts";
+import { parseSavedReport, ReportError } from "./saved.ts";
+import { readReportFile } from "./savedfile.ts";
 import { printable } from "./sanitize.ts";
 import { nodeTransport } from "./transport.ts";
 
@@ -43,7 +50,7 @@ export async function main(environment: Environment): Promise<number> {
   try {
     return await run(environment, key);
   } catch (error) {
-    const known = error instanceof UsageError || error instanceof CaseError || error instanceof PromptError;
+    const known = error instanceof UsageError || error instanceof CaseError || error instanceof PromptError || error instanceof ReportError;
     const message = error instanceof Error ? error.message : String(error);
     environment.stderr(printable(`evals: ${known ? "" : "unexpected error: "}${message}\n`, key));
     if (error instanceof UsageError) environment.stderr("run with --help for the usage\n");
@@ -52,7 +59,9 @@ export async function main(environment: Environment): Promise<number> {
 }
 
 async function run(environment: Environment, key: string | undefined): Promise<number> {
-  const options = parseArgs(environment.args);
+  const command = parseCommand(environment.args);
+  if (command.mode === "rescore") return rescoreReport(environment, command.options, key);
+  const options = command.options;
   if (options.help) {
     environment.stderr(usage);
     return 0;
@@ -67,6 +76,27 @@ async function run(environment: Environment, key: string | undefined): Promise<n
   if (options.format === "json") environment.stdout(renderJson(header, results, key));
   else environment.stderr(renderText(header, results, key));
   return completed(results) ? 0 : 2;
+}
+
+// rescoreReport reads, checks and re-scores the whole report before it
+// writes anything, so a report that fails any check produces no output.
+// The transport is never touched.
+function rescoreReport(environment: Environment, options: RescoreOptions, key: string | undefined): number {
+  const names = selectCases(environment.casesRoot, "*");
+  const report = inReport(options.file, () => parseSavedReport(readReportFile(options.file), names));
+  const rescored = rescore(report, (name) => named(name, CaseError, () => loadCase(environment.casesRoot, name)), key);
+  if (options.format === "json") environment.stdout(renderJson(rescored.header, rescored.results, key));
+  else environment.stderr(renderText(rescored.header, rescored.results, key) + "\n" + renderComparison(options.file, rescored.results, rescored.saved, key));
+  return 0;
+}
+
+function inReport<T>(file: string, step: () => T): T {
+  try {
+    return step();
+  } catch (error) {
+    if (error instanceof ReportError) throw new ReportError(`--rescore ${file}: ${error.message}`);
+    throw error;
+  }
 }
 
 // plan loads every selected case and builds its prompt, so that a malformed
