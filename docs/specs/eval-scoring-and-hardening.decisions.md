@@ -226,3 +226,31 @@ Finding ids without a definition here (EV-n, R2-*, SEC-n, F10-3, L-1, P1-3,
 | TM-P7 | threat model | low (pre-existing) | A changed gitlink points at code no deps or supply-chain check sees | defer | follow-up: design backlog handover | - |
 | TM-P8 | threat model | low (pre-existing) | A component recipe's lcov report is written inside the agent-writable repository and read later | defer | follow-up: design backlog handover | - |
 | TM-T28 | threat model (P9) | low (pre-existing) | A same-user agent can edit the stop counters in pi's state folder | defer | accepted: pi has no sandbox; follow-up: design backlog handover | - |
+| SEC-1 | security-reviewer | high | `git config <name> <value> --get` (a reading option after the name) writes config and passes the guard; lead reproduced | fix (F1) | AC-9/SR-13 unmet: legacy `git config` stops reading options at the first name | SR-13 table gains trailing-option forms |
+| SEC-2 | security-reviewer | medium | `git add <nested repo>` turns a blocked nested repository inside a component into a left-out gitlink whose code is still built | fix (F2) | SR-20's reason applies to a gitlink at the same path | gitlink inside a component blocks |
+| SEC-3 | security-reviewer | medium | With the user's `help.autocorrect`, a typo (`git confi`) runs `git config` | defer + document | every fix needs design (denying non-built-ins breaks the user's own aliases; git's similarity threshold is wide); off by default in git; residual documented in docs/hooks.md (F1); follow-up: design backlog | - |
+| SEC-4 | security-reviewer | medium (pre-existing) | `git init --separate-git-dir=<dir>` moves the git directory where nothing protects it | fix (F1) | small, in the same reader | SR-16 table |
+| SEC-5 | security-reviewer | low | `HOME=`/`XDG_CONFIG_HOME=` before a non-built-in git command injects config as `GIT_CONFIG_GLOBAL` does | fix (F1) | small; completes SR-15's list | SR-15 table |
+| CR-1 | correctness-reviewer | medium | `audit <path>` inside an untracked nested repository passes having checked nothing | fix (F2) | AC-10 | reviewer's failing test |
+| CR-2 | correctness-reviewer | low (pre-existing) | `--super-prefix` takes a separate value on git 2.31-2.39 | fix (F1) | one entry | guard table |
+| PERF-1 | performance-reviewer | medium | Guard's git reading is quadratic in a simple command's words; lead measured 4.3 s at 391 KiB, 0.3 s at 98 KiB | fix (F1) | spec constraint: linear work | a timing test at 1 MiB |
+| PERF-2 | performance-reviewer | low (worsened) | `gitSubcommand` over a value-option chain is quadratic and now runs twice | fix (F1) | same one-pass refactor | same test |
+| PERF-3 | performance-reviewer | low | drvfs: about 10 ms per worktree record; the 10,000 cap is past the hook timeout there | fix part (F2): drop the per-record directory Stat | a time budget needs design; follow-up: design backlog | existing SR-10 tests |
+| MR-1 | maintainability-reviewer | medium | The bounded regular-file read exists three times (strictfile, testrunner, gitrepo); strictfile lacks the no-follow non-blocking open | fix (F2) | AC-18's intent | one helper's tests, callers keep theirs |
+| MR-2 | maintainability-reviewer | medium | `evals/src/prompt.ts` claims pi's checks but differs (any prefix, no 64 cap, plugin root not skills root); lead's own comment | fix (F4) | apply pi's rules | same invalid names fed to both |
+| MR-3 | maintainability-reviewer | medium (pre-existing) | SR-35: `gitCall.output` (ls-files, diff, ls-tree, cat-file) reads without a limit | fix (F2) | the spec's own SR; generous per-command limits, refusal says why | per caller |
+| MR-4 | maintainability-reviewer | low | `LeftOutReason` lacks `LeftOutReasons()`; the renderer's default is the nested text | fix (F2) | AGENTS.md enum rule | iterate the allowlist |
+| MR-5 | maintainability-reviewer | low | `GoCaches` names now carry the GOFLAGS policy | fix (F3) | naming | - |
+| MR-6 | maintainability-reviewer | low | The shown GOFLAGS allowlist is separate from the rule table | fix (F3) | derive one from the other | - |
+| MR-7 | maintainability-reviewer | low | `effectOf`/`isSpelling` take a behaviour-forking `dir bool` | fix (F2) | AGENTS.md rule | - |
+| MR-8 | maintainability-reviewer | low | `reportBases` and `stateDir` repeat the private-location order in `main.go` | fix (F3) | composition root only wires | adapter test |
+| MR-9 | maintainability-reviewer | low | Two nested-repository errors give no way out | fix (F2) | message rule | - |
+| MR-10 | maintainability-reviewer | low | CHANGELOG skips the user-cache step of the state folder fallback | fix (lead) | - | - |
+| MR-11 | maintainability-reviewer | low | `--runs`/`--timeout` limits duplicated between args.ts and saved.ts | fix (F4) | - | - |
+| QT-1 | qa-tester | medium | A refusal matched inside a quoted string or here-document does not say to reword or split, and says to ask the user | fix (F1) | docs/hooks.md promises the way out | message tests |
+| QT-2 | qa-tester | low | `grep`/`rg`/`sed -n` searching for a writing git command are denied | fix (F1) | reuse the protected-path rule's provably-read-only commands; substitutions still read | table |
+| QT-3 | qa-tester | low | The GOFLAGS fix reads `set GOFLAGS='<kept>'`, which does nothing pasted into bash | fix (F3) | print `export GOFLAGS='<kept>'` as docs/checks.md says | message test |
+| QT-4 | qa-tester | low | With refused GOFLAGS in both the environment and the GOENV file, only the environment is named | fix (F3) | SR-23 checks the union and names each place | both-places test |
+| QT-n | qa-tester | low | Reads refused as writes: `git config --get-urlmatch/--get-color/--get-colorbool`, `-h`, `git remote -vv` | fix (F1) | add to the reading allowlist | table |
+| MR-x | maintainability-reviewer | low | AGENTS.md's goenv entry; fakego's package doc should say test code only | fix (lead, F3) | - | - |
+| WIN-1 | lead (P5 report) | low | The Windows workflow runs the statestore tests without checking that they ran | fix (F4) | a matched-nothing run would pass | grep for PASS |

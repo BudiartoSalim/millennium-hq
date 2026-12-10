@@ -28,8 +28,9 @@ the findings 0.5.0 deferred. The spec is
   tests run or what the go command executes. The message gives the line
   that keeps the allowed flags. See docs/checks.md.
 - **The engine's shared fallback state folder must be trusted.** Without
-  `CLAUDE_PLUGIN_DATA` or `MILLENNIUM_STATE_DIR`, the engine keeps its state
-  in a folder under the system temp directory, which it now creates
+  `MILLENNIUM_STATE_DIR`, `CLAUDE_PLUGIN_DATA` or a user cache directory,
+  the engine keeps its state in a folder under the system temp directory,
+  which it now creates
   owner-only and refuses when another user owns it, others can write it,
   or it is a link. On Windows, and on file systems that show every file as
   writable by all (WSL's drvfs), it blocks: set `MILLENNIUM_STATE_DIR`. See
