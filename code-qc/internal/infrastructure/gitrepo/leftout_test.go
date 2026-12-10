@@ -135,6 +135,36 @@ func TestParseRaw(t *testing.T) {
 	}
 }
 
+// QT-6: a name holding a backslash is refused as such, wherever the
+// backslash stands; a path that leaves the repository, with a backslash
+// or without, is refused as outside it.
+func TestCheckedPath(t *testing.T) {
+	const backslash, outside = "whose name holds a backslash", "outside the repository"
+	tests := []struct{ path, want string }{
+		{"a/b.go", ""},
+		{`a\b.go`, backslash},
+		{`dir\sub/x.go`, backslash},
+		{`\x`, backslash},
+		{`x\`, backslash},
+		{`..\x`, backslash},
+		{"../x", outside},
+		{"/abs", outside},
+		{"a//b", outside},
+		{`../a\b`, outside},
+		{`/a\b`, outside},
+		{"", outside},
+	}
+	for _, tt := range tests {
+		got, err := checkedPath(tt.path)
+		switch {
+		case tt.want == "" && (err != nil || got != tt.path):
+			t.Errorf("checkedPath(%q) = %q, %v; want it accepted", tt.path, got, err)
+		case tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)):
+			t.Errorf("checkedPath(%q): err = %v; want %q", tt.path, err, tt.want)
+		}
+	}
+}
+
 func TestParseStage(t *testing.T) {
 	got, err := parseStage([]string{"160000 0ce2ba071f4b 0\tsub", "100644 509f21b1e1b9 2\ta\tb.go"})
 	want := []listedEntry{

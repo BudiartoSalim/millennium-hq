@@ -19,14 +19,14 @@ import (
 // what broke them. The Go tools run only once GOFLAGS is known to hold only
 // allowed flags and the build cache to be writable (see GoPreflight).
 type Build struct {
-	tools   port.BuildTools
-	finder  port.FileFinder
-	goCache *GoPreflight
+	tools       port.BuildTools
+	finder      port.FileFinder
+	goPreflight *GoPreflight
 }
 
 // NewBuild returns the build gate.
-func NewBuild(tools port.BuildTools, finder port.FileFinder, goCache *GoPreflight) *Build {
-	return &Build{tools: tools, finder: finder, goCache: goCache}
+func NewBuild(tools port.BuildTools, finder port.FileFinder, goPreflight *GoPreflight) *Build {
+	return &Build{tools: tools, finder: finder, goPreflight: goPreflight}
 }
 
 // Rules lists the rules the gate reports.
@@ -114,7 +114,7 @@ func (g *Build) goModules(ctx context.Context, modules map[string][]string) []do
 	if len(modules) == 0 {
 		return nil
 	}
-	if problem, ok := g.goCache.check(ctx); ok {
+	if problem, ok := g.goPreflight.check(ctx); ok {
 		return []domain.Finding{problem}
 	}
 	var findings []domain.Finding
@@ -130,7 +130,7 @@ func (g *Build) goModules(ctx context.Context, modules map[string][]string) []do
 func (g *Build) goModule(ctx context.Context, module string, files []string) []domain.Finding {
 	findings := g.goTools(ctx, module, files)
 	for i := range findings {
-		findings[i].Message = g.goCache.withHint(findings[i].Message)
+		findings[i].Message = g.goPreflight.withHint(findings[i].Message)
 	}
 	return findings
 }

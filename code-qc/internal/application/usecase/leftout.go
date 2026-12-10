@@ -8,9 +8,9 @@ import (
 	"millennium-code-qc/internal/domain"
 )
 
-// ErrNestedRepository means a nested repository or a gitlink lies where a
-// component's files are: inside its root, at it, or holding it.
-var ErrNestedRepository = errors.New("another repository where a component's files are")
+// ErrRepositoryInComponent means a nested repository or a gitlink lies
+// where a component's files are: inside its root, at it, or holding it.
+var ErrRepositoryInComponent = errors.New("another repository where a component's files are")
 
 // checkLeftOut refuses the left-out entries a component overlaps: untracked
 // nested repositories and gitlinks alike. Git lists none of their files,
@@ -29,7 +29,7 @@ func checkLeftOut(cfg domain.Config, leftOut []domain.LeftOut) error {
 		return nil
 	}
 	return fmt.Errorf("%w: %s; git lists none of their files, so the gates would check none of them while the component's builds and tests read them",
-		ErrNestedRepository, strings.Join(problems, "; "))
+		ErrRepositoryInComponent, strings.Join(problems, "; "))
 }
 
 // overlapProblem names entry, which component overlaps, with the way out
@@ -38,7 +38,7 @@ func overlapProblem(entry domain.LeftOut, component domain.Component) string {
 	where := fmt.Sprintf("%q (component %q)", entry.Path, component.Name())
 	switch entry.Reason {
 	case domain.LeftOutNestedRepository:
-		return fmt.Sprintf("%s, a nested repository: move it out of the component's directory, or add it to .gitignore as %q", where, entry.Path+"/")
+		return where + ", a nested repository: move it out of the component's directory" + IgnoreWayOut(entry.Path)
 	case domain.LeftOutGitlink:
 		return where + ", a gitlink (a submodule's commit): move the submodule out of the component's directory (`git mv`), or remove it (`git rm`)"
 	}

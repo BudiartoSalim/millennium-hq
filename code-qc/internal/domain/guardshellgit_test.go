@@ -155,7 +155,8 @@ func TestGuardShellGitConfig(t *testing.T) {
 		"git config --get a.b 2>/dev/null":             "",
 		"git config --get a.b --bool":                  "",
 		"git config --global --get a.b":                "",
-		// More reading actions, and -h, which prints git's usage (QT-n).
+		// More reading actions, and -h, which prints git's usage and changes
+		// nothing.
 		"git config --get-urlmatch http https://h":   "",
 		"git config --get-color color.diff.new":      "",
 		"git config --get-color color.diff.new red":  "",
@@ -360,7 +361,7 @@ func TestGuardShellGitRemote(t *testing.T) {
 		"git remote -v show origin":              "",
 		"git remote get-url origin":              "",
 		"git remote get-url --push --all origin": "",
-		// -v counts, once or more in one word (QT-n).
+		// -v may repeat, in one word or more: -vv is -v twice, still a listing.
 		"git remote -vv":           "",
 		"git remote -vvv show":     "",
 		"git remote -v -vv show x": "",

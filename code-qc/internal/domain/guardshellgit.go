@@ -247,8 +247,8 @@ func isLongOptionPrefix(arg, option string) bool {
 }
 
 // readsRemotes reports whether `git remote`, with args, provably only
-// reads: bare or with `-v`/`--verbose` (`-vv` counts it twice, QT-n),
-// then nothing, `show` or `get-url`.
+// reads: bare or with `-v`/`--verbose`, which may repeat (`-vv` is `-v`
+// twice and still only lists), then nothing, `show` or `get-url`.
 func readsRemotes(args []string) bool {
 	i := 0
 	for i < len(args) && isRemoteVerbose(args[i]) {

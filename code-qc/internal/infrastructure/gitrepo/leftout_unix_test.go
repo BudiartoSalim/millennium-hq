@@ -56,7 +56,8 @@ func TestNestedRepositoryBlocksWhatIsNotOne(t *testing.T) {
 	}
 	symlinkT(t, filepath.Join(target, ".git"), filepath.Join(dir, "linked", ".git"))
 	repo := open(t, dir)
-	const linkedGit = `"linked/.git" is a symbolic link, where a nested repository has a directory or a gitfile: remove it, or add "linked/" to .gitignore`
+	const linkedGit = `"linked/.git" is a symbolic link, where a nested repository has a directory or a gitfile: remove it, or add it to .gitignore at the repository's root as the line ` +
+		"`/linked/`"
 	if _, err := repo.Changes(t.Context(), ""); err == nil || !strings.Contains(err.Error(), linkedGit) {
 		t.Fatalf("Changes: err = %v, want %q", err, linkedGit)
 	}
@@ -77,10 +78,10 @@ func TestNestedRepositoryBlocksWhatIsNotOne(t *testing.T) {
 		{"link", `git lists "link" as a nested repository, but it is a symbolic link, not a directory`},
 		{"pipe", `"pipe/.git" is a named pipe, where a nested repository has a directory or a gitfile`},
 		{"plain", `inspect nested repository "plain"`},
-		{"plain", `: remove it, or add "plain/" to .gitignore`},
+		{"plain", ": remove it, or add it to .gitignore at the repository's root as the line `/plain/`"},
 		{"file", `but it is a regular file, not a directory`},
 		{"gone", `inspect nested repository "gone"`},
-		{"gone", `: remove it, or add "gone/" to .gitignore`},
+		{"gone", ": remove it, or add it to .gitignore at the repository's root as the line `/gone/`"},
 		{"../outside", "outside the repository"},
 	}
 	for _, tt := range tests {

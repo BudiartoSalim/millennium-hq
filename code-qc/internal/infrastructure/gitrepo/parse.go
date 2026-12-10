@@ -101,11 +101,18 @@ func changeKind(status string) (domain.ChangeKind, error) {
 	return "", fmt.Errorf("unexpected git status %q", status)
 }
 
+// checkedPath returns p, a path git listed, if it is repository-relative.
+// A name holding a backslash is refused on its own terms: it is inside the
+// repository, but a backslash separates paths on Windows, where the same
+// name would lead elsewhere, so the engine accepts none.
 func checkedPath(p string) (string, error) {
-	if !domain.IsRepoRelative(p) {
-		return "", fmt.Errorf("git reported a path outside the repository: %q", p)
+	if domain.IsRepoRelative(p) {
+		return p, nil
 	}
-	return p, nil
+	if strings.Contains(p, `\`) && domain.IsRepoRelative(strings.ReplaceAll(p, `\`, "-")) {
+		return "", fmt.Errorf("git reported %q, whose name holds a backslash: a backslash separates paths on Windows, so the engine does not accept one in a name; rename it", p)
+	}
+	return "", fmt.Errorf("git reported a path outside the repository: %q", p)
 }
 
 func splitNUL(out []byte) []string {

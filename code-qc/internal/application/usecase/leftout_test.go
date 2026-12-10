@@ -70,7 +70,8 @@ func TestNestedRepositoriesWhereComponentsAreBlock(t *testing.T) {
 	for _, tt := range overlapCases {
 		t.Run(tt.name, func(t *testing.T) {
 			want := `another repository where a component's files are: "` + tt.dir + `" (component "` + tt.component +
-				`"), a nested repository: move it out of the component's directory, or add it to .gitignore as "` + tt.dir + `/"`
+				`"), a nested repository: move it out of the component's directory, or add it to .gitignore at the repository's root as the line ` +
+				"`/" + tt.dir + "/`"
 			assertBlocksBoth(t, append(nested("tools/upstream", tt.dir), gitlink("zz")), want)
 		})
 	}
@@ -99,11 +100,23 @@ func TestUnknownLeftOutWhereComponentsAreBlocks(t *testing.T) {
 // Every entry that overlaps a component is named, each with its fix.
 func TestEveryOverlappingEntryIsNamed(t *testing.T) {
 	assertBlocksBoth(t, append(nested("web/a"), gitlink("web/b")),
-		`"web/a" (component "web"), a nested repository: move it out of the component's directory, or add it to .gitignore as "web/a/"; "web/b" (component "web"), a gitlink`)
+		`"web/a" (component "web"), a nested repository: move it out of the component's directory, or add it to .gitignore at the repository's root as the line `+
+			"`/web/a/`"+`; "web/b" (component "web"), a gitlink`)
+}
+
+// QT-5: the suggested .gitignore line escapes the name, so following it
+// ignores that directory; a name no line can carry safely gets the way out
+// of moving it only, and the next entry's text follows at once.
+func TestNestedRepositoryWayOutEscapesTheName(t *testing.T) {
+	assertBlocksBoth(t, nested("web/[x]"),
+		`"web/[x]" (component "web"), a nested repository: move it out of the component's directory, or add it to .gitignore at the repository's root as the line `+
+			"`/web/\\[x\\]/`;")
+	assertBlocksBoth(t, append(nested("web/a\nb"), gitlink("web/c")),
+		`"web/a\nb" (component "web"), a nested repository: move it out of the component's directory; "web/c"`)
 }
 
 // assertBlocksBoth fails unless a gate run and an audit with leftOut
-// block with ErrNestedRepository, mentioning want and no entry outside
+// block with ErrRepositoryInComponent, mentioning want and no entry outside
 // the components, before any gate runs.
 func assertBlocksBoth(t *testing.T, leftOut []domain.LeftOut, want string) {
 	t.Helper()
@@ -122,9 +135,9 @@ func assertBlocksBoth(t *testing.T, leftOut []domain.LeftOut, want string) {
 
 func assertOverlapBlocks(t *testing.T, err error, want string) {
 	t.Helper()
-	if !errors.Is(err, ErrNestedRepository) || !strings.Contains(err.Error(), want) ||
+	if !errors.Is(err, ErrRepositoryInComponent) || !strings.Contains(err.Error(), want) ||
 		strings.Contains(err.Error(), "tools/upstream") || strings.Contains(err.Error(), `"zz"`) {
-		t.Fatalf("err = %v\nwant ErrNestedRepository naming only %s", err, want)
+		t.Fatalf("err = %v\nwant ErrRepositoryInComponent naming only %s", err, want)
 	}
 }
 
@@ -142,8 +155,8 @@ func TestAuditLeavesOutWithinItsPath(t *testing.T) {
 	if !slices.Equal(report.LeftOut, nested("tools/upstream")) || report.ChangedFiles != 1 {
 		t.Fatalf("report = %+v, want tools/a.sh audited and tools/upstream named", report)
 	}
-	if _, err := uc.Execute(t.Context(), AuditInput{}); !errors.Is(err, ErrNestedRepository) {
-		t.Fatalf("whole audit: err = %v, want ErrNestedRepository for web/fork", err)
+	if _, err := uc.Execute(t.Context(), AuditInput{}); !errors.Is(err, ErrRepositoryInComponent) {
+		t.Fatalf("whole audit: err = %v, want ErrRepositoryInComponent for web/fork", err)
 	}
 }
 
@@ -156,8 +169,8 @@ func TestAuditOfAPathInsideALeftOutEntry(t *testing.T) {
 		repo := &fakeRepo{leftOut: []domain.LeftOut{entry}, files: []string{"tools/a.sh"}}
 		gate := &fakeGate{name: "g"}
 		uc := NewRunAudit(NewLoadConfig(fakeSource{cfg: componentsConfig(t)}, repo), repo, []port.Gate{gate})
-		if _, err := uc.Execute(t.Context(), AuditInput{Path: "web/app"}); !errors.Is(err, ErrNestedRepository) {
-			t.Fatalf("audit of web/app inside %s web: err = %v; want ErrNestedRepository", entry.Reason, err)
+		if _, err := uc.Execute(t.Context(), AuditInput{Path: "web/app"}); !errors.Is(err, ErrRepositoryInComponent) {
+			t.Fatalf("audit of web/app inside %s web: err = %v; want ErrRepositoryInComponent", entry.Reason, err)
 		}
 	}
 	for _, entry := range []domain.LeftOut{nested("third")[0], gitlink("third")} {

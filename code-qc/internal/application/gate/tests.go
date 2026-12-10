@@ -22,13 +22,13 @@ type Tests struct {
 	runner    port.TestRunner
 	finder    port.FileFinder
 	foreign   port.ForeignCoverageSource
-	// goCache must pass before go test runs (see GoPreflight).
-	goCache *GoPreflight
+	// goPreflight must pass before go test runs (see GoPreflight).
+	goPreflight *GoPreflight
 }
 
 // NewTests returns the tests gate.
-func NewTests(analyzers map[domain.Language]port.Analyzer, source port.SourceReader, runner port.TestRunner, finder port.FileFinder, foreign port.ForeignCoverageSource, goCache *GoPreflight) *Tests {
-	return &Tests{analyzers: analyzers, source: source, runner: runner, finder: finder, foreign: foreign, goCache: goCache}
+func NewTests(analyzers map[domain.Language]port.Analyzer, source port.SourceReader, runner port.TestRunner, finder port.FileFinder, foreign port.ForeignCoverageSource, goPreflight *GoPreflight) *Tests {
+	return &Tests{analyzers: analyzers, source: source, runner: runner, finder: finder, foreign: foreign, goPreflight: goPreflight}
 }
 
 // Rules lists the rules the gate reports.

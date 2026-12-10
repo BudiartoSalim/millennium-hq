@@ -544,6 +544,8 @@ What blocks, and what to do:
 | `list the filter drivers in git's config` | `git config` failed, for example on a config file it cannot parse. | Fix what git reports after it. |
 | `GIT_CONFIG_COUNT is "x", which is not a count` | The environment holds a `GIT_CONFIG_COUNT` the engine cannot number its own settings after. | Fix or unset it. |
 | `cannot use bare repository` | The directory is a bare repository, or inside one. | Run the engine in a working tree. |
+| `git reported "a\\b", whose name holds a backslash` | A changed, untracked or listed file's name holds a backslash. A backslash separates paths on Windows, where the same name leads elsewhere, so the engine accepts none in a name. | Rename the file. |
+| `git reported a path outside the repository` | Git listed a path that is absolute or has an empty, `.` or `..` part, which no file of the repository has. | Report it as a bug, with the git version. |
 
 ### Nested repositories and gitlinks
 
@@ -562,8 +564,8 @@ or an escape sequence prints escaped) and JSON (`leftOut`, see
   repository, so nothing of it is read or run. Anything else git lists
   with a trailing `/` blocks: a symbolic link, a `.git` that is a link, a
   named pipe or anything but a directory or a regular file, or a directory
-  without `.git`; the message says to remove it or add `<dir>/` to
-  `.gitignore`.
+  without `.git`; the message says to remove it or add its line to the
+  `.gitignore` at the repository's root (see below).
 - **A gitlink**: a submodule's entry, the commit of another repository
   that the index records. `gate` sees one the change moves or adds, when
   git gives its new side the gitlink mode (160000) and it is a directory on
@@ -577,13 +579,23 @@ component's directory, at its root, or holding one, every Go module and
 TypeScript project the gates build there would read its files while no
 gate checks them, so the run blocks with `another repository where a
 component's files are`, naming each, its kind and its component, with the
-way out: move a nested repository out of the component, or add `<dir>/` to
-`.gitignore`; move a submodule out of the component (`git mv`), or remove
-it (`git rm`). A `git add` of a nested repository makes it a gitlink at the
-same place, which blocks the same way. `audit --path` sees the nested
+way out: move a nested repository out of the component, or add the line
+the message prints between backticks to the `.gitignore` at the
+repository's root; move a submodule out of the component (`git mv`), or
+remove it (`git rm`). A `git add` of a nested repository makes it a gitlink
+at the same place, which blocks the same way. `audit --path` sees the nested
 repositories and gitlinks inside the path, and the one that holds it, if
 any: an audit of a path inside a nested repository names it, or blocks
 when a component overlaps it, rather than passing having read nothing.
+
+The `.gitignore` line ignores that directory and nothing else: it is
+`/<dir>/`, anchored at the root so a directory of the same name deeper down
+stays listed, with each `\`, `[`, `]`, `*` and `?` in the name escaped by a
+backslash, so that `scripts/[x]` gives `/scripts/\[x\]/` rather than a
+pattern matching `scripts/x`. A name that is not printable text (a newline,
+an escape sequence) or holds a backtick gets no line, since printing it
+could forge report lines and a newline cannot stand in a `.gitignore`
+pattern: move that repository.
 
 ## Gate failures
 
