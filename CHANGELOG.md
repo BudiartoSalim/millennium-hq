@@ -25,8 +25,9 @@ the findings 0.5.0 deferred. The spec is
   `go env -w`. Allowed: `-mod=readonly|vendor`, `-tags`, `-trimpath`,
   `-buildvcs=false|auto`, `-modcacherw`, `-count`, `-p`, `-a`, `-timeout`.
   Flags such as `-race`, `-run`, `-toolexec` or `-overlay` could choose which
-  tests run or what the go command executes. The message gives the line
-  that keeps the allowed flags. See docs/checks.md.
+  tests run or what the go command executes. The finding names each place
+  that sets a refused flag, the environment and `go env -w` alike, with the
+  command that drops it and keeps the allowed rest. See docs/checks.md.
 - **The engine's shared fallback state folder must be trusted.** Without
   `MILLENNIUM_STATE_DIR`, `CLAUDE_PLUGIN_DATA` or a user cache directory,
   the engine keeps its state in a folder under the system temp directory,
