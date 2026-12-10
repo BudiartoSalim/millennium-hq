@@ -168,6 +168,18 @@ Finding ids without a definition here (EV-n, R2-*, SEC-n, F10-3, L-1, P1-3,
   blocked only on `TestTypeScriptFailsClosed`, the E-4 artefact that AC-16
   removes, so their coverage is confirmed by the integrated gate after P4.
 
+- **E-12, acceptance tests (qa-tester, `tests/acceptance/`).** 239 tests;
+  at 97ee99c, 218 pass and the 21 failures are all P4's (AC-10, AC-11,
+  AC-15, AC-16) or P5's (AC-7, AC-17 docs). Each new-behaviour test was
+  run against f727f00 and failed there for its own reason. The lead
+  accepts two readings: SR-19's ".git FIFO blocks" is tested as "never left
+  out unread" (exit 2, no hang), since git lists such a directory's files,
+  not a repository; SR-20 is tested for a component and a built Go module,
+  and a TypeScript project only by P4's unit tests. Not testable from
+  outside: AC-6 (keepalive), AC-7's real run, AC-17/SR-34 behaviour (a pi
+  session), AC-18; unit-level only: SR-27's other-owner case, SR-28,
+  SR-29 on drvfs, SR-11's Windows rules, the Python half of AC-14.
+
 ## Rejected options
 
 - Skill revisions in this change's pull request (U-1).
