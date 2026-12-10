@@ -150,9 +150,13 @@ your machine:
   that skill alone. Locations are written against `plugin/`, never your
   checkout's path. A test builds every agent's prompt with pi's own
   `systemPrompt` too, and fails when the two differ in anything but the
-  root. Each agent and skill file must be a regular file, not a symlink,
-  whose resolved path is inside `plugin/`: one reached through a directory
-  symlinked to outside it stops the harness before any request.
+  root. Names and files are checked as pi checks them: a skill name must
+  be a plain name (lower-case letters, digits and `-`, starting with a
+  letter, at most 64 characters) after an optional `millennium:` prefix,
+  any other prefix refused; the agent file must be a regular file, not a
+  symlink, whose resolved path is inside `plugin/agents/`, and each
+  skill's `SKILL.md` one inside `plugin/skills/`. Anything else stops the
+  harness before any request.
 - **user:** the case's task, then each file the case names, in a
   `<file path="...">` block, under the path the case gives it.
 
