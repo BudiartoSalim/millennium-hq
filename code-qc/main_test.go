@@ -225,11 +225,10 @@ func TestHookProtectsCheckoutsGitDoesNotList(t *testing.T) {
 	})
 	newline := filepath.Join(root, ".claude", "worktrees", "a\nb")
 	gitIn(t, root, "worktree", "add", "-q", "-b", "nl", newline)
-	ambiguous := "cannot read git's list of worktrees unambiguously"
 	assertHookCases(t, []hookCase{
-		{name: "the config of a worktree named with a newline", event: toolEvent(root, "Edit", "", filepath.Join(newline, ".millennium", "config.json")), wantCode: 2, want: ambiguous},
-		{name: "a role call while the list is ambiguous", event: toolEvent(root, "Read", "millennium:qa-tester", filepath.Join(root, "README.md")), wantCode: 2, want: ambiguous},
-		{name: "a write while the list is ambiguous", event: toolEvent(root, "Write", "", filepath.Join(moved, "main.go")), wantCode: 2, want: ambiguous},
+		{name: "the config of a worktree named with a newline", event: toolEvent(root, "Edit", "", filepath.Join(newline, ".millennium", "config.json")), want: denied},
+		{name: "a role call with such a worktree", event: toolEvent(root, "Read", "millennium:qa-tester", filepath.Join(root, "README.md"))},
+		{name: "code in that worktree", event: toolEvent(root, "Write", "", filepath.Join(newline, "main.go"))},
 		{name: "a read, which needs no list", event: toolEvent(root, "Read", "", filepath.Join(root, "README.md"))},
 	})
 }

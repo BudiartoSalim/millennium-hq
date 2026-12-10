@@ -839,7 +839,7 @@ func TestAgentsCannotApplyAConfigHoweverItIsSpelled(t *testing.T) {
 		"./code-qc/millennium-code-qc.exe  config   apply":                       true,
 		"millennium-code-qc config explain main.go":                              false,
 		"'/home/u/.claude/plugins/m/scripts/millennium-code-qc' config validate": false,
-		"git config apply.whitespace fix":                                        false,
+		"git config --get apply.whitespace":                                      false,
 	} {
 		if got := Guard(cfg, ToolCall{Tool: "Bash", Command: command}); got.Deny != wantDeny {
 			t.Errorf("%q: deny %v, want %v", command, got.Deny, wantDeny)
