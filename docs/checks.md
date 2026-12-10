@@ -545,7 +545,7 @@ What blocks, and what to do:
 | `GIT_CONFIG_COUNT is "x", which is not a count` | The environment holds a `GIT_CONFIG_COUNT` the engine cannot number its own settings after. | Fix or unset it. |
 | `cannot use bare repository` | The directory is a bare repository, or inside one. | Run the engine in a working tree. |
 | `git reported "a\\b", whose name holds a backslash` | A changed, untracked or listed file's name holds a backslash. A backslash separates paths on Windows, where the same name leads elsewhere, so the engine accepts none in a name. | Rename the file. |
-| `git reported a path outside the repository` | Git listed a path that is absolute or has an empty, `.` or `..` part, which no file of the repository has. | Report it as a bug, with the git version. |
+| `git reported a path outside the repository` | Git listed a path the engine cannot place inside the repository (absolute, or with an empty, `.` or `..` part), so it blocks rather than guess where the file is. | Check for a symbolic link on the way to the file, or a path git was given from outside the repository. |
 
 ### Nested repositories and gitlinks
 

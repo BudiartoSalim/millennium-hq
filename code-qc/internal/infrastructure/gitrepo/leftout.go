@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 
-	"millennium-code-qc/internal/application/usecase"
 	"millennium-code-qc/internal/domain"
 )
 
@@ -111,10 +110,10 @@ func (r *Repository) nestedRepository(dir string) error {
 }
 
 // ignoreNested is the way out of a nested repository at dir that cannot
-// be left out: the .gitignore line is the one the use case suggests, so
-// both escape the name alike.
+// be left out. The use case builds its .gitignore line with the same
+// domain.IgnoreWayOut, so both escape the name alike.
 func ignoreNested(dir string) string {
-	return "remove it" + usecase.IgnoreWayOut(dir)
+	return "remove it" + domain.IgnoreWayOut(dir)
 }
 
 // describeType names what a path that should be a directory or a regular

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"millennium-code-qc/internal/application/usecase"
+	"millennium-code-qc/internal/domain"
 )
 
 // QT-5: the .gitignore line the way out of a nested repository prints,
@@ -66,7 +66,7 @@ func assertIgnoresOnly(t *testing.T, dir, line, name string, others []string) {
 // way out; one holding a backslash it refuses before (QT-6).
 func printedLine(t *testing.T, repo *Repository, name string) string {
 	t.Helper()
-	wayOut := usecase.IgnoreWayOut(name)
+	wayOut := domain.IgnoreWayOut(name)
 	if !strings.Contains(name, `\`) {
 		if err := repo.nestedRepository(name); err == nil || !strings.HasSuffix(err.Error(), "remove it"+wayOut) {
 			t.Fatalf("nestedRepository(%q): err = %v; want it to end with %q", name, err, wayOut)

@@ -38,7 +38,7 @@ func overlapProblem(entry domain.LeftOut, component domain.Component) string {
 	where := fmt.Sprintf("%q (component %q)", entry.Path, component.Name())
 	switch entry.Reason {
 	case domain.LeftOutNestedRepository:
-		return where + ", a nested repository: move it out of the component's directory" + IgnoreWayOut(entry.Path)
+		return where + ", a nested repository: move it out of the component's directory" + domain.IgnoreWayOut(entry.Path)
 	case domain.LeftOutGitlink:
 		return where + ", a gitlink (a submodule's commit): move the submodule out of the component's directory (`git mv`), or remove it (`git rm`)"
 	}
