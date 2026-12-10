@@ -5,6 +5,7 @@
 // checks a run can produce, each reply within the harness's cap, and the
 // counts in step with the runs' flags. A case is named only by comparison
 // with the names of evals/cases, never used to build a path.
+import { maxRuns, maxTimeoutSeconds } from "./args.ts";
 import type { CheckResult } from "./checks.ts";
 import { maxResponseBytes } from "./client.ts";
 import type { CheckRate, Header } from "./report.ts";
@@ -30,8 +31,6 @@ export interface SavedReport {
   cases: SavedCase[];
 }
 
-/** maxRuns is the most runs per case the harness makes (--runs). */
-export const maxRuns = 100;
 /** maxChecks is the most checks a case may hold. */
 export const maxChecks = 50;
 
@@ -51,7 +50,9 @@ export function parseSavedReport(source: string, caseNames: readonly string[]): 
   const top = fields(value, "the report", ["model", "endpoint", "runsPerCase", "timeoutSeconds", "bodyExtra", "stopped", "cases"]);
   const runs = whole(top["runsPerCase"], "runsPerCase", 1, maxRuns);
   const seconds = top["timeoutSeconds"];
-  if (typeof seconds !== "number" || !(seconds > 0 && seconds <= 86_400)) throw new ReportError("timeoutSeconds must be a number above 0, at most 86400");
+  if (typeof seconds !== "number" || !(seconds > 0 && seconds <= maxTimeoutSeconds)) {
+    throw new ReportError(`timeoutSeconds must be a number above 0, at most ${String(maxTimeoutSeconds)}`);
+  }
   const header: Header = {
     model: text(top["model"], "model"),
     endpoint: text(top["endpoint"], "endpoint"),

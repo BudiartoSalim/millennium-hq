@@ -1,7 +1,8 @@
 # Runs the engine's Windows-specific code on Windows: the path walk that
-# follows directory junctions and volume mount points, 8.3 short names, and
-# the guard end to end through a junction. Nothing else runs it, and it
-# cannot be run on Linux. See docs/releasing.md.
+# follows directory junctions and volume mount points, 8.3 short names, the
+# guard end to end through a junction, and the state folder's Windows
+# fallback. Nothing else runs it, and it cannot be run on Linux. See
+# docs/releasing.md.
 #
 # No third-party actions, as in release-code-qc.yml: the commit is fetched
 # with git, and Go comes from the official zip, checked against a pinned
@@ -80,3 +81,7 @@ jobs:
           grep -q -- '--- PASS: TestWalkFollowsAJunctionToAVolumeByItsGUID ' ../../walk.log
           go test -count=1 -v -run '^TestHookFollowsJunctionsOnWindows$' . | tee ../../hook.log
           grep -q -- '--- PASS: TestHookFollowsJunctionsOnWindows ' ../../hook.log
+          # The statestore's Windows-only test (store_windows_test.go): the
+          # fallback state folder must block, and the test must have run.
+          go test -count=1 -v -run '^TestSharedFolderAlwaysBlocksOnWindows$' ./internal/infrastructure/statestore/ | tee ../../state.log
+          grep -q -- '--- PASS: TestSharedFolderAlwaysBlocksOnWindows ' ../../state.log

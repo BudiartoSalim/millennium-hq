@@ -1,10 +1,14 @@
 // The system prompt of a case: the agent's instructions and the skills it
 // preloads, in the form pi's systemPrompt (pi/src/agents.ts) builds, or one
 // skill on its own for the roles that run as skills (the tech lead,
-// solution-design). Names and files are checked as pi checks them; the one
-// difference is that skill locations are written against a fixed root
-// instead of the checkout's absolute path, so the prompt is the same on
-// every machine and tells the endpoint nothing about this one.
+// solution-design). Skill names and files are checked as pi checks them: a
+// plain name after an optional millennium: prefix (any other prefix is
+// refused), and a SKILL.md that is a regular file whose real path is inside
+// the plugin's skills folder, at most the size cap. The one difference is
+// that skill locations are written against a fixed root instead of the
+// checkout's absolute path, so the prompt is the same on every machine and
+// tells the endpoint nothing about this one. Agent names and files, which pi
+// takes from its own list, are held to the same rules in the agents folder.
 // prompt.test.ts compares the result with pi's systemPrompt for every agent.
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
@@ -15,18 +19,24 @@ export class PromptError extends Error {}
 /** promptRoot stands in for the plugin directory in skill locations. */
 export const promptRoot = "plugin";
 
-const name = /^[a-z][a-z0-9-]*$/;
+// pi's plainName, skillPrefix and maxSkillBytes (pi/src/agents.ts). A name
+// becomes a path and an attribute in the prompt, so only plain names pass.
+const plainName = /^[a-z][a-z0-9-]{0,63}$/;
+const plainNameRule = "a name holds only lower-case letters, digits and '-', starts with a letter and has at most 64 characters";
+const skillPrefix = "millennium:";
 const maxDefinitionBytes = 128 * 1024;
+
+type Folder = "agents" | "skills";
 
 /** agentPrompt builds the system prompt of the agent in plugin/agents/<agent>.md. */
 export function agentPrompt(pluginRoot: string, agent: string): string {
   checkName(agent, "agent");
-  const { fields, body } = parseDefinition(readDefinition(pluginRoot, ["agents", `${agent}.md`], `agent ${agent}`), `agent ${agent}`);
+  const { fields, body } = parseDefinition(readDefinition(pluginRoot, "agents", `${agent}.md`, `agent ${agent}`), `agent ${agent}`);
   if (fields.get("name") !== agent) throw new PromptError(`agent ${agent}: its frontmatter names ${JSON.stringify(fields.get("name"))}`);
   const skills = fields.get("skills") ?? [];
   if (!Array.isArray(skills)) throw new PromptError(`agent ${agent}: skills must be a list`);
   const parts = [body];
-  for (const skill of skills) parts.push(skillBlock(pluginRoot, skill.slice(skill.lastIndexOf(":") + 1)));
+  for (const listed of skills) parts.push(skillBlock(pluginRoot, bareSkillName(agent, listed)));
   return parts.join("\n\n");
 }
 
@@ -41,26 +51,36 @@ export function skillPrompt(pluginRoot: string, skill: string): string {
 
 function skillBlock(pluginRoot: string, skill: string): string {
   checkName(skill, "skill");
-  const text = readDefinition(pluginRoot, ["skills", skill, "SKILL.md"], `skill ${skill}`);
+  const text = readDefinition(pluginRoot, "skills", `${skill}/SKILL.md`, `skill ${skill}`);
   const body = text.replace(/^---\n[\s\S]*?\n---\n/, "").trim();
   const dir = `${promptRoot}/skills/${skill}`;
   return `<skill name="${skill}" location="${dir}/SKILL.md">\nReferences are relative to ${dir}.\n\n${body}\n</skill>`;
 }
 
 function checkName(value: string, kind: string): void {
-  if (!name.test(value)) throw new PromptError(`${kind} ${JSON.stringify(value)}: a name holds only lower-case letters, digits and '-', starting with a letter`);
+  if (!plainName.test(value)) throw new PromptError(`${kind} ${JSON.stringify(value)}: ${plainNameRule}`);
 }
 
-// readDefinition reads a file of the plugin. lstat sees only the last step of
-// the path, so a symlinked agents or skill directory is caught by resolving
-// the whole path: what the prompt holds is sent to the endpoint.
-function readDefinition(pluginRoot: string, parts: string[], what: string): string {
-  const path = join(pluginRoot, ...parts);
+// bareSkillName drops the plugin's own prefix from a skill the agent lists;
+// any other prefix names another plugin's skill, and is refused as pi does.
+function bareSkillName(agent: string, listed: string): string {
+  const bare = listed.startsWith(skillPrefix) ? listed.slice(skillPrefix.length) : listed;
+  if (!plainName.test(bare)) throw new PromptError(`agent ${agent}: skill ${JSON.stringify(listed)}: ${plainNameRule}, after an optional ${skillPrefix} prefix`);
+  return bare;
+}
+
+// readDefinition reads a file of the plugin's agents or skills folder. lstat
+// sees only the last step of the path, so a linked skill directory, or a
+// linked agents or skills folder, is caught by resolving the whole path:
+// what the prompt holds is sent to the endpoint.
+function readDefinition(pluginRoot: string, folder: Folder, file: string, what: string): string {
+  const shown = `plugin/${folder}/${file}`;
+  const path = join(pluginRoot, folder, ...file.split("/"));
   const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (stat === undefined) throw new PromptError(`${what}: no file plugin/${parts.join("/")}`);
-  if (stat.isSymbolicLink() || !stat.isFile()) throw new PromptError(`${what}: plugin/${parts.join("/")} is not a regular file`);
-  if (!realpathSync(path).startsWith(realpathSync(pluginRoot) + sep)) throw new PromptError(`${what}: plugin/${parts.join("/")} resolves outside the plugin`);
-  if (stat.size > maxDefinitionBytes) throw new PromptError(`${what}: plugin/${parts.join("/")} is larger than ${String(maxDefinitionBytes)} bytes`);
+  if (stat === undefined) throw new PromptError(`${what}: no file ${shown}`);
+  if (stat.isSymbolicLink() || !stat.isFile()) throw new PromptError(`${what}: ${shown} is not a regular file`);
+  if (!realpathSync(path).startsWith(join(realpathSync(pluginRoot), folder) + sep)) throw new PromptError(`${what}: ${shown} resolves outside plugin/${folder}`);
+  if (stat.size > maxDefinitionBytes) throw new PromptError(`${what}: ${shown} is larger than ${String(maxDefinitionBytes)} bytes`);
   return readFileSync(path, "utf8").replaceAll("\r\n", "\n");
 }
 

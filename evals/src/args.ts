@@ -28,6 +28,11 @@ export interface RescoreOptions {
 /** Command is what the command line asks for: a run against an endpoint, or a re-score of a saved report. */
 export type Command = { mode: "run"; options: Options } | { mode: "rescore"; options: RescoreOptions };
 
+/** maxRuns is the most runs per case (--runs); a saved report holds no more. */
+export const maxRuns = 100;
+/** maxTimeoutSeconds is the longest --timeout, 24 hours; a saved report's timeoutSeconds is held to it too. */
+export const maxTimeoutSeconds = 86_400;
+
 export const usage = `usage: node evals/src/main.ts --endpoint URL --model NAME [--case GLOB] [--runs N]
                     [--body-extra FILE] [--format text|json] [--timeout SECONDS]
        node evals/src/main.ts --rescore REPORT [--format text|json]
@@ -35,10 +40,10 @@ export const usage = `usage: node evals/src/main.ts --endpoint URL --model NAME 
   --endpoint URL      the server's base URL; requests go to URL/v1/chat/completions
   --model NAME        the model name sent in each request
   --case GLOB         the cases to run, by directory name (* and ?); default: all
-  --runs N            runs per case, 1 to 100; default 3
+  --runs N            runs per case, 1 to ${String(maxRuns)}; default 3
   --body-extra FILE   a JSON object merged into every request body
   --format text|json  text on stderr (default), or JSON on stdout
-  --timeout SECONDS   per request, connection to last byte; default 300, at most 86400 (24 h)
+  --timeout SECONDS   per request, connection to last byte; default 300, at most ${String(maxTimeoutSeconds)} (24 h)
   --rescore REPORT    judge the replies a --format json report saved with the current checks;
                       sends no request, so it takes none of the flags above but --format
 
@@ -115,7 +120,7 @@ function caseGlob(value: string): string {
 
 function runs(value: string): number {
   const n = /^[0-9]{1,3}$/.test(value) ? Number(value) : NaN;
-  if (!(n >= 1 && n <= 100)) throw new UsageError("--runs must be a whole number from 1 to 100");
+  if (!(n >= 1 && n <= maxRuns)) throw new UsageError(`--runs must be a whole number from 1 to ${String(maxRuns)}`);
   return n;
 }
 
@@ -126,7 +131,7 @@ function format(value: string): Format {
 
 function timeout(value: string): number {
   const seconds = /^[0-9]{1,5}(\.[0-9]{1,3})?$/.test(value) ? Number(value) : NaN;
-  if (!(seconds > 0 && seconds <= 86_400)) throw new UsageError("--timeout must be a number of seconds above 0, at most 86400");
+  if (!(seconds > 0 && seconds <= maxTimeoutSeconds)) throw new UsageError(`--timeout must be a number of seconds above 0, at most ${String(maxTimeoutSeconds)}`);
   return Math.round(seconds * 1000);
 }
 

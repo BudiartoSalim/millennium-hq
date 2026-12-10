@@ -114,7 +114,9 @@ names, and the call that lists where Windows mounts a volume. The job runs
 `interface/cli`, and
 the end-to-end hook test through a junction
 (`TestHookFollowsJunctionsOnWindows`), and fails unless the junction tests
-ran and passed rather than matched nothing. Like the release workflow it
+and the state folder's Windows test (`TestSharedFolderAlwaysBlocksOnWindows`:
+the fallback in the shared temporary directory blocks) ran and passed
+rather than matched nothing. Like the release workflow it
 uses no third-party actions: git fetches the commit with the job's
 read-only token, and Go comes from the official
 `<version>.windows-amd64.zip`, checked against `GO_SHA256_WINDOWS`. The job

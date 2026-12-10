@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { savedReport, savedRun } from "./__tests__/fixtures.ts";
+import { parseArgs } from "./args.ts";
 import { parseSavedReport, ReportError } from "./saved.ts";
 
 const names = ["lead-spec", "review"];
@@ -100,3 +101,22 @@ test("parseSavedReport holds a case to the harness's most runs and checks", () =
   const checks = Array.from({ length: 51 }, (_, i) => ({ name: `c${String(i)}`, passed: 0, runs: 2 }));
   assert.throws(() => parseSavedReport(edit((r) => (kase(r).checks = checks)), names), /checks holds 51 entries, more than the 50 a run writes/);
 });
+
+// The limits live once, in args.ts: a saved report holds the runs and the
+// timeout a run's command line takes, at the edge and one step past it.
+test("parseSavedReport takes the --runs and --timeout a run takes, and no more", () => {
+  const minimal = ["--endpoint", "http://127.0.0.1:8080", "--model", "m"];
+  const header = (runs: number, seconds: number) => parseSavedReport(edit((r) => Object.assign(r, { runsPerCase: runs, timeoutSeconds: seconds })), names).header;
+  assert.equal(parseArgs([...minimal, "--runs", "100"]).runs, 100);
+  assert.equal(header(100, 300).runs, 100);
+  assert.throws(() => parseArgs([...minimal, "--runs", "101"]), /--runs must be a whole number from 1 to 100$/);
+  assert.throws(() => header(101, 300), reportError("runsPerCase must be a whole number from 1 to 100"));
+  assert.equal(parseArgs([...minimal, "--timeout", "86400"]).timeoutMs, 86_400_000);
+  assert.equal(header(2, 86_400).timeoutMs, 86_400_000);
+  assert.throws(() => parseArgs([...minimal, "--timeout", "86400.001"]), /at most 86400$/);
+  assert.throws(() => header(2, 86_400.001), reportError("timeoutSeconds must be a number above 0, at most 86400"));
+});
+
+function reportError(message: string): (error: unknown) => boolean {
+  return (error) => error instanceof ReportError && error.message === message;
+}
