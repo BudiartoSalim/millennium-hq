@@ -399,7 +399,7 @@ func TestLeftOutIsAlwaysShown(t *testing.T) {
 	}
 	want := []string{
 		`  left out: "a\nb\x1b[31mc", a nested repository outside every component: git lists none of its files, so no gate reads them` + "\n",
-		`  left out: "sub", a gitlink: its files are the submodule's own repository's, so no gate reads them` + "\n",
+		`  left out: "sub", a gitlink outside every component: its files are the submodule's own repository's, so no gate reads them` + "\n",
 	}
 	blocked := domain.Report{Enabled: true, Results: []domain.GateResult{{Gate: "g", Findings: []domain.Finding{{Gate: "g", Rule: "r", Message: "m"}}}}}
 	pass := passing
@@ -422,6 +422,27 @@ func TestLeftOutIsAlwaysShown(t *testing.T) {
 	plain.run(t, "gate", "--format", "json")
 	if strings.Contains(plain.stdout.String(), "leftOut") || strings.Contains(plain.stderr.String(), "left out") {
 		t.Fatalf("a report with nothing left out names something: %s", plain.stdout.String())
+	}
+}
+
+// MR-4: every reason the domain lists has a text of its own, none of them
+// the text of a reason this build does not know, which names the reason
+// escaped.
+func TestLeftOutReasonHandlesEachReason(t *testing.T) {
+	unknown := leftOutReason("other\x1b")
+	if !strings.Contains(unknown, `"other\x1b"`) {
+		t.Fatalf("an unknown reason reads %q; want it named, escaped", unknown)
+	}
+	seen := map[string]domain.LeftOutReason{}
+	for _, reason := range domain.LeftOutReasons() {
+		text := leftOutReason(reason)
+		if text == leftOutReason("other") || strings.Contains(text, "does not know") {
+			t.Fatalf("reason %q has no text of its own: %q", reason, text)
+		}
+		if other, ok := seen[text]; ok {
+			t.Fatalf("reasons %q and %q share the text %q", reason, other, text)
+		}
+		seen[text] = reason
 	}
 }
 

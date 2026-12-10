@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -25,6 +24,7 @@ import (
 	"millennium-code-qc/internal/application/port"
 	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/goanalyzer"
+	"millennium-code-qc/internal/infrastructure/strictfile"
 )
 
 //go:embed scripts/run_tests.py
@@ -232,60 +232,11 @@ func makeReportDir(base string) (string, error) {
 }
 
 // readReport reads the profile or report a suite wrote, only if it is a
-// regular file: never through a link, opened without blocking (a FIFO
-// would block the open, and the gate with it), checked after opening to be
-// the file inspected, and at most maxReportBytes. A missing file is an
-// error wrapping fs.ErrNotExist.
+// regular file of at most maxReportBytes, never through a link nor waiting
+// on a FIFO (see strictfile.ReadRegular). A missing file is an error
+// wrapping fs.ErrNotExist.
 func readReport(path string) ([]byte, error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is %s, not a regular file", path, describeMode(info.Mode()))
-	}
-	f, err := openReport(path)
-	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", path, err)
-	}
-	defer f.Close()
-	opened, err := f.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("inspect %s: %w", path, err)
-	}
-	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
-		return nil, fmt.Errorf("%s changed while it was being read", path)
-	}
-	if opened.Size() > maxReportBytes {
-		return nil, fmt.Errorf("%s is larger than %d bytes", path, maxReportBytes)
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxReportBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
-	}
-	if len(data) > maxReportBytes {
-		return nil, fmt.Errorf("%s is larger than %d bytes", path, maxReportBytes)
-	}
-	return data, nil
-}
-
-// openReport opens a report to read, failing on a link and returning at
-// once on a FIFO, where the OS has the flags (see openNoFollow).
-func openReport(path string) (*os.File, error) {
-	return os.OpenFile(path, os.O_RDONLY|openNoFollow, 0)
-}
-
-// describeMode names a kind of file that is not a regular one.
-func describeMode(mode fs.FileMode) string {
-	switch {
-	case mode.IsDir():
-		return "a directory"
-	case mode&fs.ModeSymlink != 0:
-		return "a symlink"
-	case mode&fs.ModeNamedPipe != 0:
-		return "a named pipe"
-	}
-	return "a special file"
+	return strictfile.ReadRegular(path, maxReportBytes)
 }
 
 // parseGoProfile reads "import/path/file.go:10.2,12.3 2 1" lines: a block

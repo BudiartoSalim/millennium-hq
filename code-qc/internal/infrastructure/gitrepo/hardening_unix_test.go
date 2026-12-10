@@ -359,7 +359,7 @@ func assertLazyReadFails(t *testing.T, repo *Repository, blob string) {
 	t.Helper()
 	lazy := repo.pinned()
 	lazy.env = append(lazy.env, "GIT_NO_LAZY_FETCH=0")
-	if data, err := lazy.output(t.Context(), "cat-file", "blob", blob); err == nil {
+	if data, err := lazy.output(t.Context(), maxSourceBytes, "cat-file", "blob", blob); err == nil {
 		t.Fatalf("with GIT_NO_LAZY_FETCH off: cat-file = %q; want an error for a blob the clone lacks", data)
 	}
 }

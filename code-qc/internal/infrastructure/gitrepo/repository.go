@@ -13,7 +13,6 @@
 package gitrepo
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -148,7 +147,7 @@ func (r *Repository) Tracked(ctx context.Context, rev, path string) (bool, error
 	if err != nil || !exists {
 		return false, err
 	}
-	out, err := r.git(ctx, "ls-tree", "--name-only", "-z", rev, "--", path)
+	out, err := r.git(ctx, maxListing, "ls-tree", "--name-only", "-z", rev, "--", path)
 	if err != nil {
 		return false, fmt.Errorf("look up %s in %s: %w", path, rev, err)
 	}
@@ -169,7 +168,7 @@ func (r *Repository) baseTree(ctx context.Context, base string) (string, error) 
 	if err := checkRevision(base); err != nil {
 		return "", err
 	}
-	out, err := r.git(ctx, "rev-parse", "--verify", "--quiet", base+"^{tree}")
+	out, err := r.git(ctx, maxLineOutput, "rev-parse", "--verify", "--quiet", base+"^{tree}")
 	if err != nil {
 		return "", fmt.Errorf("resolve base %q: %w", base, err)
 	}
@@ -179,7 +178,7 @@ func (r *Repository) baseTree(ctx context.Context, base string) (string, error) 
 // emptyTree asks git for the empty tree's id, which differs between SHA-1
 // and SHA-256 repositories.
 func (r *Repository) emptyTree(ctx context.Context) (string, error) {
-	out, err := r.git(ctx, "hash-object", "-t", "tree", "--stdin")
+	out, err := r.git(ctx, maxLineOutput, "hash-object", "-t", "tree", "--stdin")
 	if err != nil {
 		return "", fmt.Errorf("compute empty tree: %w", err)
 	}
@@ -187,7 +186,7 @@ func (r *Repository) emptyTree(ctx context.Context) (string, error) {
 }
 
 func (r *Repository) hasCommit(ctx context.Context, rev string) (bool, error) {
-	_, err := r.git(ctx, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+	_, err := r.git(ctx, maxLineOutput, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 		return false, nil
@@ -207,21 +206,16 @@ func (r *Repository) Supported() error { return r.unsupported }
 // git runs a command that reads objects, refs, the index or the worktree
 // records, and no file through a filter: it needs no filter listing, so a
 // config the engine cannot neutralise, or a git too old to, does not stop
-// it.
-func (r *Repository) git(ctx context.Context, args ...string) ([]byte, error) {
-	return r.pinned().output(ctx, args...)
-}
-
-// gitLimited is git for a command whose output the repository controls the
-// size of.
-func (r *Repository) gitLimited(ctx context.Context, limit int, args ...string) ([]byte, error) {
-	return r.pinned().limited(ctx, limit, args...)
+// it. Its output is refused past limit bytes (see gitCall.output).
+func (r *Repository) git(ctx context.Context, limit int, args ...string) ([]byte, error) {
+	return r.pinned().output(ctx, limit, args...)
 }
 
 // diffWorkingTree runs a diff against the working tree, which reads
 // stat-dirty files through their filters: with every filter driver
 // neutralised. The config is listed once, with the locations pinned, so the
-// drivers listed are those of the config every later diff reads.
+// drivers listed are those of the config every later diff reads. A diff
+// prints at most maxListing bytes.
 func (r *Repository) diffWorkingTree(ctx context.Context, args ...string) ([]byte, error) {
 	r.listed.Do(func() { r.filterEnv, r.filterErr = r.neutralised(ctx) })
 	if r.filterErr != nil {
@@ -229,7 +223,7 @@ func (r *Repository) diffWorkingTree(ctx context.Context, args ...string) ([]byt
 	}
 	c := r.pinned()
 	c.env = append(c.env, r.filterEnv...)
-	return c.output(ctx, args...)
+	return c.output(ctx, maxListing, args...)
 }
 
 // pinned is how every git call after Open runs: in root, naming the
@@ -244,7 +238,7 @@ func (r *Repository) neutralised(ctx context.Context) ([]string, error) {
 	if r.unsupported != nil {
 		return nil, r.unsupported
 	}
-	entries, err := listedConfig(r.pinned().limited(ctx, maxConfigList, "config", "--null", "--get-regexp", filterPattern))
+	entries, err := listedConfig(r.pinned().output(ctx, maxConfigList, "config", "--null", "--get-regexp", filterPattern))
 	if err != nil {
 		return nil, err
 	}
@@ -261,28 +255,41 @@ type gitCall struct {
 	env []string
 }
 
-func (c gitCall) output(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := c.command(ctx, args)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, &gitError{args: args, stderr: strings.TrimSpace(stderr.String()), err: err}
-	}
-	return out, nil
-}
+// Limits of what one git command may print. The repository decides how
+// much that is, so every call names one: past it the call fails, saying
+// which command printed how much, and nothing is parsed, since the first
+// part of a listing can read as a different answer. Each is far past what
+// any real repository makes git print. They are variables only so that
+// tests can lower them.
+var (
+	// maxLineOutput bounds a command that prints a version, an object id
+	// or a size, or a few paths: a path is at most a few KiB, and 32,767
+	// UTF-16 units on Windows.
+	maxLineOutput = 1 << 20
+	// maxListing bounds a listing of the repository's paths (ls-files,
+	// diff --raw, ls-tree) and a diff of one file. The largest repositories
+	// known hold a few million files, and git lists each in under 200
+	// bytes, even with SHA-256 object ids: a few hundred MiB. A diff of a
+	// file stays under that unless the file is larger than any source file.
+	maxListing = 1 << 30
+)
 
-// limited is output for a command whose output the repository controls the
-// size of: more than limit bytes is an error, not a buffer that grows.
-func (c gitCall) limited(ctx context.Context, limit int, args ...string) ([]byte, error) {
+// maxGitStderr bounds what of git's stderr an error message quotes; it is
+// only shown, so the rest is dropped.
+const maxGitStderr = 64 << 10
+
+// output runs git with args and returns its stdout, refusing more than
+// limit bytes: that is an error, not a buffer that grows, and the command
+// stops when the pipe closes.
+func (c gitCall) output(ctx context.Context, limit int, args ...string) ([]byte, error) {
 	cmd := c.command(ctx, args)
 	stdout := boundedio.New(limit, boundedio.Refuse)
-	var stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = stdout, &stderr
+	stderr := boundedio.New(maxGitStderr, boundedio.KeepHead)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 	err := cmd.Run()
 	out, overflow := stdout.Bytes()
 	if overflow != nil {
-		return nil, fmt.Errorf("git %s %w", strings.Join(args, " "), overflow)
+		return nil, fmt.Errorf("git %s %w, more than any real repository makes it print, so none of it is read", strings.Join(args, " "), overflow)
 	}
 	if err != nil {
 		return nil, &gitError{args: args, stderr: strings.TrimSpace(stderr.String()), err: err}

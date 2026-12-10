@@ -77,8 +77,10 @@ func TestNestedRepositoryBlocksWhatIsNotOne(t *testing.T) {
 		{"link", `git lists "link" as a nested repository, but it is a symbolic link, not a directory`},
 		{"pipe", `"pipe/.git" is a named pipe, where a nested repository has a directory or a gitfile`},
 		{"plain", `inspect nested repository "plain"`},
+		{"plain", `: remove it, or add "plain/" to .gitignore`},
 		{"file", `but it is a regular file, not a directory`},
 		{"gone", `inspect nested repository "gone"`},
+		{"gone", `: remove it, or add "gone/" to .gitignore`},
 		{"../outside", "outside the repository"},
 	}
 	for _, tt := range tests {

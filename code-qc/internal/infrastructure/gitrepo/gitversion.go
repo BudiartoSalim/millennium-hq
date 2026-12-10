@@ -28,7 +28,7 @@ func (v gitVersion) String() string { return fmt.Sprintf("%d.%d", v.major, v.min
 // git can tell whether a repository is opted in, and only an opted-in
 // repository needs the diffs.
 func gitSupport(ctx context.Context, dir string) error {
-	out, err := gitCall{dir: dir}.output(ctx, "version")
+	out, err := gitCall{dir: dir}.output(ctx, maxLineOutput, "version")
 	if err != nil {
 		return fmt.Errorf("ask git for its version: %w", err)
 	}

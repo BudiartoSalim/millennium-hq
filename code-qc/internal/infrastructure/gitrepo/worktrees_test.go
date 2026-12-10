@@ -91,14 +91,14 @@ func assertSameSet(t *testing.T, got, want []string) {
 func TestWorktreeListIsBounded(t *testing.T) {
 	main, _, _ := worktreeRepo(t)
 	in := gitCall{dir: main}
-	_, err := in.limited(t.Context(), 16, "worktree", "list", "--porcelain")
+	_, err := in.output(t.Context(), 16, "worktree", "list", "--porcelain")
 	if err == nil || !strings.Contains(err.Error(), "printed more than 16 bytes") {
 		t.Fatalf("err = %v, want the output limit", err)
 	}
-	if out, err := in.limited(t.Context(), maxWorktreeList, "rev-parse", "--is-inside-work-tree"); err != nil || trimLine(out) != "true" {
+	if out, err := in.output(t.Context(), maxWorktreeList, "rev-parse", "--is-inside-work-tree"); err != nil || trimLine(out) != "true" {
 		t.Fatalf("within the limit: %q, %v", out, err)
 	}
-	if _, err := in.limited(t.Context(), maxWorktreeList, "rev-parse", "--verify", "no-such-rev"); err == nil || !strings.Contains(err.Error(), "git rev-parse") {
+	if _, err := in.output(t.Context(), maxWorktreeList, "rev-parse", "--verify", "no-such-rev"); err == nil || !strings.Contains(err.Error(), "git rev-parse") {
 		t.Fatalf("a failing command: err = %v", err)
 	}
 }

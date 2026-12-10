@@ -1,0 +1,9 @@
+//go:build unix
+
+package strictfile
+
+import "syscall"
+
+// openFlags make opening a file fail on a link and return at once on a
+// named pipe, whatever was swapped in after it was inspected.
+const openFlags = syscall.O_NOFOLLOW | syscall.O_NONBLOCK

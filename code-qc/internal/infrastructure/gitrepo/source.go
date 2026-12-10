@@ -72,7 +72,7 @@ func (r *Repository) trackedFiles(ctx context.Context) ([]string, []domain.LeftO
 // listFields runs `git ls-files` with the given selection and returns its
 // entries as git wrote them.
 func (r *Repository) listFields(ctx context.Context, selection ...string) ([]string, error) {
-	out, err := r.git(ctx, append(append([]string{"ls-files"}, selection...), "-z")...)
+	out, err := r.git(ctx, maxListing, append(append([]string{"ls-files"}, selection...), "-z")...)
 	if err != nil {
 		return nil, fmt.Errorf("list files: %w", err)
 	}
@@ -135,7 +135,7 @@ func (r *Repository) ReadAt(ctx context.Context, rev, p string) ([]byte, bool, e
 	if err != nil || !found {
 		return nil, false, err
 	}
-	sizeOut, err := r.git(ctx, "cat-file", "-s", blob)
+	sizeOut, err := r.git(ctx, maxLineOutput, "cat-file", "-s", blob)
 	if err != nil {
 		return nil, false, fmt.Errorf("size of %s at %s: %w", p, rev, err)
 	}
@@ -143,7 +143,9 @@ func (r *Repository) ReadAt(ctx context.Context, rev, p string) ([]byte, bool, e
 	if err != nil || size > maxSourceBytes {
 		return nil, false, fmt.Errorf("%s at %s is larger than %d bytes or has an unreadable size", p, rev, maxSourceBytes)
 	}
-	data, err := r.git(ctx, "cat-file", "blob", blob)
+	// The size was checked, but the object could change between the two
+	// calls; the limit holds whatever cat-file then prints.
+	data, err := r.git(ctx, maxSourceBytes, "cat-file", "blob", blob)
 	if err != nil {
 		return nil, false, fmt.Errorf("read %s at %s: %w", p, rev, err)
 	}
@@ -153,7 +155,7 @@ func (r *Repository) ReadAt(ctx context.Context, rev, p string) ([]byte, bool, e
 // blobAt finds the blob of p in rev from `git ls-tree` output:
 // "<mode> <type> <object>\t<path>". A submodule or tree is not a file.
 func (r *Repository) blobAt(ctx context.Context, rev, p string) (string, bool, error) {
-	out, err := r.git(ctx, "ls-tree", "-z", rev, "--", p)
+	out, err := r.git(ctx, maxListing, "ls-tree", "-z", rev, "--", p)
 	if err != nil {
 		return "", false, fmt.Errorf("look up %s in %s: %w", p, rev, err)
 	}

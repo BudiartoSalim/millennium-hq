@@ -123,7 +123,7 @@ func assertEmpty(t *testing.T, dir string) {
 func TestReportsAreReadOnlyFromRegularFiles(t *testing.T) {
 	tests := []struct{ report, want string }{
 		{"oversized", "is larger than 268435456 bytes"},
-		{"directory", "is a directory, not a regular file"},
+		{"directory", "must be a regular file, found a directory"},
 	}
 	for _, tt := range tests {
 		for _, suite := range []string{"go", "python"} {
