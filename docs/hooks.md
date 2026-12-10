@@ -65,7 +65,7 @@ conventions.
 | Protected paths | every agent, the main session included | writing `.millennium/` (the config, dependency approvals), `.claude/settings.json`, `.claude/settings.local.json`, pi's `.pi/settings.json` and `.pi/extensions/` (a project extension runs inside pi and could switch millennium's off), git's `.git/config` and `.git/hooks/` (they name programs git runs for you, outside any sandbox: `core.hooksPath`, `core.fsmonitor`, a `pre-commit` hook), and the files that choose which git directory, and so which config and hooks, git reads: `.git/commondir`, `.git/config.worktree`, a linked worktree's `.git/worktrees/<name>/commondir`, `gitdir` and `config.worktree`, everything under `.git/modules/` (submodules' git directories), and a `.git` file or symlink, wherever they lie |
 | Acceptance tests | the software-engineer agent | writing under `paths.acceptanceTests` (default `tests/acceptance`), in any worktree of the repository: the engineer cannot change the tests that judge its work |
 | Black-box testing | the qa-tester agent | reading code inside a component, and searching (Grep, Glob) inside a component or a directory that contains one, in any worktree of the repository; the acceptance tests, anything outside the components, and documents inside them (Markdown and text, JSON and YAML such as API descriptions, images, PDFs, README) stay readable by path |
-| Git config | every agent | shell commands with a git command that writes git's config or hooks without naming them: `git config` but in a reading form (`git config core.hooksPath x`), `git remote` but bare, `-v`, `show` or `get-url` (`git remote add`), a git command that is not built in with config injected (`GIT_CONFIG_PARAMETERS="'alias.x=config'" git x …`), `git init` or `git clone` with a template, `git sparse-checkout` and `git maintenance` but their reading forms; see [git's config and hooks](#what-the-hooks-cannot-do) |
+| Git config | every agent | shell commands with a git command that writes git's config or hooks without naming them: `git config` but in a reading form (`git config core.hooksPath x`), `git remote` but bare, `-v`, `show` or `get-url` (`git remote add`), a git command that is not built in with config injected (`GIT_CONFIG_PARAMETERS="'alias.x=config'" git x …`), `git init` or `git clone` with a template or `--separate-git-dir`, `git sparse-checkout` and `git maintenance` but their reading forms; see [git's config and hooks](#what-the-hooks-cannot-do) |
 | Rule changes | every agent | running `millennium-code-qc config apply`, and shell commands that can write and name a protected path, or `.pi`, `.claude`, `.git`, `.git/worktrees` or `.git/worktrees/<name>`, which hold protected paths, however it is spelled (`cp x '.claude'/settings.json`, `ln -s conf $'\x2epi'`, `D=.claude; tee $D/settings.json`, `echo 'ln -s conf .pi' \| sh`, `env -C .claude …`, `chmod 000 .claude`, `echo x > .git/hooks/x`, `rm -rf .git`, `echo x > .git/worktrees/a/commondir`, `cd .git/worktrees/a && echo x > commondir`, `ln -s /e sub/.git`, `echo x > ../.GIT/modules/s/config`), unless the command provably only reads (`ls -la .claude 2>/dev/null`, `git diff -- .claude > /tmp/x`); see [What the hooks cannot do](#what-the-hooks-cannot-do) |
 
 The guard checks every path a tool names twice: as written, and with its
@@ -499,7 +499,9 @@ it, because the protected paths are unknown; reads stay allowed.
     or `.git/hooks` without naming them is denied, whatever else it
     names. The guard reads every `git` among a simple command's words
     (`env git`, `xargs git`, `find -exec git`, `sudo -u git git`), past
-    git's own options (`-C`, `--git-dir`, `--work-tree`), in the scripts
+    git's own options (`-C`, `--git-dir`, `--work-tree`, `--super-prefix`
+    and the rest, each with the value git 2.31 or later reads for it),
+    in the scripts
     it reads as above (`sh -c '…'`, four levels deep; a deeper script that
     mentions git counts as such a command), and the dashed forms git keeps
     in its exec path (`git-config`, `GIT-CONFIG.EXE`). The refusal names
@@ -509,11 +511,19 @@ it, because the protected paths are unknown; reads stay allowed.
     or set `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and
     `GIT_COMMITTER_EMAIL`. These count as writes:
     - `git config`, in any case, except in a reading form: `--get`,
-      `--get-all` or `--get-regexp` with a name and at most a value
-      pattern; `--list` or `-l` with no name; git 2.46's `get` with one
-      name and `list` with none; one name and nothing else
-      (`git config user.name`), or nothing at all, which prints git's
-      usage. A reading form may hold only the options `--global`,
+      `--get-all`, `--get-regexp`, `--get-color` or `--get-colorbool`
+      with a name and at most one more word (a value pattern, a default
+      color, whether standard output is a terminal); `--get-urlmatch`
+      with a name and a URL; `--list` or `-l` with no name; git 2.46's
+      `get` with one name and `list` with none; one name and nothing else
+      (`git config user.name`); nothing at all, which prints git's usage;
+      or `-h` among the options, which prints it too. Without a
+      subcommand, git reads options only before the first name: every
+      word after it is a value or a value pattern, an option's spelling
+      included, so `git config core.hooksPath x --get` and
+      `git config core.hooksPath --bool` set the name and count as
+      writes, while `git config --get a.b --bool` reads `a.b` with the
+      value pattern `--bool`. A reading form may hold only the options `--global`,
       `--system`, `--local`, `--worktree`, `-f`/`--file`, `--blob`,
       `--type`, `--bool`, `--int`, `--bool-or-int`, `--path`,
       `--expiry-date`, `-z`/`--null`, `--name-only`, `--show-origin`,
@@ -521,7 +531,9 @@ it, because the protected paths are unknown; reads stay allowed.
       (`get` also `--all`, `--regexp`, `--value` and `--url`), each
       written in full as a word of its own. Those that take a value take
       it after `=` or as the next word, which must not start with a
-      dash. Anything else counts as a write: a value
+      dash nor be a subcommand's name (git 2.46 may read
+      `git config --file unset a.b` as `unset`), and a reading form has
+      at most 32 words after `config`. Anything else counts as a write: a value
       (`git config core.hooksPath x`), `-e`, a writing action or
       subcommand, an abbreviated option (`--uns`), a `--no-` option,
       grouped short options (`-le`), `--comment`, an unknown option, a
@@ -531,15 +543,18 @@ it, because the protected paths are unknown; reads stay allowed.
       abbreviations, `--no-` forms and grouped short options, and git
       2.46 added subcommands, so the guard trusts only the forms it can
       read exactly as git does;
-    - `git remote` except bare, with `-v` or `--verbose`, `show` or
-      `get-url`: `add`, `set-url`, `rename`, `remove`, `prune`,
+    - `git remote` except bare, with `-v` (once or more, `-vv`) or
+      `--verbose`, `show` or `get-url`: `add`, `set-url`, `rename`, `remove`, `prune`,
       `update` and unknown subcommands all count;
     - a git command that is not built in (`git x`) with config or an exec
       path injected in the same command: git's `-c`, `--config-env` or
       `--exec-path`, or a word anywhere in the command naming
       `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT` with
       `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG`
-      (any name starting `GIT_CONFIG`) or `GIT_EXEC_PATH`, in any case.
+      (any name starting `GIT_CONFIG`) or `GIT_EXEC_PATH`, in any case,
+      or a word that sets `HOME` or `XDG_CONFIG_HOME`, where git finds the
+      user's config (`HOME=/tmp/h`, `export HOME=…`, `HOME+=…`, or the bare
+      name, which `read` and `printf -v` set; `$HOME` only reads it).
       An alias, or a program in the exec path, can make such a command
       `git config`
       (`GIT_CONFIG_PARAMETERS="'alias.x=config'" git x core.fsmonitor y`).
@@ -553,14 +568,31 @@ it, because the protected paths are unknown; reads stay allowed.
       the directory literally, or `git init -- "$TMPDIR/x"`), and any
       command naming `GIT_TEMPLATE_DIR`: git copies a template's hooks
       into `.git/hooks`. `git clone -c` or `--config` writes the new
-      repository's config;
+      repository's config, and `--separate-git-dir` (or an abbreviation,
+      with its value after `=` or as the next word) before a `--` counts
+      as writing `.git/config`: it puts the git directory, its config and
+      hooks, where no rule protects them;
     - `git sparse-checkout` except `list`, `check-rules` and `reapply`,
       and `git maintenance` except `run`: the others write config;
     - a git command only known when the command runs (`git $SUB`).
 
-    A command that only mentions git config in a quoted string the guard
-    reads as a script (`git commit -m 'run git config core.x y'`) is
-    denied too; reword the message or split the command.
+    A command that only mentions such a git command in a quoted
+    argument the guard reads as a script
+    (`git commit -m 'run git config core.x y'`), or in a here-document's
+    line, is denied too, since a program may run the text, and the
+    refusal says it was found in text: reword the text, or write it to a
+    file first (with the editor's write tool, not a here-document) and
+    pass the file (`git commit -F <file>`). A provably read-only command,
+    as above (`grep`, `rg`, `find` without actions, `git log` and the
+    rest of that list, with inert text and safe redirections), runs none
+    of its words, so searching for such a command passes
+    (`grep -rn 'git config core.x y' docs`); one that feeds the text to
+    another program (`… | sh`), or computes a word (`"$(…)"`), is not
+    read-only and is read as before.
+
+    The guard reads a simple command's words for these rules once, so
+    its work stays linear in the command's length, however often `git`
+    repeats among them.
   - **What it misses.** A name spliced from parts the shell joins when
     the command runs (`.p${X}i`, `${X:-.pi}`, `.p$@i`, an option glued
     to it as in `mv -t.pi`); globs and brace expansions (`.p?`,
@@ -582,7 +614,12 @@ it, because the protected paths are unknown; reads stay allowed.
     effect: branch, push and submodule upstream settings
     (`git branch -u`, `git push -u`, `git checkout --track`,
     `git submodule init`); git run under a name the command computes or
-    another name (`$G config a.b c`, a renamed copy of git); git commands
+    another name (`$G config a.b c`, a renamed copy of git); a mistyped
+    git command that git runs as the one it resembles when the user has
+    set `help.autocorrect` (`git confi core.hooksPath x` runs
+    `git config`; git leaves autocorrect off by default, and denying
+    every command git does not build in would deny the user's own
+    aliases); git commands
     from other programs that write config or hooks on their own
     (`git lfs install`); config or an exec path injected by an
     environment set before the command (the shell's own `GIT_CONFIG_*`),

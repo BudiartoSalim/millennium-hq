@@ -39,9 +39,12 @@ func TestIsReplacing(t *testing.T) {
 		{[]string{"git", "--config-env=alias.x=Y", "x"}, true},
 		{[]string{"git", "--exec-path=/tmp/x", "status"}, true},
 		{[]string{"git", "-C", "-c", "status"}, false},
+		// git 2.31 to 2.39 read --super-prefix's value as the next word (CR-2).
+		{[]string{"git", "--super-prefix", "x", "rm", "a"}, true},
+		{[]string{"git", "--super-prefix=x", "rm", "a"}, true},
 	}
 	for _, tt := range tests {
-		if got := isReplacing(tt.words); got != tt.want {
+		if got := isReplacing(tt.words, readGitWords(tt.words)); got != tt.want {
 			t.Errorf("isReplacing(%q) = %v, want %v", tt.words, got, tt.want)
 		}
 	}
