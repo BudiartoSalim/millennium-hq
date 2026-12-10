@@ -109,6 +109,11 @@ var worktreeCases = map[string]worktreeCase{
 	"a non-directory entry": func(t *testing.T, _, common, _ string) {
 		writeFile(t, filepath.Join(common, "worktrees", "stray"), "/elsewhere/.git\n")
 	},
+	"a record link to a regular file": func(t *testing.T, _, common, _ string) {
+		target := filepath.Join(t.TempDir(), "file")
+		writeFile(t, target, "/elsewhere/.git\n")
+		symlinkOrSkip(t, target, filepath.Join(common, "worktrees", "file"))
+	},
 	"a record directory without a gitdir": func(t *testing.T, _, common, _ string) { mkdir(t, filepath.Join(common, "worktrees", "pad")) },
 	"a linked record directory": func(t *testing.T, _, common, _ string) {
 		moved := filepath.Join(resolvedTempDir(t), "agent")

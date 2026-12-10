@@ -376,7 +376,10 @@ when the suite is done, whether it passed, failed or could not run. The
 engine reads the profile or report only when it is a regular file: never
 through a link, opened without waiting on a FIFO, checked after opening to
 be the file it inspected, and at most 256 MiB; anything else blocks the
-suite with `tool-failed`. A component's own [recipe](configuration.md#test-recipes)
+suite with `tool-failed`, and the message says what was found (`must be a
+regular file, found a named pipe`, `changed while it was being read`, `is
+larger than 268435456 bytes`). The engine reads its config and other rule
+files the same way. A component's own [recipe](configuration.md#test-recipes)
 writes its lcov report where it says.
 
 What remains: a process running as you that can write the base the run
@@ -549,22 +552,31 @@ or an escape sequence prints escaped) and JSON (`leftOut`, see
   tree. Git lists it as the directory with a trailing `/` and none of its
   files. The engine looks at the directory and its `.git` without
   following a link and opens neither; it runs no git in the nested
-  repository, so nothing of it is read or run. It is left out only when it
-  lies outside every component: inside a component's directory, at its
-  root, or holding one, every Go module and TypeScript project the gates
-  build there would read its files while no gate checks them, so the run
-  blocks with `nested repository where a component's files are`, naming
-  each and its component. Move it out of the component, or add it to
-  `.gitignore`. Anything else git lists with a trailing `/` blocks too: a
-  symbolic link, a `.git` that is a link, a named pipe or anything but a
-  directory or a regular file, or a directory without `.git` (remove it or
-  ignore it).
+  repository, so nothing of it is read or run. Anything else git lists
+  with a trailing `/` blocks: a symbolic link, a `.git` that is a link, a
+  named pipe or anything but a directory or a regular file, or a directory
+  without `.git`; the message says to remove it or add `<dir>/` to
+  `.gitignore`.
 - **A gitlink**: a submodule's entry, the commit of another repository
-  that the index records. One the change moves or adds is left out of
-  every gate when git gives its new side the gitlink mode (160000) and it
-  is a directory on disk; the commits it points at are not checked (a
-  dependency check of their code is a known gap). A gitlink replaced by a
-  file, or anything else in its place, is checked like any changed file.
+  that the index records. `gate` sees one the change moves or adds, when
+  git gives its new side the gitlink mode (160000) and it is a directory on
+  disk; `audit` sees every gitlink in the index. The commits it points at
+  are not checked (a dependency check of their code is a known gap). A
+  gitlink replaced by a file, or anything else in its place, is checked
+  like any changed file.
+
+Either is left out only when it lies outside every component. Inside a
+component's directory, at its root, or holding one, every Go module and
+TypeScript project the gates build there would read its files while no
+gate checks them, so the run blocks with `another repository where a
+component's files are`, naming each, its kind and its component, with the
+way out: move a nested repository out of the component, or add `<dir>/` to
+`.gitignore`; move a submodule out of the component (`git mv`), or remove
+it (`git rm`). A `git add` of a nested repository makes it a gitlink at the
+same place, which blocks the same way. `audit --path` sees the nested
+repositories and gitlinks inside the path, and the one that holds it, if
+any: an audit of a path inside a nested repository names it, or blocks
+when a component overlaps it, rather than passing having read nothing.
 
 ## Gate failures
 

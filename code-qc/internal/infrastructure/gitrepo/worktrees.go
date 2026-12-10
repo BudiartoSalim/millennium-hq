@@ -99,7 +99,7 @@ func readDirBounded(dir string, limit int) ([]fs.DirEntry, error) {
 // named `.git`: git reads its main checkout from where that directory
 // lies and from its config, which the engine does not read.
 func (r *Repository) listWorktrees(ctx context.Context, recordsDir string, records []fs.DirEntry) ([]string, error) {
-	out, err := r.gitLimited(ctx, maxWorktreeList, "worktree", "list", "--porcelain")
+	out, err := r.git(ctx, maxWorktreeList, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, fmt.Errorf("list the repository's worktrees: %w", err)
 	}

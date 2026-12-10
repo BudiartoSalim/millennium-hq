@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
+
+	"millennium-code-qc/internal/infrastructure/strictfile"
 )
 
 // The guard reads the worktree records itself, as git's worktree.c does
@@ -63,19 +65,11 @@ func readWorktrees(main, recordsDir string, records []fs.DirEntry) ([]string, er
 }
 
 // recordWorktree is the root of the linked worktree the record at dir
-// names, and whether git lists one: not for an entry that is not a
-// directory, nor one, followed if a link, without a `gitdir` git can read
-// that holds a byte.
+// names, and whether git lists one: not for a record without a `gitdir`
+// git can read that holds a byte. The record itself is not looked at, as
+// git does not look: an entry that is no directory, followed if a link,
+// holds no `gitdir` (see unlisted).
 func recordWorktree(files fileSystem, dir string) (string, bool, error) {
-	info, err := os.Stat(dir)
-	switch {
-	case errors.Is(err, fs.ErrNotExist), errors.Is(err, fs.ErrPermission):
-		return "", false, nil
-	case err != nil:
-		return "", false, fmt.Errorf("read the worktree record %s: %w; if it is not a worktree you need, remove it and run `git worktree prune`", dir, err)
-	case !info.IsDir():
-		return "", false, nil
-	}
 	content, err := readGitdir(filepath.Join(dir, "gitdir"))
 	if err != nil || len(content) == 0 {
 		return "", false, err
@@ -88,52 +82,32 @@ func recordWorktree(files fileSystem, dir string) (string, bool, error) {
 }
 
 // readGitdir is the content of a record's `gitdir` file, nil when git
-// cannot read it either (it is missing, or may not be read). Only a
-// regular file, at most maxGitdirSize bytes and without a NUL, is read:
-// anything else blocks. It is looked at before it is opened, and opened
-// without blocking and without following a link (see openGitdir), so a
-// pipe put in its place cannot hold the hook.
+// cannot read it either (see unlisted). Only a regular file, at most
+// maxGitdirSize bytes and without a NUL, is read: anything else blocks,
+// since git would block on it or misread it. strictfile.ReadRegular looks
+// at it before it opens it, and opens it without blocking and without
+// following a link, so a pipe put in its place cannot hold the hook.
 func readGitdir(p string) ([]byte, error) {
-	info, err := os.Lstat(p)
+	content, err := strictfile.ReadRegular(p, maxGitdirSize)
+	var refused *strictfile.RefusedError
 	switch {
-	case errors.Is(err, fs.ErrNotExist), errors.Is(err, fs.ErrPermission):
+	case unlisted(err):
 		return nil, nil
+	case errors.As(err, &refused):
+		return nil, gitdirError(p, refused.Problem)
 	case err != nil:
-		return nil, gitdirError(p, err.Error())
-	case !info.Mode().IsRegular():
-		return nil, gitdirError(p, "is "+describeEntry(info.Mode())+", not a regular file, which git would block on or misread")
-	}
-	f, err := openGitdir(p)
-	if errors.Is(err, fs.ErrPermission) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, gitdirError(p, err.Error())
-	}
-	defer f.Close()
-	return readOpenedGitdir(p, f, info)
-}
-
-// readOpenedGitdir reads the opened `gitdir` at p, which must still be
-// the regular file Lstat found, bounded.
-func readOpenedGitdir(p string, f *os.File, info fs.FileInfo) ([]byte, error) {
-	opened, err := f.Stat()
-	if err != nil {
-		return nil, gitdirError(p, err.Error())
-	}
-	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
-		return nil, gitdirError(p, "changed while it was being read")
-	}
-	content, err := io.ReadAll(io.LimitReader(f, maxGitdirSize+1))
-	switch {
-	case err != nil:
-		return nil, gitdirError(p, err.Error())
-	case len(content) > maxGitdirSize:
-		return nil, gitdirError(p, fmt.Sprintf("is larger than %d bytes, far longer than a path", maxGitdirSize))
+		return nil, gitdirError(p, "cannot be read ("+err.Error()+")")
 	case bytes.IndexByte(content, 0) >= 0:
 		return nil, gitdirError(p, "holds a NUL byte, which no path does")
 	}
 	return content, nil
+}
+
+// unlisted reports whether err, from reading a record's `gitdir`, is one
+// for which git skips the record: the file is missing, may not be read, or
+// lies in a record that is not a directory (ENOTDIR).
+func unlisted(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.ENOTDIR)
 }
 
 // gitdirError is the error of a `gitdir` file the engine cannot read as
@@ -141,22 +115,6 @@ func readOpenedGitdir(p string, f *os.File, info fs.FileInfo) ([]byte, error) {
 // commands would block on or misread too.
 func gitdirError(p, problem string) error {
 	return fmt.Errorf("the worktree record's file %s %s, so the repository's worktrees cannot be listed and every write is blocked; remove that file or its record directory, then run `git worktree prune` (or `git worktree remove --force <path>` for a worktree you no longer need)", p, problem)
-}
-
-// describeEntry names the kind of entry mode describes, one that is not a
-// regular file.
-func describeEntry(mode fs.FileMode) string {
-	switch {
-	case mode&fs.ModeSymlink != 0:
-		return "a symlink"
-	case mode.IsDir():
-		return "a directory"
-	case mode&fs.ModeNamedPipe != 0:
-		return "a named pipe"
-	case mode&(fs.ModeDevice|fs.ModeCharDevice) != 0:
-		return "a device"
-	}
-	return "a special file"
 }
 
 // pathSyntax is how an OS reads a path: hostSyntax for the OS the engine

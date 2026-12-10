@@ -41,7 +41,7 @@ func TestReadRegularRefusesSpecialFiles(t *testing.T) {
 	if _, err := os.Stat(os.DevNull); err != nil {
 		t.Skip("no null device here")
 	}
-	if _, err := ReadRegular(os.DevNull, 5); err == nil || !strings.Contains(err.Error(), "found a special file") {
+	if _, err := ReadRegular(os.DevNull, 5); err == nil || !strings.Contains(err.Error(), "found a device") {
 		t.Fatalf("a device: %v", err)
 	}
 }

@@ -19,10 +19,10 @@ func TestOtherWorktreesRefusesAGitdirThatIsNoRegularFile(t *testing.T) {
 		make func(t *testing.T, p string)
 		want string
 	}{
-		"a named pipe":             {makeFifo, "is a named pipe"},
-		"a directory":              {func(t *testing.T, p string) { mkdir(t, p) }, "is a directory"},
-		"a link to a device":       {func(t *testing.T, p string) { makeLink(t, os.DevNull, p) }, "is a symlink"},
-		"a link to a regular file": {linkToAGitdir, "is a symlink"},
+		"a named pipe":             {makeFifo, "found a named pipe"},
+		"a directory":              {func(t *testing.T, p string) { mkdir(t, p) }, "found a directory"},
+		"a link to a device":       {func(t *testing.T, p string) { makeLink(t, os.DevNull, p) }, "found a symlink"},
+		"a link to a regular file": {linkToAGitdir, "found a symlink"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			main, common, _, _ := worktreeRepoIn(t, dotGit)
@@ -65,52 +65,25 @@ func linkToAGitdir(t *testing.T, p string) {
 
 // A device in place of a gitdir is refused before it is opened.
 func TestReadGitdirRefusesADevice(t *testing.T) {
-	if _, err := readGitdir(os.DevNull); !errorMatches(err, "is a device") {
+	if _, err := readGitdir(os.DevNull); !errorMatches(err, "found a device") {
 		t.Fatalf("err = %v", err)
 	}
 }
 
-// Should a pipe or a link take the place of the regular file readGitdir
-// looked at, opening it neither blocks nor follows the link, and the
-// opened file is refused for not being the one looked at.
-func TestGitdirSwappedAfterItWasLookedAt(t *testing.T) {
-	dir := t.TempDir()
-	regular := filepath.Join(dir, "regular")
-	writeFile(t, regular, "/x/.git\n")
-	info, err := os.Lstat(regular)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pipe := filepath.Join(dir, "pipe")
-	makeFifo(t, pipe)
+// A record that is a named pipe holds no gitdir: git skips it, and so
+// does the engine, at once, without opening the pipe.
+func TestOtherWorktreesSkipsARecordThatIsANamedPipe(t *testing.T) {
+	main, common, _, _ := worktreeRepoIn(t, dotGit)
+	makeFifo(t, filepath.Join(common, "worktrees", "pipe"))
 	start := time.Now()
-	f, err := openGitdir(pipe)
-	if err != nil {
-		t.Fatalf("open a pipe: %v", err)
-	}
-	defer f.Close()
+	got, err := open(t, main).OtherWorktrees(t.Context())
 	if took := time.Since(start); took > time.Second {
-		t.Fatalf("opening a pipe took %v", took)
+		t.Fatalf("took %v", took)
 	}
-	if _, err := readOpenedGitdir(pipe, f, info); !errorMatches(err, "changed while it was being read") {
-		t.Fatalf("a pipe swapped in: err = %v", err)
-	}
-	link := filepath.Join(dir, "link")
-	makeLink(t, regular, link)
-	if f, err := openGitdir(link); err == nil {
-		f.Close()
-		t.Fatal("a link swapped in: opened")
-	}
-	other := filepath.Join(dir, "other")
-	writeFile(t, other, "/y/.git\n")
-	f2, err := openGitdir(other)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("OtherWorktrees: %v", err)
 	}
-	defer f2.Close()
-	if _, err := readOpenedGitdir(other, f2, info); !errorMatches(err, "changed while it was being read") {
-		t.Fatalf("another file swapped in: err = %v", err)
-	}
+	assertSameSet(t, append(got, main), gitListed(t, main))
 }
 
 // A record directory that may not be searched is skipped, as git skips

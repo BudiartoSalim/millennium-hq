@@ -49,10 +49,11 @@ is gone when the engine looks blocks the gate; run it again.
 
 A changed gitlink (a submodule's commit) and an untracked nested repository
 outside every component hold no file of the repository: they are left out,
-and every report names each (`left out: "<path>", <why>`). A nested
-repository inside a component blocks; see
+and every report names each (`left out: "<path>", <why>`). One inside a
+component, at its root or holding it blocks; see
 [Nested repositories and gitlinks](checks.md#nested-repositories-and-gitlinks).
-`audit` treats them the same way.
+`audit` treats them the same way, with every gitlink in the index, and
+`audit --path` also sees the one that holds its path.
 
 | Flag | Default | Meaning |
 |---|---|---|

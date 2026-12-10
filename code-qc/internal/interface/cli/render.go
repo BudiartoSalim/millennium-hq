@@ -97,11 +97,17 @@ func writeLeftOut(w io.Writer, leftOut []domain.LeftOut) {
 	}
 }
 
+// leftOutReason says why an entry was left out. Each reason has its own
+// text; one this build does not know is named as unknown, never as
+// another.
 func leftOutReason(reason domain.LeftOutReason) string {
-	if reason == domain.LeftOutGitlink {
-		return "a gitlink: its files are the submodule's own repository's, so no gate reads them"
+	switch reason {
+	case domain.LeftOutNestedRepository:
+		return "a nested repository outside every component: git lists none of its files, so no gate reads them"
+	case domain.LeftOutGitlink:
+		return "a gitlink outside every component: its files are the submodule's own repository's, so no gate reads them"
 	}
-	return "a nested repository outside every component: git lists none of its files, so no gate reads them"
+	return fmt.Sprintf("left out for a reason this engine does not know (%q), so no gate reads it", reason)
 }
 
 // disabledWhere names the paths of a disable limited to some, and nothing

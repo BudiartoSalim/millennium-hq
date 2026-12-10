@@ -56,6 +56,11 @@ const (
 	LeftOutGitlink LeftOutReason = "gitlink"
 )
 
+// LeftOutReasons lists every reason.
+func LeftOutReasons() []LeftOutReason {
+	return []LeftOutReason{LeftOutNestedRepository, LeftOutGitlink}
+}
+
 // LeftOut is a directory that holds no file of this repository for the
 // gates to read. Path is relative to the repository root, without a
 // trailing slash.

@@ -28,10 +28,9 @@ const (
 // re-including the path, so the line is added again. At worst that is a
 // duplicate line, never a path left unignored.
 func ignoredAtRoot(text, pattern string) bool {
-	target, dir := strings.CutSuffix(pattern, "/")
 	ignored := false
 	for _, line := range strings.Split(text, "\n") {
-		switch effectOf(line, target, dir) {
+		switch effectOf(line, pattern) {
 		case lineIgnores:
 			ignored = true
 		case lineMayInclude:
@@ -41,27 +40,31 @@ func ignoredAtRoot(text, pattern string) bool {
 	return ignored
 }
 
-// effectOf reads one line. Git drops unescaped trailing spaces; an escaped
-// one leaves a backslash, which makes the line uncertain.
-func effectOf(line, target string, dir bool) lineEffect {
+// effectOf reads one line for pattern, as ignoredAtRoot takes it. Git
+// drops unescaped trailing spaces; an escaped one leaves a backslash,
+// which makes the line uncertain.
+func effectOf(line, pattern string) lineEffect {
 	line = strings.TrimRight(line, " ")
 	if line == "" || strings.HasPrefix(line, "#") {
 		return lineKeeps
 	}
 	body, negated := strings.CutPrefix(line, "!")
 	switch {
-	case !negated && isSpelling(body, target, dir):
+	case !negated && isSpelling(body, pattern):
 		return lineIgnores
-	case negated && (strings.ContainsAny(body, "*?[\\\r") || isSpelling(body, target, dir) || names(strings.Trim(body, "/"), target)):
+	case negated && (strings.ContainsAny(body, "*?[\\\r") || isSpelling(body, pattern) || names(strings.Trim(body, "/"), strings.TrimSuffix(pattern, "/"))):
 		return lineMayInclude
 	}
 	return lineKeeps
 }
 
-// isSpelling reports whether body is one of target's own spellings.
-func isSpelling(body, target string, dir bool) bool {
+// isSpelling reports whether body is one of pattern's own spellings: the
+// same path with or without a leading slash, and for a directory (pattern
+// ends in a slash) with or without the trailing one. A file's pattern
+// with a trailing slash would name only a directory.
+func isSpelling(body, pattern string) bool {
 	body = strings.TrimPrefix(body, "/")
-	return body == target || dir && body == target+"/"
+	return body == pattern || body+"/" == pattern
 }
 
 // names reports whether name is a parent of target, target itself, or one

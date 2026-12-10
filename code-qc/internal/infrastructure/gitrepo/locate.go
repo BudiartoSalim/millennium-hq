@@ -11,7 +11,7 @@ import (
 // locateAbsolute asks a git of 2.31 or later for the git directory, the
 // common directory and the top level, absolute, in one rev-parse.
 func locateAbsolute(ctx context.Context, dir string) (*Repository, error) {
-	out, err := gitCall{dir: dir}.output(ctx, "rev-parse", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir", "--show-toplevel")
+	out, err := gitCall{dir: dir}.output(ctx, maxLineOutput, "rev-parse", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir", "--show-toplevel")
 	if err != nil {
 		return nil, openError(dir, err)
 	}
@@ -36,7 +36,7 @@ func pinnedRepository(out []byte) (*Repository, error) {
 // before 2.13 printed the common directory relative to the top level
 // wherever it ran, so asking there reads the same on every git.
 func locateFromTop(ctx context.Context, dir string) (*Repository, error) {
-	out, err := gitCall{dir: dir}.output(ctx, "rev-parse", "--show-toplevel")
+	out, err := gitCall{dir: dir}.output(ctx, maxLineOutput, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return nil, openError(dir, err)
 	}
@@ -44,7 +44,7 @@ func locateFromTop(ctx context.Context, dir string) (*Repository, error) {
 	if !filepath.IsAbs(top) || strings.Contains(top, "\n") {
 		return nil, fmt.Errorf("find repository root: git rev-parse printed %q, not the top level as an absolute path", out)
 	}
-	out, err = gitCall{dir: top}.output(ctx, "rev-parse", "--git-dir", "--git-common-dir")
+	out, err = gitCall{dir: top}.output(ctx, maxLineOutput, "rev-parse", "--git-dir", "--git-common-dir")
 	if err != nil {
 		return nil, fmt.Errorf("find the git directory of %s: %w", top, err)
 	}

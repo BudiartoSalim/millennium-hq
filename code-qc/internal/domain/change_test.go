@@ -1,6 +1,18 @@
 package domain
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
+
+// The reasons a directory is left out are the two kinds git lists without
+// their files, each once; reports name them by these words.
+func TestLeftOutReasons(t *testing.T) {
+	want := []LeftOutReason{"nested-repository", "gitlink"}
+	if got := LeftOutReasons(); !slices.Equal(got, want) {
+		t.Fatalf("LeftOutReasons() = %q, want %q", got, want)
+	}
+}
 
 func TestLanguageOf(t *testing.T) {
 	tests := []struct {

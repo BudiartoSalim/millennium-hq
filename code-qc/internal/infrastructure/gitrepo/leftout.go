@@ -93,7 +93,7 @@ func (r *Repository) nestedRepository(dir string) error {
 	}
 	info, err := os.Lstat(r.abs(dir))
 	if err != nil {
-		return fmt.Errorf("inspect nested repository %q: %w", dir, err)
+		return fmt.Errorf("inspect nested repository %q: %w: %s", dir, err, ignoreNested(dir))
 	}
 	if !info.IsDir() {
 		return fmt.Errorf("git lists %q as a nested repository, but it is %s, not a directory: remove it, or add it to .gitignore", dir, describeType(info.Mode()))
@@ -101,12 +101,18 @@ func (r *Repository) nestedRepository(dir string) error {
 	gitPath := path.Join(dir, ".git")
 	info, err = os.Lstat(r.abs(gitPath))
 	if err != nil {
-		return fmt.Errorf("inspect nested repository %q: %w", dir, err)
+		return fmt.Errorf("inspect nested repository %q: %w: %s", dir, err, ignoreNested(dir))
 	}
 	if !info.IsDir() && !info.Mode().IsRegular() {
-		return fmt.Errorf("%q is %s, where a nested repository has a directory or a gitfile: remove it, or add %q to .gitignore", gitPath, describeType(info.Mode()), dir+"/")
+		return fmt.Errorf("%q is %s, where a nested repository has a directory or a gitfile: %s", gitPath, describeType(info.Mode()), ignoreNested(dir))
 	}
 	return nil
+}
+
+// ignoreNested is the way out of a nested repository at dir that cannot
+// be left out.
+func ignoreNested(dir string) string {
+	return fmt.Sprintf("remove it, or add %q to .gitignore", dir+"/")
 }
 
 // describeType names what a path that should be a directory or a regular
