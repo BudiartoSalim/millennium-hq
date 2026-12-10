@@ -15,11 +15,16 @@ the findings 0.5.0 deferred. The spec is
 - **The shell guard denies git commands that write git's config or hooks
   without naming them**, as it already denied `echo x > .git/config`:
   `git config` in any writing form, `git remote` but its reading forms,
-  `git init` or `git clone` with a template or injected config, any
-  `GIT_TEMPLATE_DIR`, `git sparse-checkout` and `git maintenance` but their
-  reading forms, and a command git may run as an alias of injected config.
-  Leave git settings to you. `git init "$dir"` is denied, since the word
-  could be an option; write `git init -- "$dir"`. See docs/hooks.md.
+  `git init` or `git clone` with a template, `--separate-git-dir` or
+  injected config, any `GIT_TEMPLATE_DIR`, `git sparse-checkout` and
+  `git maintenance` but their reading forms, and a command git may run as an
+  alias of injected config (`-c`, `GIT_CONFIG_*`, `HOME=`,
+  `XDG_CONFIG_HOME=`). Leave git settings to you. `git init "$dir"` is
+  denied, since the word could be an option; write `git init -- "$dir"`.
+  When the match is in text, such as a commit message naming
+  `git remote add`, the refusal says to reword it or commit with
+  `git commit -F <file>`; a provably read-only search (`grep`, `rg`) for
+  such a command passes. See docs/hooks.md.
 - **A GOFLAGS outside an allowlist blocks before any Go tool runs** (rule
   `goflags` in `build` and `tests`), set in the environment or with
   `go env -w`. Allowed: `-mod=readonly|vendor`, `-tags`, `-trimpath`,
@@ -51,10 +56,15 @@ the findings 0.5.0 deferred. The spec is
 - **Nested repositories and gitlinks.** An untracked nested repository
   outside every component no longer blocks: the gate leaves it out, runs no
   git inside it, and names it in the report. One overlapping a component
-  still blocks, saying to move it or add it to `.gitignore`. A changed
-  gitlink (a submodule's commit) is left out and named instead of blocking
-  with `hygiene/scan-failed`. JSON reports carry a `leftOut` list; `scope`
-  checks those paths too. See docs/checks.md.
+  still blocks, saying to move it or add it to `.gitignore`. A gitlink (a
+  submodule's commit) outside every component is left out and named
+  instead of blocking with `hygiene/scan-failed`; one overlapping a
+  component blocks, saying to move or remove the submodule (an `audit`
+  sees every gitlink in the index, changed or not). JSON reports carry a
+  `leftOut` list; `scope` checks those paths too. See docs/checks.md.
+- **Every git output the engine reads is bounded**, and the rule files,
+  test reports and worktree records are opened without following a link or
+  waiting on a named pipe.
 - **The guard reads worktrees from git's records** instead of running
   `git worktree list` for every write, and blocks on a record it cannot
   trust (a FIFO, a link, oversized, a NUL).

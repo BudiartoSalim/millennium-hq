@@ -471,6 +471,13 @@ reason rather than being checked half-way.
   have to run `git status` in it, with that repository's own config). See
   [Nested repositories and gitlinks](#nested-repositories-and-gitlinks)
   for what the gates do with them.
+- **Every output is bounded.** What git prints is read up to a limit per
+  command: 1 MiB for one-line answers (versions, object names, sizes),
+  1 GiB for listings and diffs (`ls-files`, `diff --raw`, `ls-tree`), and
+  the source-file limit for a file read from history. No real repository
+  comes near them; past one, the command blocks naming the git command and
+  the limit, and none of the output is read. Git's own error output is kept
+  up to 64 KiB.
 - **Nothing is fetched.** A partial clone fetches missing objects from its
   remote on demand, which runs the programs the remote's config names
   (`remote.<name>.uploadpack`, `core.sshCommand`, credential helpers), and
