@@ -12,6 +12,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -32,15 +34,34 @@ var pythonRunner string
 // the run.
 const suiteTimeout = 15 * time.Minute
 
+// maxReportBytes bounds a coverage profile or Python test report.
+const maxReportBytes = 256 << 20
+
 // Runner runs the suites of the repository at root.
 type Runner struct {
 	root   string
 	python []string
+	// reportBases are where a run's report directory may go, most private
+	// first (see WithReportBases).
+	reportBases []string
 }
 
 // New returns a runner; python is the interpreter command, nil when none was
-// found.
-func New(root string, python []string) *Runner { return &Runner{root: root, python: python} }
+// found. Its runs write their reports under the temporary directory until
+// WithReportBases names better places.
+func New(root string, python []string) *Runner {
+	return &Runner{root: root, python: python, reportBases: []string{os.TempDir()}}
+}
+
+// WithReportBases sets where the runs write their coverage profiles and
+// test reports: each run creates its own directory under the first base,
+// an absolute path, where it can, and removes it when done. A base agents
+// cannot write keeps them from forging a report; the temporary directory,
+// which they share, is the last resort.
+func (r *Runner) WithReportBases(bases ...string) *Runner {
+	r.reportBases = bases
+	return r
+}
 
 // goTestOutputFlags turn off what would keep go test from running the
 // tests or from printing their results as lines the engine reads: with
@@ -56,11 +77,13 @@ var goTestOutputFlags = []string{"-json=false", "-n=false", "-c=false", "-list="
 // go.mod and goTestOutputFlags hold whatever GOFLAGS says, while the
 // user's other GOFLAGS (build tags, for one) still apply.
 func (r *Runner) GoTest(ctx context.Context, dir string) (port.TestResult, error) {
-	profile, cleanup, err := tempFile("cover-*.out")
-	if err != nil {
-		return port.TestResult{}, err
-	}
-	defer cleanup()
+	return r.inReportDir(func(reports string) (port.TestResult, error) {
+		return r.goTest(ctx, dir, filepath.Join(reports, "cover.out"))
+	})
+}
+
+// goTest runs go test with its coverage profile written to profile.
+func (r *Runner) goTest(ctx context.Context, dir, profile string) (port.TestResult, error) {
 	args := append([]string{"test", "-mod=readonly"}, goTestOutputFlags...)
 	args = append(args, "-count=1", "-covermode=set", "-coverpkg=./...", "-coverprofile="+profile, "./...")
 	out, code, err := r.exec(ctx, dir, "go", args...)
@@ -72,12 +95,12 @@ func (r *Runner) GoTest(ctx context.Context, dir string) (port.TestResult, error
 	if err != nil {
 		return port.TestResult{}, err
 	}
-	data, err := os.ReadFile(profile)
+	data, err := readReport(profile)
+	if errors.Is(err, fs.ErrNotExist) && result.Failed {
+		// A suite that does not compile writes no profile.
+		return result, nil
+	}
 	if err != nil {
-		if result.Failed {
-			// A suite that does not compile writes no profile.
-			return result, nil
-		}
 		return port.TestResult{}, fmt.Errorf("read the coverage profile: %w", err)
 	}
 	result.Coverage, err = parseGoProfile(data, modulePath, dir)
@@ -92,21 +115,22 @@ func (r *Runner) PythonTest(ctx context.Context, dir string) (port.TestResult, e
 	if len(r.python) == 0 {
 		return port.TestResult{}, errors.New("python3, python or py was not found on PATH, so the Python tests cannot run")
 	}
-	report, cleanup, err := tempFile("pytest-*.json")
-	if err != nil {
-		return port.TestResult{}, err
-	}
-	defer cleanup()
-	args := append(append([]string{}, r.python[1:]...), "-I", "-c", pythonRunner, r.abs(dir), report)
-	out, _, err := r.exec(ctx, dir, r.python[0], args...)
-	if err != nil {
-		return port.TestResult{}, err
-	}
-	data, err := os.ReadFile(report)
-	if err != nil || len(data) == 0 {
-		return port.TestResult{}, fmt.Errorf("the Python test runner wrote no report: %s", tail(out))
-	}
-	return parsePythonReport(data, dir)
+	return r.inReportDir(func(reports string) (port.TestResult, error) {
+		report := filepath.Join(reports, "report.json")
+		args := append(append([]string{}, r.python[1:]...), "-I", "-c", pythonRunner, r.abs(dir), report)
+		out, _, err := r.exec(ctx, dir, r.python[0], args...)
+		if err != nil {
+			return port.TestResult{}, err
+		}
+		data, err := readReport(report)
+		if errors.Is(err, fs.ErrNotExist) || err == nil && len(data) == 0 {
+			return port.TestResult{}, fmt.Errorf("the Python test runner wrote no report: %s", tail(out))
+		}
+		if err != nil {
+			return port.TestResult{}, fmt.Errorf("read the Python test report: %w", err)
+		}
+		return parsePythonReport(data, dir)
+	})
 }
 
 // Command runs a component's own test recipe and reads its lcov report.
@@ -167,14 +191,101 @@ func (r *Runner) modulePath(dir string) (string, error) {
 
 func (r *Runner) abs(p string) string { return filepath.Join(r.root, filepath.FromSlash(p)) }
 
-func tempFile(pattern string) (string, func(), error) {
-	f, err := os.CreateTemp("", "millennium-"+pattern)
+// inReportDir gives run a directory of its own to write its report in,
+// and removes it on every return path.
+func (r *Runner) inReportDir(run func(dir string) (port.TestResult, error)) (port.TestResult, error) {
+	dir, err := r.reportDir()
 	if err != nil {
-		return "", nil, fmt.Errorf("create a temporary file: %w", err)
+		return port.TestResult{}, err
 	}
-	name := f.Name()
-	_ = f.Close()
-	return name, func() { _ = os.Remove(name) }, nil
+	result, err := run(dir)
+	if removeErr := os.RemoveAll(dir); removeErr != nil {
+		return port.TestResult{}, errors.Join(err, fmt.Errorf("remove the test report directory: %w", removeErr))
+	}
+	return result, err
+}
+
+// reportDir creates a run's report directory, with a name no one can
+// predict, under the first base it can create one in.
+func (r *Runner) reportDir() (string, error) {
+	var failures []string
+	for _, base := range r.reportBases {
+		dir, err := makeReportDir(base)
+		if err == nil {
+			return dir, nil
+		}
+		failures = append(failures, err.Error())
+	}
+	return "", fmt.Errorf("create a directory for the test report: %s", strings.Join(failures, "; "))
+}
+
+// makeReportDir creates base, owner-only, if it is missing, and a new
+// directory in it.
+func makeReportDir(base string) (string, error) {
+	if !filepath.IsAbs(base) {
+		return "", fmt.Errorf("%s is not an absolute path", base)
+	}
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return "", err
+	}
+	return os.MkdirTemp(base, "millennium-run-*")
+}
+
+// readReport reads the profile or report a suite wrote, only if it is a
+// regular file: never through a link, opened without blocking (a FIFO
+// would block the open, and the gate with it), checked after opening to be
+// the file inspected, and at most maxReportBytes. A missing file is an
+// error wrapping fs.ErrNotExist.
+func readReport(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is %s, not a regular file", path, describeMode(info.Mode()))
+	}
+	f, err := openReport(path)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("inspect %s: %w", path, err)
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return nil, fmt.Errorf("%s changed while it was being read", path)
+	}
+	if opened.Size() > maxReportBytes {
+		return nil, fmt.Errorf("%s is larger than %d bytes", path, maxReportBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxReportBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	if len(data) > maxReportBytes {
+		return nil, fmt.Errorf("%s is larger than %d bytes", path, maxReportBytes)
+	}
+	return data, nil
+}
+
+// openReport opens a report to read, failing on a link and returning at
+// once on a FIFO, where the OS has the flags (see openNoFollow).
+func openReport(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDONLY|openNoFollow, 0)
+}
+
+// describeMode names a kind of file that is not a regular one.
+func describeMode(mode fs.FileMode) string {
+	switch {
+	case mode.IsDir():
+		return "a directory"
+	case mode&fs.ModeSymlink != 0:
+		return "a symlink"
+	case mode&fs.ModeNamedPipe != 0:
+		return "a named pipe"
+	}
+	return "a special file"
 }
 
 // parseGoProfile reads "import/path/file.go:10.2,12.3 2 1" lines: a block

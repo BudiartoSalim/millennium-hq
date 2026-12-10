@@ -262,3 +262,90 @@ func suiteFailure(t *testing.T, runner *fakeRunner) domain.Finding {
 	}
 	return findings[i]
 }
+
+// A GOFLAGS holding a flag off the allowlist stops the run before go vet,
+// gofmt or go test starts, in the environment or the GOENV file, with one
+// goflags finding per gate naming the flag and where it was set; the build
+// cache is not probed. The other languages' tools still run (SR-24).
+func TestARefusedGOFLAGSRunsNoGoTool(t *testing.T) {
+	tests := []struct {
+		name  string
+		flags domain.GoFlags
+		want  string
+	}{
+		{"in the environment", domain.GoFlags{Environment: "-toolexec=x", GoEnv: "-toolexec=x"}, `GOFLAGS, set in the environment, holds "-toolexec=x"`},
+		{"in the GOENV file", domain.GoFlags{GoEnv: "-trimpath -run=TestNothing"}, `GOFLAGS, set in the GOENV file (go env -w), holds "-run=TestNothing"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := &fakeGoEnv{caches: domain.GoCaches{Build: "/cache", Flags: tt.flags}}
+			tools, runner := &fakeBuildTools{}, &fakeRunner{}
+			findings := buildAndTestGoAndTypeScript(t, NewGoCache(env), tools, runner)
+			if want := []string{"tsc web"}; !slices.Equal(tools.calls, want) || len(runner.calls) != 0 {
+				t.Fatalf("build tools ran %q, tests %q; want only tsc: no Go tool may run", tools.calls, runner.calls)
+			}
+			if len(env.probed) != 0 {
+				t.Fatalf("probed %q, want nothing: GOFLAGS was refused first", env.probed)
+			}
+			assertGoFlagsFindings(t, findings, tt.want)
+		})
+	}
+}
+
+// buildAndTestGoAndTypeScript runs the build and the full-tier tests gates,
+// sharing check, on a changed Go file and a changed TypeScript file, and
+// returns their findings but the TypeScript component's missing recipe.
+func buildAndTestGoAndTypeScript(t *testing.T, check *GoCache, tools *fakeBuildTools, runner *fakeRunner) []domain.Finding {
+	t.Helper()
+	finder := fakeFinder{"services/game/api": "go.mod", "web": "tsconfig.json"}
+	in := port.GateInput{Config: buildConfig(t, false), Tier: domain.TierFull, Changes: domain.ChangeSet{Files: []domain.ChangedFile{
+		modified("services/game/api/a.go"), modified("web/src/a.ts"),
+	}}}
+	var findings []domain.Finding
+	for _, g := range []port.Gate{NewBuild(tools, finder, check), NewTests(nil, &fakeSource{}, runner, finder, &fakeForeign{}, check)} {
+		got, err := g.Run(t.Context(), in)
+		if err != nil {
+			t.Fatalf("%s: %v", g.Name(), err)
+		}
+		findings = append(findings, slices.DeleteFunc(got, func(f domain.Finding) bool { return f.Rule == "tests-unconfigured" })...)
+	}
+	return findings
+}
+
+// assertGoFlagsFindings fails unless findings are one goflags finding of
+// the build gate and one of the tests gate, each holding want.
+func assertGoFlagsFindings(t *testing.T, findings []domain.Finding, want string) {
+	t.Helper()
+	if len(findings) != 2 || findings[0].Gate != "build" || findings[1].Gate != "tests" {
+		t.Fatalf("findings = %+v, want one per gate", findings)
+	}
+	for _, f := range findings {
+		if f.Rule != "goflags" || !strings.Contains(f.Message, want) {
+			t.Fatalf("finding %+v, want goflags with %q", f, want)
+		}
+	}
+}
+
+// GOFLAGS is checked even when go env failed, since the environment's
+// value is known without it: a GOFLAGS of go env's own flags (-changed,
+// -u, -w) makes it fail, and the finding names the flag, not only go env's
+// error. A GOFLAGS on the allowlist leaves go env's error the finding.
+func TestGOFLAGSIsCheckedWhenGoEnvFails(t *testing.T) {
+	tests := []struct {
+		name, environment, wantRule, want string
+	}{
+		{"-w", "-w", "goflags", `holds "-w"`},
+		{"-changed", "-trimpath -changed", "goflags", `holds "-changed"`},
+		{"allowed", "-trimpath", "tool-failed", "go: cannot use -json with -w"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tools := &fakeBuildTools{}
+			env := &fakeGoEnv{caches: domain.GoCaches{Flags: domain.GoFlags{Environment: tt.environment}}, cachesErr: errors.New("exit status 1 go: cannot use -json with -w")}
+			findings := runBuildWithCache(t, tools, env)
+			if len(tools.calls) != 0 || len(findings) != 1 || findings[0].Rule != tt.wantRule || !strings.Contains(findings[0].Message, tt.want) {
+				t.Fatalf("calls %q, findings %+v; want no Go tool and one %s finding with %q", tools.calls, findings, tt.wantRule, tt.want)
+			}
+		})
+	}
+}

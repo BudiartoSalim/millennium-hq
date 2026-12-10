@@ -42,6 +42,7 @@ func (*Tests) Rules() []port.Rule {
 		{Name: "tests-unconfigured", Disableable: false},
 		{Name: "tool-failed", Disableable: false},
 		goCacheRule,
+		goFlagsRule,
 	}
 }
 

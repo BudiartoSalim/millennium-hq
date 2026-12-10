@@ -22,6 +22,10 @@ type GoCaches struct {
 	Modules string
 	// Path is GOPATH, a list of directories in the OS's list form.
 	Path string
+	// Flags is GOFLAGS, read by the same go env call: what decides where
+	// the caches are is checked together with what the Go tools would run
+	// with, before the first of them runs.
+	Flags GoFlags
 }
 
 // GoCacheUnwritable is the message of a build cache the go command cannot

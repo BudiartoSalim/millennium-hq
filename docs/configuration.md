@@ -427,6 +427,30 @@ agents cannot write there, and the hooks deny their file tools.
 back it up or apply it on another machine. A local config is lost when the
 directory is removed; it is not tied to the plugin's data directory.
 
+## Where the engine keeps its state
+
+The hooks keep a small counter of blocked stops per session and agent. The
+engine keeps it in the first of:
+
+1. `MILLENNIUM_STATE_DIR`, when set (pi's extension sets it to
+   `<agent dir>/millennium/state`);
+2. `$CLAUDE_PLUGIN_DATA/state`, which Claude Code gives its hooks and
+   sandboxed agents cannot write;
+3. `millennium/state` in the user cache directory.
+
+Without any of them it falls back to `millennium-state` in the temporary
+directory, which every user can write. It creates that folder readable and
+writable by you only, and uses it only when it is your own directory, not a
+link, and writable by no one else; otherwise it stops with a message naming
+the folder. On a file system that shows every file as writable by all (a
+Windows drive under WSL) and on Windows that fallback always stops. Set
+`MILLENNIUM_STATE_DIR` to an absolute path of a folder only you can write,
+such as one in your home directory, and run again.
+
+The coverage profiles and test reports of a run go in a directory of their
+own under the plugin's data directory, the user cache directory or the
+temporary directory (see [Checks: test reports](checks.md#test-reports)).
+
 ## Removing the config
 
 Deleting `.millennium/config.json` does not switch the checks off while the

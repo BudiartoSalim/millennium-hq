@@ -39,6 +39,7 @@ func (*Build) Rules() []port.Rule {
 		{Name: "tsconfig-missing", Disableable: false},
 		{Name: "tool-failed", Disableable: false},
 		goCacheRule,
+		goFlagsRule,
 	}
 }
 

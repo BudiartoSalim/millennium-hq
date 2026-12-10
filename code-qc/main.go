@@ -159,7 +159,7 @@ func gates(repo *gitrepo.Repository, node string, analyzers map[domain.Language]
 		gate.NewShell(repo, shelltools.New(repo.Root())),
 		gate.NewHygiene(analyzers, repo),
 		gate.NewBuild(tools, repo, goCache),
-		gate.NewTests(analyzers, repo, testrunner.New(repo.Root(), toolpath.Python()), repo, goanalyzer.NewSources(repo.Root()), goCache),
+		gate.NewTests(analyzers, repo, testrunner.New(repo.Root(), toolpath.Python()).WithReportBases(reportBases()...), repo, goanalyzer.NewSources(repo.Root()), goCache),
 		gate.NewDeps(repo, manifests.Reader{}, approved, registry.New(registry.Public()), tools, time.Now),
 	}
 }
@@ -192,18 +192,36 @@ func localConfig(repo *gitrepo.Repository) (base, file string, err error) {
 
 // stateDir is where the hooks keep their counters: MILLENNIUM_STATE_DIR when
 // set, the plugin's data directory when run by Claude Code (outside the
-// agents' writable area), or the user cache directory.
-func stateDir() string {
+// agents' writable area), or the user cache directory. With none of them,
+// it falls back to the shared temporary directory, which the store checks
+// before it trusts it (domain.StateFolderSharedTemp).
+func stateDir() (string, domain.StateFolderPlace) {
 	if dir := os.Getenv("MILLENNIUM_STATE_DIR"); dir != "" {
-		return dir
+		return dir, domain.StateFolderChosen
 	}
 	if dir := os.Getenv("CLAUDE_PLUGIN_DATA"); dir != "" {
-		return filepath.Join(dir, "state")
+		return filepath.Join(dir, "state"), domain.StateFolderChosen
 	}
 	if dir, err := os.UserCacheDir(); err == nil {
-		return filepath.Join(dir, "millennium", "state")
+		return filepath.Join(dir, "millennium", "state"), domain.StateFolderChosen
 	}
-	return filepath.Join(os.TempDir(), "millennium-state")
+	return filepath.Join(os.TempDir(), "millennium-state"), domain.StateFolderSharedTemp
+}
+
+// reportBases are where each test run's coverage profile or report goes,
+// most private first: the plugin's data directory, which sandboxed agents
+// cannot write, then the user cache directory, which a sandbox makes
+// read-only too, then the temporary directory, which agents share. The
+// runner takes the first it can create a directory in.
+func reportBases() []string {
+	var bases []string
+	if dir := os.Getenv("CLAUDE_PLUGIN_DATA"); dir != "" {
+		bases = append(bases, filepath.Join(dir, "runs"))
+	}
+	if dir, err := os.UserCacheDir(); err == nil {
+		bases = append(bases, filepath.Join(dir, "millennium", "runs"))
+	}
+	return append(bases, os.TempDir())
 }
 
 // engineCommand is how agents' shells reach the engine: the plugin's

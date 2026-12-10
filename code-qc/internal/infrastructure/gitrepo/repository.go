@@ -25,6 +25,7 @@ import (
 	"sync"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/boundedio"
 )
 
 // specialFile matches entries that cannot hold source code. Claude Code's
@@ -269,17 +270,18 @@ func (c gitCall) output(ctx context.Context, args ...string) ([]byte, error) {
 // size of: more than limit bytes is an error, not a buffer that grows.
 func (c gitCall) limited(ctx context.Context, limit int, args ...string) ([]byte, error) {
 	cmd := c.command(ctx, args)
-	stdout := &limitedBuffer{limit: limit}
+	stdout := boundedio.New(limit, boundedio.Refuse)
 	var stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = stdout, &stderr
 	err := cmd.Run()
-	if stdout.exceeded {
-		return nil, fmt.Errorf("git %s printed more than %d bytes", strings.Join(args, " "), limit)
+	out, overflow := stdout.Bytes()
+	if overflow != nil {
+		return nil, fmt.Errorf("git %s %w", strings.Join(args, " "), overflow)
 	}
 	if err != nil {
 		return nil, &gitError{args: args, stderr: strings.TrimSpace(stderr.String()), err: err}
 	}
-	return stdout.buf.Bytes(), nil
+	return out, nil
 }
 
 // command is the git command line every call shares. safe.bareRepository
@@ -313,22 +315,6 @@ func (c gitCall) command(ctx context.Context, args []string) *exec.Cmd {
 
 // protectingOptions go before every call's subcommand (see command).
 var protectingOptions = []string{"-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit", "-c", "alias.remote-%.command="}
-
-// limitedBuffer keeps up to limit bytes and fails the write that would pass
-// it, which closes the pipe, so the command stops instead of filling memory.
-type limitedBuffer struct {
-	buf      bytes.Buffer
-	limit    int
-	exceeded bool
-}
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if b.buf.Len()+len(p) > b.limit {
-		b.exceeded = true
-		return 0, errors.New("output limit exceeded")
-	}
-	return b.buf.Write(p)
-}
 
 // checkRevision refuses values git would parse as options, so a base passed
 // on the command line cannot smuggle in flags such as --output.

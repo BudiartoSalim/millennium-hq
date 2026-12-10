@@ -187,6 +187,7 @@ Runs each language's own tools on the modules and projects a change touches.
 | `tsconfig-missing` | A TypeScript file has no `tsconfig.json` at or above it inside its component. | Add one. |
 | `tool-failed` | A tool could not run or failed without output the engine can read. | The message carries the tool's own output. |
 | `go-cache` | The go command cannot write the build cache it would use, so no Go tool ran (see [Go caches](#go-caches)). | Run the line the message gives, then run the gate again. |
+| `goflags` | `GOFLAGS` holds a flag off the allowlist, so no Go tool ran (see [GOFLAGS](#goflags)). | Run the line the message gives: it keeps the allowed flags and drops the rest. |
 
 TypeScript is checked with the project's own compiler from its `node_modules`,
 or a parent's in a workspace that hoists it. `go vet` runs as
@@ -195,7 +196,7 @@ command line wins over `GOFLAGS`, so whatever your `GOFLAGS` says, `go vet`
 cannot change `go.mod`, and it prints its issues as lines the engine reads
 rather than as JSON (`-json`), the commands it would run (`-n`) or nothing
 while it applies their fixes (`-fix`); the rest of your `GOFLAGS` (build
-tags, for one) applies. A go older than 1.26, whose `go vet` has no `-fix`,
+tags, for one), which must be on the [allowlist](#goflags), applies. A go older than 1.26, whose `go vet` has no `-fix`,
 refuses `-fix=false`, and cannot take `-fix` from `GOFLAGS` either: the
 engine runs it again without that flag. The `deps` gate reads `go env`; a
 `GOFLAGS` with `-changed`, which makes `go env` leave out every value at its
@@ -204,7 +205,8 @@ default, blocks it with `registry-failed`: remove `-changed`.
 ### Go caches
 
 Before the first Go tool of a run (`gofmt` and `go vet` here, `go test` in
-the `tests` gate), the engine asks the go command where its build cache is,
+the `tests` gate), the engine checks `GOFLAGS` (see [GOFLAGS](#goflags)),
+asks the go command where its build cache is,
 with `go env GOCACHE`, so a `go env -w` setting counts, and tries to write
 there: it creates and removes a file of a random name in that directory, or
 in its nearest parent that exists. It does this once per run, and only when
@@ -233,6 +235,44 @@ failed (`a/a.go:3:8: mkdir …/pkg/mod/cache: permission denied` before
 
 The engine never sets, overrides or appends a Go variable: every Go tool
 runs with exactly the environment you gave the engine.
+
+### GOFLAGS
+
+`GOFLAGS` applies a flag to every go command that defines it, `go test`'s
+test flags included, so it could choose which tests run (`-run`, `-skip`,
+`-short`), swap the tools the go command runs (`-toolexec`, `-vettool`,
+`-exec`, `-overlay`, `-modfile`), or stamp version-control information
+(`-buildvcs`), which runs git in the repository without the protections the
+engine gives its own git calls. So before the first Go tool of a run, the
+engine reads `GOFLAGS` from its environment and from `go env -json GOFLAGS`
+(which reports the GOENV file's value, `go env -w`, when the environment
+sets none) in the same `go env` call that finds the build cache, and
+allows only these flags:
+
+| Flag | Values |
+|---|---|
+| `-mod` | `readonly` or `vendor` |
+| `-tags` | letters, digits, `_`, `.` and `,` |
+| `-trimpath`, `-modcacherw`, `-a` | none, `=true` or `=false` |
+| `-buildvcs` | `false` or `auto` (bare `-buildvcs` and `=true` stamp, so they are refused) |
+| `-count`, `-p` | a number |
+| `-timeout` | a duration such as `10m` or `1h30m` |
+
+Each may be written with `-` or `--`. Anything else blocks with `goflags`
+before any Go tool runs: every other test flag (`-run`, `-v`, `-race`, ...),
+`-toolexec`, `-vettool`, `-exec`, `-overlay`, `-modfile`, `-ldflags`,
+`-gcflags`, `-o`, go env's own `-u`, `-w` and `-changed`, an unknown flag,
+a word that does not start with `-`, and any quote. `GOFLAGS` is split as
+the go command splits it, at spaces, tabs and line ends only. The finding
+names each refused flag (escaped), where it was set (the environment, or
+the GOENV file) and the line that keeps the allowed rest: `unset GOFLAGS`
+or `GOFLAGS='<kept>'`, `go env -u GOFLAGS` or
+`go env -w 'GOFLAGS=<kept>'`. The engine always passes `-json` to `go env`,
+which makes the go command refuse `-u` and `-w`, so no `GOFLAGS` can make it
+change the GOENV file; a `GOFLAGS` that makes `go env` fail is still named
+when it is the environment's, and otherwise go env's error is the
+`tool-failed` finding. The `deps` gate still reports `-mod=mod` and
+`-insecure` as `integrity-weakened`.
 
 ## `tests`
 
@@ -286,18 +326,41 @@ whenever the analysis of a version fails.
 | `foreign-coverage` | full | Another Go file in the same directory as changed logic, whatever it is (an excluded or generated file, a test file, a file no build includes), holds a `//line` or `/*line` directive that names the changed file, such as `//line real.go:5` beside `real.go`. Go's cover counts the code after such a directive as the named file's: it keeps only the base name of the file the directive names and puts it in the directive's own directory. Code that ran there would pass for untested lines of the changed file, so coverage of a file in a tested layer may come only from that file. This holds whatever ran the suite, `go test` or a component's own [recipe](configuration.md#test-recipes) around it. Only the directories of changed logic are read, and only once its suite passed. What `go build` never reads lends nothing: a name starting with `_` or `.`, and a directory, through a symlink too. | Remove the directive, or make it name no file of that directory. |
 | `tests-unconfigured` | full | A TypeScript component has no test recipe, so its tests cannot be run. | Add `"test"` to the component (see [Configuration](configuration.md#test-recipes)). |
 | `go-cache` | full | The go command cannot write the build cache it would use, so no Go suite ran (see [Go caches](#go-caches)); one finding for all of them. A component's own recipe is the user's command and is not checked. | Run the line the message gives, then run the gate again. |
-| `tool-failed` | full | A suite could not run at all; or the coverage report gives a line that changed logic does not have (see below); or a `.go` file beside changed Go logic cannot be read for its line directives (not a regular file, such as a FIFO or a dangling symlink, or larger than 64 MiB), so what it lends is unknown. That blocks the changed logic of that directory only. | The message says why. For an unreadable `.go` file: remove it, split it, or give it a name `go build` ignores (one starting with `_`). |
+| `goflags` | full | `GOFLAGS` holds a flag off the allowlist, so no Go suite ran (see [GOFLAGS](#goflags)); one finding for all of them. | Run the line the message gives. |
+| `tool-failed` | full | A suite could not run at all; or its coverage profile or test report is not a regular file of at most 256 MiB (see [Test reports](#test-reports)); or the coverage report gives a line that changed logic does not have (see below); or a `.go` file beside changed Go logic cannot be read for its line directives (not a regular file, such as a FIFO or a dangling symlink, or larger than 64 MiB), so what it lends is unknown. That blocks the changed logic of that directory only. | The message says why. For an unreadable `.go` file: remove it, split it, or give it a name `go build` ignores (one starting with `_`). |
 
 How each language's suite runs:
 
 | Language | Runner | Coverage |
 |---|---|---|
-| Go | `go test -mod=readonly -json=false -n=false -c=false -list= -count=1 -coverpkg=./... ./...` per touched module, once the build cache is known to be writable (see [Go caches](#go-caches)). These flags win over `GOFLAGS`, so whatever it says, the tests run and print their results as lines the engine reads (not JSON, and not just the commands, a built binary or a list of tests); the rest of your `GOFLAGS` (build tags, for one) applies. | the coverage profile |
+| Go | `go test -mod=readonly -json=false -n=false -c=false -list= -count=1 -coverpkg=./... ./...` per touched module, once the build cache is known to be writable (see [Go caches](#go-caches)). These flags win over `GOFLAGS`, so whatever it says, the tests run and print their results as lines the engine reads (not JSON, and not just the commands, a built binary or a list of tests); the rest of your `GOFLAGS` (build tags, for one), which must be on the [allowlist](#goflags), applies. | the coverage profile |
 | Python | `unittest` discovery from the component root (`tests/` when present), through a helper | `sys.monitoring` on Python 3.12+, coverage.py below |
 | TypeScript, or any component with a `test` recipe | the recipe's command | the lcov report it writes |
 
 When a suite fails, its files' coverage is not reported on top: the failure
 already blocks.
+
+### Test reports
+
+Each Go and Python suite writes its coverage profile or test report in a
+directory of its own, with a name no one can predict, created for that run
+under the first of these the engine can create it in: the plugin's data
+directory (`$CLAUDE_PLUGIN_DATA/runs`), which sandboxed agents cannot write,
+the user cache directory (`millennium/runs`), which Claude Code's sandbox
+makes read-only too, and the temporary directory. The directory is removed
+when the suite is done, whether it passed, failed or could not run. The
+engine reads the profile or report only when it is a regular file: never
+through a link, opened without waiting on a FIFO, checked after opening to
+be the file it inspected, and at most 256 MiB; anything else blocks the
+suite with `tool-failed`. A component's own [recipe](configuration.md#test-recipes)
+writes its lcov report where it says.
+
+What remains: a process running as you that can write the base the run
+directory is under (under the temporary directory, any agent of the
+session; under pi, which has no sandbox, any agent), or Go's own work
+directory, where `go test` builds the profile before it writes it, can
+forge the coverage the gate reads. The private bases keep sandboxed agents
+out; they cannot keep out code running as you outside the sandbox.
 
 The coverage report of changed logic in a tested layer is checked before it
 is used, whichever tool wrote it (the Go profile, the Python helper, an

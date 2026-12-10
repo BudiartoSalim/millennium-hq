@@ -1,24 +1,24 @@
 package buildtools
 
 import (
-	"io"
+	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/boundedio"
+	"millennium-code-qc/internal/infrastructure/goenv/fakego"
 )
 
 const (
-	// fakeGoEnvOut names the file the test binary, run as a fake go
-	// command, writes the environment it got to.
-	fakeGoEnvOut = "MILLENNIUM_TEST_FAKE_GO_ENV"
 	// fakeGoVet names the go vet the test binary, run as a fake go
 	// command, plays: one of fakeVets.
 	fakeGoVet = "MILLENNIUM_TEST_FAKE_GO_VET"
+	// fakeGoHuge makes the fake print more than any parsed output may hold.
+	fakeGoHuge = "MILLENNIUM_TEST_FAKE_GO_HUGE"
 )
 
 // vetIssue is a line of go vet's output, as Go 1.26 prints it.
@@ -44,11 +44,10 @@ var fakeVets = map[string]fakeVet{
 	"quoting": {fixOff: vetIssue + "flag provided but not defined: -fix\n", fixOffCode: 1},
 }
 
-// TestMain lets the test binary stand in for the go command: run under the
-// name go with fakeGoEnvOut set, it writes the environment it was given
-// there and exits; with fakeGoVet set, it plays that go vet.
+// TestMain lets the test binary stand in for the go command (see
+// fakego): it records the environment it was given, or plays a go vet.
 func TestMain(m *testing.M) {
-	if strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") == "go" {
+	if fakego.Running() {
 		os.Exit(playGo())
 	}
 	os.Exit(m.Run())
@@ -56,10 +55,11 @@ func TestMain(m *testing.M) {
 
 // playGo is the fake go command, and returns its exit status.
 func playGo() int {
-	if out := os.Getenv(fakeGoEnvOut); out != "" {
-		if err := os.WriteFile(out, []byte(strings.Join(os.Environ(), "\x00")), 0o600); err != nil {
-			return 3
-		}
+	if code, ok := fakego.RecordEnvironment(); ok {
+		return code
+	}
+	if os.Getenv(fakeGoHuge) == "1" {
+		_, _ = os.Stdout.WriteString(`{"GOFLAGS": "` + strings.Repeat("-a ", 1<<20) + `"}`)
 		return 0
 	}
 	vet, ok := fakeVets[os.Getenv(fakeGoVet)]
@@ -72,54 +72,6 @@ func playGo() int {
 	}
 	_, _ = os.Stderr.WriteString(stderr)
 	return code
-}
-
-// fakeGo puts a copy of the test binary first on PATH as go, and returns
-// the file it writes its environment to.
-func fakeGo(t *testing.T) string {
-	t.Helper()
-	installFakeGo(t)
-	out := filepath.Join(t.TempDir(), "env")
-	t.Setenv(fakeGoEnvOut, out)
-	return out
-}
-
-// installFakeGo puts a copy of the test binary first on PATH as go.
-func installFakeGo(t *testing.T) {
-	t.Helper()
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	name := "go"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	src, err := os.Open(self)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer src.Close()
-	dst, err := os.OpenFile(filepath.Join(dir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.Copy(dst, src); err != nil {
-		t.Fatal(err)
-	}
-	if err := dst.Close(); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-}
-
-// withoutPWD is env, sorted, without PWD, which exec sets to the directory
-// a command runs in and is no Go variable.
-func withoutPWD(env []string) []string {
-	env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, "PWD=") })
-	slices.Sort(env)
-	return env
 }
 
 // The engine never sets, overrides or appends a variable: with GOCACHE,
@@ -136,17 +88,12 @@ func TestGoToolsGetTheEnginesEnvironmentUnchanged(t *testing.T) {
 		{"go env", func() error { _, err := tools.GoEnv(t.Context(), ""); return err }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			out := fakeGo(t)
+			out := fakego.InstallRecording(t)
 			t.Setenv("GOCACHE", filepath.Join(t.TempDir(), "cache"))
 			t.Setenv("GOFLAGS", "-tags=user")
 			t.Setenv("GOENV", filepath.Join(t.TempDir(), "goenv"))
 			_ = tt.run() // the fake prints nothing a tool would
-			data, err := os.ReadFile(out)
-			if err != nil {
-				t.Fatalf("the fake go did not run: %v", err)
-			}
-			got, want := withoutPWD(strings.Split(string(data), "\x00")), withoutPWD(os.Environ())
-			if !slices.Equal(got, want) {
+			if got, want := fakego.Recorded(t, out), fakego.WithoutPWD(os.Environ()); !slices.Equal(got, want) {
 				t.Fatalf("%s got the environment\n%q\nwant the engine's\n%q", tt.name, got, want)
 			}
 		})
@@ -180,5 +127,16 @@ func TestGoVetHonoursGOFLAGSButNeverChangesGoMod(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(unrequired, "go.mod"))
 	if err != nil || string(data) != goMod {
 		t.Fatalf("go.mod = %q, %v; want it unchanged", data, err)
+	}
+}
+
+// go env's output is parsed, so past its bound it is an error, never a
+// parse of the part that fit.
+func TestGoEnvRefusesOutputPastTheLimit(t *testing.T) {
+	root := repoWith(t, map[string]string{"go.mod": "module m\n\ngo 1.25\n"})
+	fakego.Install(t)
+	t.Setenv(fakeGoHuge, "1")
+	if env, err := New(root, "").GoEnv(t.Context(), ""); err == nil || !errors.Is(err, boundedio.ErrLimit) {
+		t.Fatalf("GoEnv = %.80v, %v; want the output limit", env, err)
 	}
 }

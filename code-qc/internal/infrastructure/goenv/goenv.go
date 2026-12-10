@@ -1,11 +1,11 @@
-// Package goenv asks the go command where its caches are, and probes
-// whether a directory can be written. It reads the engine's environment and
-// never changes it: the go command runs with exactly the variables the
-// user set, so a `go env -w` setting in the GOENV file counts as well.
+// Package goenv reads the go command's settings with `go env`, the one
+// reader the engine has, and probes whether a directory can be written. It
+// reads the engine's environment and never changes it: the go command runs
+// with exactly the variables the user set, so a `go env -w` setting in the
+// GOENV file counts as well.
 package goenv
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -19,9 +19,10 @@ import (
 	"strings"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/boundedio"
 )
 
-// maxOutput bounds what `go env` may print: three paths.
+// maxOutput bounds what `go env` may print: a few paths and settings.
 const maxOutput = 64 << 10
 
 // Environment is the go command's environment, as seen from the
@@ -33,38 +34,57 @@ type Environment struct {
 // New returns the environment of the go command run in root.
 func New(root string) *Environment { return &Environment{root: root} }
 
-// GoCaches is GOCACHE, GOMODCACHE and GOPATH as `go env` reports them. The
-// go command runs in the repository with the engine's environment,
-// unchanged: cmd.Env is left nil, which exec reads as the process's own.
+// GoCaches is GOCACHE, GOMODCACHE and GOPATH as `go env` reports them, with
+// GOFLAGS as the environment holds it and as `go env` reports it, from one
+// go env call in the repository. With an error, the environment's GOFLAGS
+// is still set.
 func (e *Environment) GoCaches(ctx context.Context) (domain.GoCaches, error) {
-	cmd := exec.CommandContext(ctx, "go", append([]string{"env", "-json"}, cacheNames...)...)
-	cmd.Dir = e.root
-	stdout := &limitedBuffer{limit: maxOutput}
-	var stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = stdout, &stderr
-	err := cmd.Run()
-	if stdout.exceeded {
-		return domain.GoCaches{}, fmt.Errorf("go env printed more than %d bytes", maxOutput)
-	}
+	environment := os.Getenv("GOFLAGS")
+	env, err := Read(ctx, e.root, "GOCACHE", "GOMODCACHE", "GOPATH", "GOFLAGS")
 	if err != nil {
-		return domain.GoCaches{}, fmt.Errorf("go env could not run: %w %s", err, strings.TrimSpace(stderr.String()))
+		// The environment's GOFLAGS is known without go env: a GOFLAGS that
+		// made go env fail (-changed, -u or -w) is named, not only its error.
+		return domain.GoCaches{Flags: domain.GoFlags{Environment: environment}}, err
 	}
-	env := map[string]string{}
-	if err := json.Unmarshal(stdout.buf.Bytes(), &env); err != nil {
-		return domain.GoCaches{}, fmt.Errorf("read go env's output: %w", err)
-	}
-	for _, name := range cacheNames {
-		if _, ok := env[name]; !ok {
-			return domain.GoCaches{}, fmt.Errorf("go env left %s out of its output, as it does with -changed in GOFLAGS; remove -changed from GOFLAGS (go env -w GOFLAGS=... or the environment)", name)
-		}
-	}
-	return domain.GoCaches{Build: env["GOCACHE"], Modules: env["GOMODCACHE"], Path: env["GOPATH"]}, nil
+	return domain.GoCaches{
+		Build: env["GOCACHE"], Modules: env["GOMODCACHE"], Path: env["GOPATH"],
+		Flags: domain.GoFlags{Environment: environment, GoEnv: env["GOFLAGS"]},
+	}, nil
 }
 
-// cacheNames are the settings GoCaches asks for. go env prints each, unset
-// ones as "", unless GOFLAGS holds -changed, which leaves out each one at
-// its default: a name missing from its output is an error, not a location.
-var cacheNames = []string{"GOCACHE", "GOMODCACHE", "GOPATH"}
+// Read runs `go env -json` for names in dir, with the engine's environment,
+// unchanged: cmd.Env is left nil, which exec reads as the process's own.
+// -json is always on the command line: GOFLAGS applies go env's own flags
+// too, and -json makes the go command refuse -u and -w, which would change
+// the GOENV file. go env prints every name it is asked for, unset ones as
+// "", unless GOFLAGS holds -changed, which leaves out each one at its
+// default: a name missing from its output is an error, not an empty
+// setting. Output past maxOutput is an error, never a truncated parse.
+func Read(ctx context.Context, dir string, names ...string) (map[string]string, error) {
+	cmd := exec.CommandContext(ctx, "go", append([]string{"env", "-json"}, names...)...)
+	cmd.Dir = dir
+	stdout := boundedio.New(maxOutput, boundedio.Refuse)
+	stderr := boundedio.New(maxOutput, boundedio.KeepHead)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	err := cmd.Run()
+	out, overflow := stdout.Bytes()
+	if overflow != nil {
+		return nil, fmt.Errorf("go env %w", overflow)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("go env could not run: %w %s", err, strings.TrimSpace(stderr.String()))
+	}
+	env := map[string]string{}
+	if err := json.Unmarshal(out, &env); err != nil {
+		return nil, fmt.Errorf("read go env's output: %w", err)
+	}
+	for _, name := range names {
+		if _, ok := env[name]; !ok {
+			return nil, fmt.Errorf("go env left %s out of its output, as it does with -changed in GOFLAGS; remove -changed from GOFLAGS (go env -w GOFLAGS=... or the environment)", name)
+		}
+	}
+	return env, nil
+}
 
 // ProbeWritable decides whether dir can be written by writing it: it
 // creates a file with O_EXCL, under a name no one can guess, in dir or, as
@@ -124,20 +144,4 @@ func randomName() string {
 	// instead, since Go 1.24.
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
-}
-
-// limitedBuffer keeps up to limit bytes and fails the write that would pass
-// it, which closes the pipe, so the command stops instead of filling memory.
-type limitedBuffer struct {
-	buf      bytes.Buffer
-	limit    int
-	exceeded bool
-}
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if b.buf.Len()+len(p) > b.limit {
-		b.exceeded = true
-		return 0, errors.New("output limit exceeded")
-	}
-	return b.buf.Write(p)
 }
