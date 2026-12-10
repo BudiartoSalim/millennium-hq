@@ -1,0 +1,71 @@
+# Runs the engine's tests on Linux for every pull request and every push to
+# main, so a runner's newer git breaks a pull request and not a release: the
+# release workflow was the first Linux run until now, after the merge and
+# the tag. See docs/releasing.md.
+#
+# Built like release-code-qc.yml's verify job, with no third-party actions:
+# the commit is fetched with git as in test-code-qc-windows.yml, and Go comes
+# from the official tarball, checked against the release workflow's pinned
+# SHA-256. Values reach the scripts through env, never through ${{ }} in a
+# run: script.
+name: test-code-qc-linux
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: test-code-qc-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: go1.26.10
+  GO_SHA256: ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5
+  GOTOOLCHAIN: local
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      # The token goes to git only through GIT_CONFIG_COUNT, for the one
+      # fetch: it is never written to .git/config or GITHUB_ENV.
+      - name: Check out the commit
+        env:
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git init --quiet src
+          git -C src remote add origin "https://github.com/$REPO.git"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: Basic $auth" \
+            git -C src fetch --quiet --depth 1 origin "$SHA"
+          git -C src checkout --quiet FETCH_HEAD
+      - name: Install Go
+        run: |
+          set -euo pipefail
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/go.tgz" "https://dl.google.com/go/$GO_VERSION.linux-amd64.tar.gz"
+          echo "$GO_SHA256  $RUNNER_TEMP/go.tgz" | sha256sum -c -
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/go.tgz"
+          echo "$RUNNER_TEMP/go/bin" >>"$GITHUB_PATH"
+      # The engine's tests run real git; the runner's version is in the log
+      # for when a new git changes what they see (REL-1).
+      - name: Check the git and Go versions
+        run: |
+          set -euo pipefail
+          git --version
+          go version
+          test "$(go env GOVERSION)" = "$GO_VERSION"
+      - name: Vet the engine
+        working-directory: src/code-qc
+        run: go vet ./...
+      - name: Test the engine
+        working-directory: src/code-qc
+        run: go test -count=1 ./...

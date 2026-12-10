@@ -1,10 +1,10 @@
 // The system prompt of a case: the agent's instructions and the skills it
 // preloads, in the form pi's systemPrompt (pi/src/agents.ts) builds, or one
 // skill on its own for the roles that run as skills (the tech lead,
-// solution-design). The differences from pi: names are checked, files must
-// resolve inside the plugin, and skill locations are written against a
-// fixed root instead of the checkout's absolute path, so the prompt is the
-// same on every machine and tells the endpoint nothing about this one.
+// solution-design). Names and files are checked as pi checks them; the one
+// difference is that skill locations are written against a fixed root
+// instead of the checkout's absolute path, so the prompt is the same on
+// every machine and tells the endpoint nothing about this one.
 // prompt.test.ts compares the result with pi's systemPrompt for every agent.
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
