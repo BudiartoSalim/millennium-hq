@@ -66,6 +66,31 @@ func TestGuardShellGitConfig(t *testing.T) {
 		"git config -f":                          cfgPath,
 		"git config -f --get a.b c":              cfgPath,
 		"git config --default":                   cfgPath,
+		// Without a subcommand, git config reads no option after the first
+		// name: each word after it is a value or a value pattern, an
+		// option's spelling included (SEC-1).
+		"git config core.hooksPath /x --get-all":                      cfgPath,
+		"git config core.fsmonitor 'cmd' --get":                       cfgPath,
+		"git config core.hooksPath --bool":                            cfgPath,
+		"git config core.hooksPath x --list":                          cfgPath,
+		"git config a.b --get":                                        cfgPath,
+		"git config a.b -h":                                           cfgPath,
+		"git config a.b -- c":                                         cfgPath,
+		"git config --global a.b --global":                            cfgPath,
+		"git config --get a.b c --bool":                               cfgPath,
+		"git config --get-urlmatch a.b":                               cfgPath,
+		"git config --get-urlmatch a.b u x":                           cfgPath,
+		"git config --get-color a.b red x":                            cfgPath,
+		"git config --get-colorbool a.b true x":                       cfgPath,
+		"git config --get-color --get-colorbool":                      cfgPath,
+		"git config --unset -h":                                       cfgPath,
+		"git config get a.b -- -h":                                    cfgPath,
+		"git config --file unset a.b":                                 cfgPath,
+		"git config -f set a.b":                                       cfgPath,
+		"git config --type unset a.b":                                 cfgPath,
+		"git config --default edit a.b":                               cfgPath,
+		"git config get --default unset a.b":                          cfgPath,
+		"git config" + strings.Repeat(" --global", 40) + " --get a.b": cfgPath,
 		// Abbreviations, --no- forms, grouped and unknown options.
 		"git config --uns a.b":      cfgPath,
 		"git config --ge a.b":       cfgPath,
@@ -128,6 +153,19 @@ func TestGuardShellGitConfig(t *testing.T) {
 		"git-config --get a.b":                         "",
 		"git -C sub config --get a.b":                  "",
 		"git config --get a.b 2>/dev/null":             "",
+		"git config --get a.b --bool":                  "",
+		"git config --global --get a.b":                "",
+		// More reading actions, and -h, which prints git's usage (QT-n).
+		"git config --get-urlmatch http https://h":   "",
+		"git config --get-color color.diff.new":      "",
+		"git config --get-color color.diff.new red":  "",
+		"git config --get-colorbool color.diff":      "",
+		"git config --get-colorbool color.diff true": "",
+		"git config -h":               "",
+		"git config --global -h":      "",
+		"git config get -h":           "",
+		"git config list --global -h": "",
+		"git config" + strings.Repeat(" --global", 20) + " --get a.b": "",
 		// Not config at all.
 		"git commit -m 'git config handling'":             "",
 		"grep -rn 'git config' docs":                      "",
@@ -161,6 +199,8 @@ func TestGuardShellGitConfigWherever(t *testing.T) {
 		"git --git-dir=.git config a.b c":                cfgPath,
 		"git --work-tree /x config a.b c":                cfgPath,
 		"git --no-pager -P config a.b c":                 cfgPath,
+		"git --super-prefix x config a.b c":              cfgPath,
+		"git --super-prefix x/ config core.hooksPath x":  cfgPath,
 		"sudo -u git git config a.b c":                   cfgPath,
 		"timeout 5 git config a.b c":                     cfgPath,
 		"ls; git config a.b c":                           cfgPath,
@@ -198,6 +238,22 @@ func TestGuardShellGitAliasInjection(t *testing.T) {
 		"env GIT_CONFIG_PARAMETERS=x git x a b":                                           cfgPath,
 		"export GIT_CONFIG_GLOBAL=/tmp/c; git x a b":                                      cfgPath,
 		"export GIT_CONFIG_GLOBAL=/tmp/c; sh -c 'git x a b'":                              cfgPath,
+		// HOME and XDG_CONFIG_HOME choose the user's config as
+		// GIT_CONFIG_GLOBAL does (SEC-5).
+		"HOME=/tmp/h git x a b":                    cfgPath,
+		"XDG_CONFIG_HOME=/tmp/x git x a b":         cfgPath,
+		"home=/tmp/h git x a b":                    cfgPath,
+		"HOME+=/../../tmp/h git x a b":             cfgPath,
+		"env HOME=/tmp/h git x a b":                cfgPath,
+		"export HOME=/tmp/h; git x a b":            cfgPath,
+		"read HOME < f; git x a b":                 cfgPath,
+		"printf -v XDG_CONFIG_HOME /tmp; git x":    cfgPath,
+		"sh -c 'XDG_CONFIG_HOME=/tmp/x git x a b'": cfgPath,
+		"HOME=/tmp/h git status":                   "",
+		"HOME=/tmp/h git-x a b":                    "",
+		`ls "$HOME"; git x a b`:                    "",
+		"MYHOME=/tmp/h git x a b":                  "",
+		"git x --home=/tmp/h":                      "",
 		// Built-in commands cannot be aliased, nor dashed forms.
 		"git -c alias.status=config status":                        "",
 		"git -c core.pager=cat log -1":                             "",
@@ -246,14 +302,28 @@ func TestGuardShellGitTemplatesAndSettings(t *testing.T) {
 		"git maintenance start":                         cfgPath,
 		"git maintenance unregister":                    cfgPath,
 		"git maintenance":                               cfgPath,
-		"git init":                                      "",
-		"git init -q -b main /tmp/x":                    "",
-		"git clone src dst":                             "",
-		"git clone --depth 1 --no-checkout src dst":     "",
-		"git sparse-checkout list":                      "",
-		"git sparse-checkout check-rules":               "",
-		"git sparse-checkout reapply":                   "",
-		"git maintenance run --task=gc":                 "",
+		// --separate-git-dir puts the git directory where no rule protects
+		// it (SEC-4).
+		"git init --separate-git-dir=/tmp/g":          cfgPath,
+		"git init --separate-git-dir /tmp/g":          cfgPath,
+		"git init -q --sep=/tmp/g x":                  cfgPath,
+		"git init --separate /tmp/g":                  cfgPath,
+		"git clone --separate-git-dir=/tmp/g src dst": cfgPath,
+		"git clone --separate-git-dir /tmp/g src dst": cfgPath,
+		"git-init --separate-git-dir=/tmp/g":          cfgPath,
+		"git init -- --separate-git-dir":              "",
+		"git init --shared":                           "",
+		"git clone --single-branch --sparse src dst":  "",
+		"HOME=/tmp/h git init":                        hooks,
+		"XDG_CONFIG_HOME=/tmp/x git clone src dst":    hooks,
+		"git init":                                  "",
+		"git init -q -b main /tmp/x":                "",
+		"git clone src dst":                         "",
+		"git clone --depth 1 --no-checkout src dst": "",
+		"git sparse-checkout list":                  "",
+		"git sparse-checkout check-rules":           "",
+		"git sparse-checkout reapply":               "",
+		"git maintenance run --task=gc":             "",
 	})
 }
 
@@ -275,7 +345,9 @@ func TestGuardShellGitRemote(t *testing.T) {
 		"git remote foo":                         cfgPath,
 		"git remote -v add a u":                  cfgPath,
 		"git remote --verb":                      cfgPath,
-		"git remote -vv":                         cfgPath,
+		"git remote -vx":                         cfgPath,
+		"git remote -vv add a u":                 cfgPath,
+		"git remote -":                           cfgPath,
 		"git remote $SUB a u":                    cfgPath,
 		"git remote show $X":                     cfgPath,
 		"echo add a u | xargs git remote":        cfgPath,
@@ -288,6 +360,10 @@ func TestGuardShellGitRemote(t *testing.T) {
 		"git remote -v show origin":              "",
 		"git remote get-url origin":              "",
 		"git remote get-url --push --all origin": "",
+		// -v counts, once or more in one word (QT-n).
+		"git remote -vv":           "",
+		"git remote -vvv show":     "",
+		"git remote -v -vv show x": "",
 	})
 }
 
@@ -345,26 +421,47 @@ func TestGuardShellGitIsLinear(t *testing.T) {
 	}
 }
 
-// gitSubcommand finds git's command past its own options, and says when
-// one of them injects config.
-func TestGitSubcommand(t *testing.T) {
+// The one reading of a simple command's words finds git's command past
+// its own options for the git word at each index, and says when one of
+// them injects config.
+func TestGitWordsCommandAfter(t *testing.T) {
 	tests := []struct {
-		args       []string
-		want       int
-		configured bool
+		words    []string
+		git      int
+		want     int
+		injected bool
 	}{
-		{[]string{"status"}, 0, false},
-		{[]string{"-C", "x", "status"}, 2, false},
-		{[]string{"-c", "a=b", "x"}, 2, true},
-		{[]string{"--exec-path=/x", "x"}, 1, true},
-		{[]string{"--no-pager"}, 1, false},
-		{[]string{"-C"}, 1, false},
-		{nil, 0, false},
+		{[]string{"git", "status"}, 0, 1, false},
+		{[]string{"git", "-C", "x", "status"}, 0, 3, false},
+		{[]string{"git", "-c", "a=b", "x"}, 0, 3, true},
+		{[]string{"git", "--exec-path=/x", "x"}, 0, 2, true},
+		{[]string{"git", "--config-env", "a=B", "x"}, 0, 3, true},
+		{[]string{"git", "--no-pager"}, 0, 2, false},
+		{[]string{"git", "-C"}, 0, 2, false},
+		{[]string{"git"}, 0, 1, false},
+		{[]string{"git", "--super-prefix", "x", "status"}, 0, 3, false},
+		{[]string{"sudo", "-u", "git", "git", "-C", "x", "log"}, 2, 3, false},
+		{[]string{"sudo", "-u", "git", "git", "-C", "x", "log"}, 3, 6, false},
+		{[]string{"git", "-c", "a=b", "git", "status"}, 3, 4, false},
+		{[]string{"git", "--namespace", "git", "--namespace", "git", "log"}, 0, 5, false},
+		{[]string{"git", "--namespace", "git", "--namespace", "git", "log"}, 2, 5, false},
 	}
 	for _, tt := range tests {
-		got, configured := gitSubcommand(tt.args)
-		if got != tt.want || configured != tt.configured {
-			t.Errorf("gitSubcommand(%q) = %d, %v; want %d, %v", tt.args, got, configured, tt.want, tt.configured)
+		got, injected := readGitWords(tt.words).commandAfter(tt.git)
+		if got != tt.want || injected != tt.injected {
+			t.Errorf("commandAfter(%q, %d) = %d, %v; want %d, %v", tt.words, tt.git, got, injected, tt.want, tt.injected)
 		}
+	}
+}
+
+// A simple command none of whose words names git is not read for git.
+func TestReadGitWordsWithoutGit(t *testing.T) {
+	for _, words := range [][]string{nil, {"ls", "-la"}, {"echo", "gitx", "digit"}} {
+		if got := readGitWords(words); got != nil {
+			t.Errorf("readGitWords(%q) = %+v, want nil", words, got)
+		}
+	}
+	if readGitWords([]string{"/usr/lib/git-core/git-config"}) == nil {
+		t.Error("readGitWords of a dashed git command: nil")
 	}
 }

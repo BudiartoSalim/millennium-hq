@@ -152,10 +152,13 @@ var findReadOnly = []string{
 // variable assignment, a shell keyword or a program it does not know, is
 // not read-only: in doubt, it is not.
 func provablyReadOnly(command string) bool {
-	if !inertShellText(command) {
-		return false
-	}
-	scan := scanShell(command)
+	return inertShellText(command) && readOnlyScan(scanShell(command))
+}
+
+// readOnlyScan is provablyReadOnly for a command scanned, its text inert:
+// each of its simple commands only reads, and each of its redirections
+// writes to no protected path.
+func readOnlyScan(scan shellScan) bool {
 	return !slices.ContainsFunc(scan.commands, func(c shellCommand) bool { return !readOnlyCommand(c) }) &&
 		!slices.ContainsFunc(scan.redirects, func(r shellRedirect) bool { return !safeRedirect(r) })
 }
