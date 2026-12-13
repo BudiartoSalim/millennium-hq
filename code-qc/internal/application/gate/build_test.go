@@ -56,8 +56,14 @@ func (f *fakeBuildTools) Mypy(_ context.Context, dir string, files []string) ([]
 	return f.mypy, f.err
 }
 
-// fakeFinder knows which directories hold which marker files.
+// fakeFinder knows which directories hold which marker files. A value that
+// is not the marker asked for, such as linkedGoMod, is a file the real
+// finder skips.
 type fakeFinder map[string]string
+
+// linkedGoMod is a go.mod that is not a regular file (a link), which the
+// real finder does not count as a module's go.mod.
+const linkedGoMod = "go.mod, a link"
 
 func (f fakeFinder) NearestUp(from, marker, within string) (string, bool) {
 	for dir := from; domain.Within(dir, within); dir = parentOf(dir) {
@@ -174,22 +180,32 @@ func TestBuildBlocksGoCodeWhoseModuleLiesAboveItsComponent(t *testing.T) {
 			finder: fakeFinder{"svc": "go.mod"},
 			files:  []domain.ChangedFile{modified("svc/pkg/a.go"), added("svc/pkg/sub/b.go")},
 			rules:  []string{"build/go-module-outside-component", "build/go-module-outside-component"},
-			texts: []string{"svc/pkg/a.go's module lies at svc/go.mod, above component svc/pkg", "would not build or test it",
-				"make the component's path the module's folder or one above it", "its own go.mod"},
+			texts: []string{"no go.mod inside component svc/pkg is a regular file for svc/pkg/a.go; the nearest lies at svc/go.mod, above the component",
+				"would not build or test it", "make the component's path the module's folder or one above it", "its own go.mod as a regular file"},
 		},
 		{
 			name:   "module at the repository root",
 			finder: fakeFinder{"": "go.mod"},
 			files:  []domain.ChangedFile{modified("svc/pkg/a.go")},
 			rules:  []string{"build/go-module-outside-component"},
-			texts:  []string{"svc/pkg/a.go's module lies at go.mod, above component svc/pkg"},
+			texts:  []string{"no go.mod inside component svc/pkg is a regular file for svc/pkg/a.go; the nearest lies at go.mod, above the component"},
+		},
+		{
+			// The finder sees only regular files, so the component's own
+			// go.mod, a link here, is not found, and the message must not
+			// claim the component has none.
+			name:   "a go.mod inside the component that is not a regular file",
+			finder: fakeFinder{"svc": "go.mod", "svc/pkg": linkedGoMod},
+			files:  []domain.ChangedFile{modified("svc/pkg/a.go")},
+			rules:  []string{"build/go-module-outside-component"},
+			texts:  []string{"no go.mod inside component svc/pkg is a regular file", "the nearest lies at svc/go.mod", "its own go.mod as a regular file"},
 		},
 		{
 			name:   "a component with a test recipe still blocks",
 			finder: fakeFinder{"tools": "go.mod"},
 			files:  []domain.ChangedFile{modified("tools/cmd/main.go")},
 			rules:  []string{"build/go-module-outside-component"},
-			texts:  []string{"tools/go.mod, above component tools/cmd"},
+			texts:  []string{"no go.mod inside component tools/cmd is a regular file", "the nearest lies at tools/go.mod"},
 		},
 		{
 			name:   "module at the component's folder is built as before",
@@ -203,7 +219,7 @@ func TestBuildBlocksGoCodeWhoseModuleLiesAboveItsComponent(t *testing.T) {
 			files:  []domain.ChangedFile{modified("svc/pkg/a.go"), modified("svc/pkg/sub/b.go")},
 			rules:  []string{"build/go-module-outside-component"},
 			calls:  []string{"gofmt svc/pkg/sub/b.go", "vet svc/pkg/sub"},
-			texts:  []string{"svc/pkg/a.go's module lies at svc/go.mod"},
+			texts:  []string{"for svc/pkg/a.go; the nearest lies at svc/go.mod"},
 		},
 		{
 			name:   "no go.mod anywhere is left to the structure gate",
