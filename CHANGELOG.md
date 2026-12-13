@@ -50,6 +50,13 @@ the findings 0.5.0 deferred. The spec is
   `SKILL.md` is a link, lies outside the plugin's `skills/` folder or is
   over 128 KiB, and an agent file whose `name` is not its file name. The
   agent is not started. See docs/pi.md.
+- **Go code whose module lies above its component blocks** (rule
+  `go-module-outside-component` in `build`, which cannot be disabled)
+  instead of passing unbuilt and untested: a component `svc/pkg` whose
+  only `go.mod` is in `svc` was never vetted or tested, so a compile error
+  there passed both tiers. Change the component's path to the module's
+  folder or one above it (`"paths": ["svc"]`), or give the component its
+  own `go.mod`. See docs/checks.md.
 
 ### Engine
 

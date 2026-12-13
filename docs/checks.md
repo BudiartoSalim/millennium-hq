@@ -114,7 +114,7 @@ by `audit`. The layers and their rules come from the convention: see
 
 | Rule | Fires when | Fix |
 |---|---|---|
-| `analysis-failed` | A file cannot be read or parsed: a syntax error, a symlink, a file larger than 4 MiB, a Go file without `go.mod`, a TypeScript project whose dependencies are not installed or whose TypeScript is 7 or newer, Python older than 3.10. | Fix the cause the message names. Exclude generated or vendored files in the config. |
+| `analysis-failed` | A file cannot be read or parsed: a syntax error, a symlink, a file larger than 4 MiB, a Go file without `go.mod` in its folder or any folder above it in the repository, a TypeScript project whose dependencies are not installed or whose TypeScript is 7 or newer, Python older than 3.10. | Fix the cause the message names. Exclude generated or vendored files in the config. |
 | `component-ambiguous` | Two components match a file equally. | Make one component's pattern more specific. |
 | `analysis-unavailable` | A component lists a language whose code checks this engine version does not have. | None: the code cannot pass until an analyzer for it ships. |
 | `convention-unavailable` | A component's convention has no pack (only possible when the config was not loaded through the engine), or its pack governs the component's language but has no layer paths for it. | Add the language's paths to the pack, or remove the language from the pack's `languages`. |
@@ -202,6 +202,7 @@ Runs each language's own tools on the modules and projects a change touches.
 | `type-error` | The project's own `tsc --noEmit` reports an error in a touched TypeScript project, or mypy (when `"python": {"typeCheck": "mypy"}`) reports one in the changed Python files. | Fix the type error. |
 | `tsconfig-weakened` | The effective tsconfig, with `extends` resolved by `tsc --showConfig`, does not set `"strict": true`, or switches an option of the strict family (`strictNullChecks`, `noImplicitAny`, ...) back off. | Restore strict mode. |
 | `tsconfig-missing` | A TypeScript file has no `tsconfig.json` at or above it inside its component. | Add one. |
+| `go-module-outside-component` | A changed Go file has no `go.mod` at or above it inside its component, but one above the component in the repository (component `svc/pkg`, `go.mod` in `svc`). The gates build and test only modules inside a component, so neither `go vet` nor `go test` would run on it. One finding per file. A Go file with no `go.mod` anywhere is `structure`'s `analysis-failed` instead. | Make the component's path the module's folder or one above it (`svc`), or give the component its own `go.mod`. |
 | `tool-failed` | A tool could not run or failed without output the engine can read. | The message carries the tool's own output. |
 | `go-cache` | The go command cannot write the build cache it would use, so no Go tool ran (see [Go caches](#go-caches)). | Run the line the message gives, then run the gate again. |
 | `goflags` | `GOFLAGS` holds a flag off the allowlist, so no Go tool ran (see [GOFLAGS](#goflags)). | Run the line the message gives: it keeps the allowed flags and drops the rest. |
@@ -357,7 +358,7 @@ How each language's suite runs:
 
 | Language | Runner | Coverage |
 |---|---|---|
-| Go | `go test -mod=readonly -json=false -n=false -c=false -list= -count=1 -coverpkg=./... ./...` per touched module, once the build cache is known to be writable (see [Go caches](#go-caches)). These flags win over `GOFLAGS`, so whatever it says, the tests run and print their results as lines the engine reads (not JSON, and not just the commands, a built binary or a list of tests); the rest of your `GOFLAGS` (build tags, for one), which must be on the [allowlist](#goflags), applies. | the coverage profile |
+| Go | `go test -mod=readonly -json=false -n=false -c=false -list= -count=1 -coverpkg=./... ./...` per touched module whose `go.mod` lies inside its component (code whose module lies above its component runs no suite: `build` blocks it with `go-module-outside-component`), once the build cache is known to be writable (see [Go caches](#go-caches)). These flags win over `GOFLAGS`, so whatever it says, the tests run and print their results as lines the engine reads (not JSON, and not just the commands, a built binary or a list of tests); the rest of your `GOFLAGS` (build tags, for one), which must be on the [allowlist](#goflags), applies. | the coverage profile |
 | Python | `unittest` discovery from the component root (`tests/` when present), through a helper | `sys.monitoring` on Python 3.12+, coverage.py below |
 | TypeScript, or any component with a `test` recipe | the recipe's command | the lcov report it writes |
 
