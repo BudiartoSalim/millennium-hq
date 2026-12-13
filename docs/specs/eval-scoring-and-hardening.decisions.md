@@ -17,8 +17,8 @@ Finding ids without a definition here (EV-n, R2-*, SEC-n, F10-3, L-1, P1-3,
 | U-6 | The 0.5.0 baseline reports, saved and re-scored, are committed under `evals/baseline-0.5.0/` (about 0.4 MB each), so later sessions can re-score them when the checks change. The spec's choices stand as drafted: AC-9 refuses every command that changes git config or a remote; AC-10 leaves an untracked nested repository out and names it; the Linux workflow runs the engine's tests only. | 2026-12-10 |
 
 | U-7 | The threat model's open questions Q1 to Q5 and Q7, settled by the lead under the user's instruction of 2026-12-10 to revise the spec after the threat model and start; the user can overrule any. Q1: a nested repository inside a component or a built module still blocks (SR-20); others are left out and named, since the non-goals forbid loosening a gate. Q2: AC-9 also takes alias injection, `--template`/`GIT_TEMPLATE_DIR`, `sparse-checkout` and `maintenance` (SR-15, SR-16); branch, push and submodule upstream settings stay documented residuals. Q3: the GOFLAGS allowlist adds `-count`, `-p`, `-a`, `-timeout`; `-race` and `-v` stay refused. Q4: on Windows the state-folder fallback blocks with the `MILLENNIUM_STATE_DIR` message instead of an advapi32 owner and DACL check (the fallback is rare: Claude Code sets `CLAUDE_PLUGIN_DATA`, pi `MILLENNIUM_STATE_DIR`). Q5: test reports move under a private base (SR-30) and the same-user residual is documented (SR-32). Q7: agents take counts from `--rescore` output, not reply text. | 2026-12-10 |
-| U-8 | Pending the user: T34 (pre-existing, high). Recommendation: defer to the design backlog with a follow-up, since every fix (verify `node_modules/typescript` against `package-lock.json`, a bundled parser, or running the helper sandboxed) needs design. | 2026-12-10 |
-| U-9 | Pending the user: IF-1 (pre-existing, fail-open; Go code in a component below its `go.mod` is never built or tested). Recommendation: fix in this change, failing closed as TypeScript's `tsconfig-missing` does: a Go file whose module lies above its component blocks with a finding saying to make the component's path the module's folder (or one above it). The alternative, building the module found above the component, changes which code a component's gates cover and needs design. | 2026-12-10 |
+| U-8 | T34 deferred to the design backlog (user decision, 2026-12-13): the issue is recorded there for a later session to brainstorm; the user is not yet convinced by the lead's proposal (a SHA-256 of the TypeScript files approved through `config apply` into `.millennium/`, checked and run from a private copy), so no fix is chosen. Considered and not enough on their own: a guard rule on `node_modules` (Bash writes it unseen, and `npm install` writes it legitimately) and a sandbox write-deny (agents could no longer install dependencies, a renamed `node_modules` may sidestep a deny on its subfolder, and pi has no sandbox). | 2026-12-13 |
+| U-9 | IF-1 fixed in this change, failing closed (user decision, 2026-12-13): a Go file whose module's `go.mod` lies above its component blocks in the build gate, in the fast tier, with a finding saying to make the component's path the module's folder or one above it. A breaking change, listed in the CHANGELOG. Building the module found above the component was not chosen: it changes which code a component's gates cover and needs design. | 2026-12-13 |
 
 ## Evidence
 
@@ -203,7 +203,7 @@ Finding ids without a definition here (EV-n, R2-*, SEC-n, F10-3, L-1, P1-3,
   (`build.go` `addToPlan`, `suites.go`), find none, and skip the file
   silently. A compile error there passes both tiers, at da223f1 as at
   6f69743 (probe: `$TMPDIR/probe/below-module.mjs`). A component at `svc`
-  blocks as expected. Decision pending the user (U-9).
+  blocks as expected. Fixed in this change, failing closed (U-9, package F6).
 
 ## Rejected options
 
@@ -217,7 +217,7 @@ Finding ids without a definition here (EV-n, R2-*, SEC-n, F10-3, L-1, P1-3,
 
 | id | from | severity | finding | disposition | reason | test |
 |---|---|---|---|---|---|---|
-| TM-T34 | threat model (P1) | high (pre-existing) | The repository's `node_modules/typescript` is agent-writable and gitignored, and the fast tier's helper and `tsc` load it in Stop hooks outside Claude Code's sandbox: a sandbox escape | pending the user (U-8) | recommendation: defer to the design backlog; every fix needs design | - |
+| TM-T34 | threat model (P1) | high (pre-existing) | The repository's `node_modules/typescript` is agent-writable and gitignored, and the fast tier's helper and `tsc` load it in Stop hooks outside Claude Code's sandbox: a sandbox escape | deferred (U-8) | design backlog; every fix needs design, to be brainstormed in a later session | - |
 | TM-P2 | threat model | medium (pre-existing) | `go env -w` variables other than GOFLAGS choose programs (`CC`, `CXX`, `CGO_*FLAGS`, `GOTOOLCHAIN=...+path`, `PKG_CONFIG`) | defer | pre-existing; extends AC-12's rule; follow-up: design backlog handover | - |
 | TM-P3 | threat model | low (pre-existing) | Build cache, Go's work directory and covdata sit in a shared, agent-writable `TMPDIR` | defer | pre-existing; residual documented by SR-32; follow-up: design backlog handover | - |
 | TM-P4 | threat model | low (pre-existing) | Branch, push and submodule upstream config writes; under pi, direct writes to `~/.gitconfig` or an `include.path` into `TMPDIR` | defer | documented residual (U-7, Q2); follow-up: design backlog handover | - |
