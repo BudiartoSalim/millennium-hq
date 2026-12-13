@@ -217,7 +217,8 @@ millennium-code-qc: passed (gates: 6, changed files: 4)
   would let unchecked code pass: `toolchain/tool-missing`, and every
   `analysis-failed`, `analysis-unavailable`, `convention-unavailable`,
   `component-ambiguous`, `syntax-error`, `scan-failed`, `tool-failed`,
-  `tsconfig-missing` and `tests-unconfigured` rule.
+  `tsconfig-missing`, `go-module-outside-component` and
+  `tests-unconfigured` rule.
 - For one line of `secret` or `banned-construct`, use a
   [waiver](checks.md#waivers) instead.
 

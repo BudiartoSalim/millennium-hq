@@ -416,7 +416,15 @@ Each names its test.
   a directory, a `.git` link and a `.git` FIFO each block.
 - SR-20: A nested repository inside a component directory, or inside a Go
   module or TypeScript project the gates build, blocks with a message to
-  move it or gitignore it. Test: unit.
+  move it or gitignore it. Test: unit. Since U-9 (IF-1), every Go module
+  and TypeScript project the gates build lies inside a component: a Go file
+  whose `go.mod` lies above its component blocks with
+  `build/go-module-outside-component`, and a TypeScript file without a
+  `tsconfig.json` inside its component with `tsconfig-missing`. So the
+  module and project cases reduce to the component case. Test: a nested
+  repository beside a Go component inside a module above it gets the block
+  for the module, and once the component is widened to the module's
+  folder, the move-or-gitignore block.
 - SR-21: The text report names every nested repository and gitlink left
   out, with its reason, paths escaped (`%q`). Test: a name holding `\n` and
   ESC.
