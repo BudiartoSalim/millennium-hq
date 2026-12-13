@@ -3,6 +3,7 @@ package statestore
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -74,12 +75,13 @@ func TestSharedFolderBlocksWhereOwnersAreNotChecked(t *testing.T) {
 }
 
 // assertUntrusted fails unless both of s's operations block with the
-// message naming its folder, why (want), and the fix.
+// message naming its folder, why (want), and the fix. The message quotes
+// the folder as Go does, so a Windows path's backslashes appear doubled.
 func assertUntrusted(t *testing.T, s *Store, want string) {
 	t.Helper()
 	_, incErr := s.Increment("k")
 	for _, err := range []error{incErr, s.Reset("k")} {
-		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "set MILLENNIUM_STATE_DIR") || !strings.Contains(err.Error(), s.dir) {
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "set MILLENNIUM_STATE_DIR") || !strings.Contains(err.Error(), strconv.Quote(s.dir)) {
 			t.Fatalf("err = %v, want the folder, %q and the MILLENNIUM_STATE_DIR fix", err, want)
 		}
 	}
