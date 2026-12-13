@@ -109,9 +109,11 @@ func (g *Build) addToPlan(plan *buildPlan, cfg domain.Config, lang domain.Langua
 // addGo plans go vet on the module of a changed Go file. The gates build and
 // test only a module whose go.mod lies inside the file's component, so a
 // file whose module lies above its component would pass unbuilt here and
-// untested in the tests gate: it blocks instead. A file with no go.mod
-// anywhere in the repository is left to the structure gate, whose Go
-// analysis reports it.
+// untested in the tests gate: it blocks instead. The finder sees only a
+// go.mod that is a regular file, so the component may hold one that is not
+// (a link), which the structure and hygiene gates report; the message says
+// only what is known in both cases. A file with no go.mod anywhere in the
+// repository is left to the structure gate, whose Go analysis reports it.
 func (g *Build) addGo(plan *buildPlan, match domain.ComponentMatch, dir, file string) {
 	if module, ok := g.finder.NearestUp(dir, "go.mod", match.Root); ok {
 		plan.goModules[module] = append(plan.goModules[module], file)
@@ -119,9 +121,9 @@ func (g *Build) addGo(plan *buildPlan, match domain.ComponentMatch, dir, file st
 	}
 	if module, ok := g.finder.NearestUp(dir, "go.mod", ""); ok {
 		plan.findings = append(plan.findings, domain.Finding{Rule: "go-module-outside-component", File: file, Message: fmt.Sprintf(
-			"the go.mod of %s's module lies at %s, above component %s, so the gates would not build or test it; "+
-				"make the component's path the module's folder or one above it, or give the component its own go.mod",
-			file, path.Join(module, "go.mod"), match.Component.Name())})
+			"no go.mod inside component %s is a regular file for %s; the nearest lies at %s, above the component, so the gates would not build or test it; "+
+				"make the component's path the module's folder or one above it, or give the component its own go.mod as a regular file",
+			match.Component.Name(), file, path.Join(module, "go.mod"))})
 	}
 }
 
