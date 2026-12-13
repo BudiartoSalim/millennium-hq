@@ -126,15 +126,36 @@ test('AC-10 SR-20: a nested repository inside a component directory still blocks
   assert.match(r.stderr, /move/i);
 });
 
-test('AC-10 SR-20: a nested repository inside a Go module the gates build still blocks', () => {
-  const s = setup();
-  // The change touches the Go component svc/pkg, whose module is svc/.
+// SR-20 since U-9 (IF-1): every Go module the gates build lies inside a
+// component, so a nested repository inside a module is the component case.
+
+function changeGoFile(s) {
   fs.appendFileSync(path.join(s.repo, 'svc/pkg/a.go'), '\n// B returns two.\nfunc B() int { return 2 }\n');
+}
+
+test('AC-10 SR-20: a nested repository beside a Go component whose module lies above it blocks for the module', () => {
+  // Component svc/pkg, its only go.mod in svc/, a nested repository at svc/other.
+  const s = setup();
+  changeGoFile(s);
   nestedRepo(s, 'svc/other', { content: 'x\n' });
   const r = gateFast(s);
   assert.equal(r.status, 2, `expected a block:\n${r.stderr}`);
+  assert.match(r.stderr, /go-module-outside-component/);
+  assert.match(r.stderr, /svc\/pkg\/a\.go/, 'the finding names the changed Go file');
+});
+
+test('AC-10 SR-20: with the Go component widened to its module\'s folder, the nested repository blocks, saying to move it or gitignore it', () => {
+  const config = { ...CONFIG, components: [{ paths: ['svc'], languages: ['go'] }, CONFIG.components[1]] };
+  const s = { repo: c.makeRepo(config, FILES), env: c.isolatedEnv() };
+  changeGoFile(s);
+  nestedRepo(s, 'svc/other', { content: 'x\n' });
+  const r = gateFast(s);
+  assert.equal(r.status, 2, `expected a block:\n${r.stderr}`);
+  assert.doesNotMatch(r.stderr, /go-module-outside-component/, 'the module now lies inside its component');
+  assert.match(r.stderr, /another repository where a component's files are/);
   assert.match(r.stderr, /svc\/other/);
   assert.match(r.stderr, /gitignore/i);
+  assert.match(r.stderr, /move/i);
 });
 
 test('AC-10 SR-21: a nested repository whose name holds a newline and ESC is named escaped', () => {
