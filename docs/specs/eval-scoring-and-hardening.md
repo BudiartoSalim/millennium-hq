@@ -421,7 +421,9 @@ Each names its test.
   whose `go.mod` lies above its component blocks with
   `build/go-module-outside-component`, and a TypeScript file without a
   `tsconfig.json` inside its component with `tsconfig-missing`. So the
-  module and project cases reduce to the component case. Test: a nested
+  module and project cases reduce to the component case. Test (acceptance,
+  AC-10, since it spans the build gate and the left-out check, each
+  unit-tested on its own): a nested
   repository beside a Go component inside a module above it gets the block
   for the module, and once the component is widened to the module's
   folder, the move-or-gitignore block.
