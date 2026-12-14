@@ -3,7 +3,7 @@
 User-facing changes to millennium and its engine, `millennium-code-qc`.
 Releases of the engine are tagged `code-qc/vX.Y.Z` (see docs/releasing.md).
 
-## Unreleased
+## 0.6.0
 
 Eval scoring fixes and a re-score mode, Linux CI, and engine hardening from
 the findings 0.5.0 deferred. The spec is

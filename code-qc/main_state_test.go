@@ -1,9 +1,9 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -42,7 +42,7 @@ func TestStopRefusesAnUntrustedFallbackStateFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out := runHook(t, map[string]any{"hook_event_name": "Stop", "cwd": root, "session_id": "s"})
-	if code != 2 || !strings.Contains(out, "MILLENNIUM_STATE_DIR") || !strings.Contains(out, strings.ReplaceAll(fmt.Sprintf("%q", folder), `\\`, `\\\\`)) {
+	if code != 2 || !strings.Contains(out, "MILLENNIUM_STATE_DIR") || !strings.Contains(out, strconv.Quote(folder)) {
 		t.Fatalf("exit %d, output %q; want a refusal naming %s and MILLENNIUM_STATE_DIR", code, out, folder)
 	}
 }
