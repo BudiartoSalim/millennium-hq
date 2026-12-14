@@ -42,7 +42,7 @@ func (u *Discover) Execute(ctx context.Context) (DiscoverResult, error) {
 	if err != nil {
 		return DiscoverResult{}, fmt.Errorf("read the convention packs: %w", err)
 	}
-	d := domain.Discover(domain.DiscoverInput{Files: files, Dependencies: u.dependencies, Packs: catalog.Packs()})
+	d := domain.Discover(domain.DiscoverInput{Files: files.Paths, Dependencies: u.dependencies, Packs: catalog.Packs()})
 	components := d.Suggest()
 	if len(components) > 0 {
 		version := domain.ConfigVersion

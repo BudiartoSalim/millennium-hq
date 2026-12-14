@@ -114,10 +114,24 @@ by `audit`. The layers and their rules come from the convention: see
 
 | Rule | Fires when | Fix |
 |---|---|---|
-| `analysis-failed` | A file cannot be read or parsed: a syntax error, a symlink, a file larger than 4 MiB, a Go file without `go.mod`, a TypeScript project whose dependencies are not installed or whose TypeScript is 7 or newer, Python older than 3.10. | Fix the cause the message names. Exclude generated or vendored files in the config. |
+| `analysis-failed` | A file cannot be read or parsed: a syntax error, a symlink, a file larger than 4 MiB, a Go file without `go.mod` in its folder or any folder above it in the repository, a TypeScript project whose dependencies are not installed or whose TypeScript is 7 or newer, Python older than 3.10. | Fix the cause the message names. Exclude generated or vendored files in the config. |
 | `component-ambiguous` | Two components match a file equally. | Make one component's pattern more specific. |
 | `analysis-unavailable` | A component lists a language whose code checks this engine version does not have. | None: the code cannot pass until an analyzer for it ships. |
 | `convention-unavailable` | A component's convention has no pack (only possible when the config was not loaded through the engine), or its pack governs the component's language but has no layer paths for it. | Add the language's paths to the pack, or remove the language from the pack's `languages`. |
+
+TypeScript is read with the project's own `typescript` package, which the
+engine loads only from a `node_modules` folder inside the repository: it
+looks for `node_modules/typescript` in the folder of the file's nearest
+`package.json` and in each folder above it up to the repository root, and
+nowhere else. A `node_modules` folder above the repository, `NODE_PATH` and
+Node's global folders (`~/.node_modules`, `~/.node_libraries`,
+`<prefix>/lib/node`) are never searched: the engine runs from hooks, and a
+`typescript` anyone could put there would run with your rights. A
+`node_modules` inside the repository that links elsewhere (pnpm's layout)
+counts, since where it stands is judged before the link is followed. When
+none is found, `analysis-failed` says `the typescript package cannot be
+loaded for <file>`, lists each folder it searched, and asks you to install
+the project's dependencies (`npm ci`) inside the repository.
 
 ## `shell`
 
@@ -145,6 +159,9 @@ linted as bash.
 ## `hygiene`
 
 Runs on the lines a change touched (every line, for a new file or an audit).
+A changed gitlink is a submodule's commit, not a file, and is left out
+rather than reported as `scan-failed` (see
+[Nested repositories and gitlinks](#nested-repositories-and-gitlinks)).
 
 | Rule | Fires when | Fix |
 |---|---|---|
@@ -185,17 +202,21 @@ Runs each language's own tools on the modules and projects a change touches.
 | `type-error` | The project's own `tsc --noEmit` reports an error in a touched TypeScript project, or mypy (when `"python": {"typeCheck": "mypy"}`) reports one in the changed Python files. | Fix the type error. |
 | `tsconfig-weakened` | The effective tsconfig, with `extends` resolved by `tsc --showConfig`, does not set `"strict": true`, or switches an option of the strict family (`strictNullChecks`, `noImplicitAny`, ...) back off. | Restore strict mode. |
 | `tsconfig-missing` | A TypeScript file has no `tsconfig.json` at or above it inside its component. | Add one. |
+| `go-module-outside-component` | A changed Go file has no `go.mod` that is a regular file at or above it inside its component, but one above the component in the repository (component `svc/pkg`, `go.mod` in `svc`). The gates build and test only modules inside a component, so neither `go vet` nor `go test` would run on it. A `go.mod` that is not a regular file, such as a link, does not count, and the other gates report it too. One finding per file. A Go file with no `go.mod` anywhere is `structure`'s `analysis-failed` instead. | Make the component's path the module's folder or one above it (`svc`), or give the component its own `go.mod` as a regular file. |
 | `tool-failed` | A tool could not run or failed without output the engine can read. | The message carries the tool's own output. |
 | `go-cache` | The go command cannot write the build cache it would use, so no Go tool ran (see [Go caches](#go-caches)). | Run the line the message gives, then run the gate again. |
+| `goflags` | `GOFLAGS` holds a flag off the allowlist, so no Go tool ran (see [GOFLAGS](#goflags)). | Run the line the message gives: it keeps the allowed flags and drops the rest. |
 
 TypeScript is checked with the project's own compiler from its `node_modules`,
-or a parent's in a workspace that hoists it. `go vet` runs as
+or a parent's in a workspace that hoists it (the code checks load its
+`typescript` package only from inside the repository: see
+[`structure`](#problems-that-block-because-a-check-cannot-run)). `go vet` runs as
 `go vet -mod=readonly -json=false -n=false -fix=false ./...`. A flag on the
 command line wins over `GOFLAGS`, so whatever your `GOFLAGS` says, `go vet`
 cannot change `go.mod`, and it prints its issues as lines the engine reads
 rather than as JSON (`-json`), the commands it would run (`-n`) or nothing
 while it applies their fixes (`-fix`); the rest of your `GOFLAGS` (build
-tags, for one) applies. A go older than 1.26, whose `go vet` has no `-fix`,
+tags, for one), which must be on the [allowlist](#goflags), applies. A go older than 1.26, whose `go vet` has no `-fix`,
 refuses `-fix=false`, and cannot take `-fix` from `GOFLAGS` either: the
 engine runs it again without that flag. The `deps` gate reads `go env`; a
 `GOFLAGS` with `-changed`, which makes `go env` leave out every value at its
@@ -204,7 +225,8 @@ default, blocks it with `registry-failed`: remove `-changed`.
 ### Go caches
 
 Before the first Go tool of a run (`gofmt` and `go vet` here, `go test` in
-the `tests` gate), the engine asks the go command where its build cache is,
+the `tests` gate), the engine checks `GOFLAGS` (see [GOFLAGS](#goflags)),
+asks the go command where its build cache is,
 with `go env GOCACHE`, so a `go env -w` setting counts, and tries to write
 there: it creates and removes a file of a random name in that directory, or
 in its nearest parent that exists. It does this once per run, and only when
@@ -233,6 +255,49 @@ failed (`a/a.go:3:8: mkdir …/pkg/mod/cache: permission denied` before
 
 The engine never sets, overrides or appends a Go variable: every Go tool
 runs with exactly the environment you gave the engine.
+
+### GOFLAGS
+
+`GOFLAGS` applies a flag to every go command that defines it, `go test`'s
+test flags included, so it could choose which tests run (`-run`, `-skip`,
+`-short`), swap the tools the go command runs (`-toolexec`, `-vettool`,
+`-exec`, `-overlay`, `-modfile`), or stamp version-control information
+(`-buildvcs`), which runs git in the repository without the protections the
+engine gives its own git calls. So before the first Go tool of a run, the
+engine reads `GOFLAGS` in both places it can be set: its environment, and
+the GOENV file (`go env -w`), which `go env -json GOFLAGS` reports in the
+same `go env` call that finds the build cache. While the environment sets
+`GOFLAGS`, go env reports that value instead, and the file's would apply
+as soon as you unset it, so the engine reads the file's with a second
+`go env -json GOFLAGS`, run with `GOFLAGS` empty. Both places may hold only
+these flags:
+
+| Flag | Values |
+|---|---|
+| `-mod` | `readonly` or `vendor` |
+| `-tags` | letters, digits, `_`, `.` and `,` |
+| `-trimpath`, `-modcacherw`, `-a` | none, `=true` or `=false` |
+| `-buildvcs` | `false` or `auto` (bare `-buildvcs` and `=true` stamp, so they are refused) |
+| `-count`, `-p` | a number |
+| `-timeout` | a duration such as `10m` or `1h30m` |
+
+Each may be written with `-` or `--`. Anything else blocks with `goflags`
+before any Go tool runs: every other test flag (`-run`, `-v`, `-race`, ...),
+`-toolexec`, `-vettool`, `-exec`, `-overlay`, `-modfile`, `-ldflags`,
+`-gcflags`, `-o`, go env's own `-u`, `-w` and `-changed`, an unknown flag,
+a word that does not start with `-`, and any quote. `GOFLAGS` is split as
+the go command splits it, at spaces, tabs and line ends only. The finding
+names each refused flag (escaped) and where it was set, and when both
+places hold one it names both, each with its own fix. A fix is the last
+thing in its part of the message, a command a POSIX shell runs as pasted,
+which keeps the allowed rest: for the environment `unset GOFLAGS` or
+`export GOFLAGS='<kept>'`, for the GOENV file `go env -u GOFLAGS` or
+`go env -w GOFLAGS='<kept>'`. The engine always passes `-json` to
+`go env`, which makes the go command refuse `-u` and `-w`, so no `GOFLAGS`
+can make it change the GOENV file. A `GOFLAGS` that makes `go env` fail is
+still named when it is the environment's, with go env's error added;
+otherwise go env's error is the `tool-failed` finding. The `deps` gate
+still reports `-mod=mod` and `-insecure` as `integrity-weakened`.
 
 ## `tests`
 
@@ -286,18 +351,44 @@ whenever the analysis of a version fails.
 | `foreign-coverage` | full | Another Go file in the same directory as changed logic, whatever it is (an excluded or generated file, a test file, a file no build includes), holds a `//line` or `/*line` directive that names the changed file, such as `//line real.go:5` beside `real.go`. Go's cover counts the code after such a directive as the named file's: it keeps only the base name of the file the directive names and puts it in the directive's own directory. Code that ran there would pass for untested lines of the changed file, so coverage of a file in a tested layer may come only from that file. This holds whatever ran the suite, `go test` or a component's own [recipe](configuration.md#test-recipes) around it. Only the directories of changed logic are read, and only once its suite passed. What `go build` never reads lends nothing: a name starting with `_` or `.`, and a directory, through a symlink too. | Remove the directive, or make it name no file of that directory. |
 | `tests-unconfigured` | full | A TypeScript component has no test recipe, so its tests cannot be run. | Add `"test"` to the component (see [Configuration](configuration.md#test-recipes)). |
 | `go-cache` | full | The go command cannot write the build cache it would use, so no Go suite ran (see [Go caches](#go-caches)); one finding for all of them. A component's own recipe is the user's command and is not checked. | Run the line the message gives, then run the gate again. |
-| `tool-failed` | full | A suite could not run at all; or the coverage report gives a line that changed logic does not have (see below); or a `.go` file beside changed Go logic cannot be read for its line directives (not a regular file, such as a FIFO or a dangling symlink, or larger than 64 MiB), so what it lends is unknown. That blocks the changed logic of that directory only. | The message says why. For an unreadable `.go` file: remove it, split it, or give it a name `go build` ignores (one starting with `_`). |
+| `goflags` | full | `GOFLAGS` holds a flag off the allowlist, so no Go suite ran (see [GOFLAGS](#goflags)); one finding for all of them. | Run the line the message gives. |
+| `tool-failed` | full | A suite could not run at all; or its coverage profile or test report is not a regular file of at most 256 MiB (see [Test reports](#test-reports)); or the coverage report gives a line that changed logic does not have (see below); or a `.go` file beside changed Go logic cannot be read for its line directives (not a regular file, such as a FIFO or a dangling symlink, or larger than 64 MiB), so what it lends is unknown. That blocks the changed logic of that directory only. | The message says why. For an unreadable `.go` file: remove it, split it, or give it a name `go build` ignores (one starting with `_`). |
 
 How each language's suite runs:
 
 | Language | Runner | Coverage |
 |---|---|---|
-| Go | `go test -mod=readonly -json=false -n=false -c=false -list= -count=1 -coverpkg=./... ./...` per touched module, once the build cache is known to be writable (see [Go caches](#go-caches)). These flags win over `GOFLAGS`, so whatever it says, the tests run and print their results as lines the engine reads (not JSON, and not just the commands, a built binary or a list of tests); the rest of your `GOFLAGS` (build tags, for one) applies. | the coverage profile |
+| Go | `go test -mod=readonly -json=false -n=false -c=false -list= -count=1 -coverpkg=./... ./...` per touched module whose `go.mod` lies inside its component (code whose module lies above its component runs no suite: `build` blocks it with `go-module-outside-component`), once the build cache is known to be writable (see [Go caches](#go-caches)). These flags win over `GOFLAGS`, so whatever it says, the tests run and print their results as lines the engine reads (not JSON, and not just the commands, a built binary or a list of tests); the rest of your `GOFLAGS` (build tags, for one), which must be on the [allowlist](#goflags), applies. | the coverage profile |
 | Python | `unittest` discovery from the component root (`tests/` when present), through a helper | `sys.monitoring` on Python 3.12+, coverage.py below |
 | TypeScript, or any component with a `test` recipe | the recipe's command | the lcov report it writes |
 
 When a suite fails, its files' coverage is not reported on top: the failure
 already blocks.
+
+### Test reports
+
+Each Go and Python suite writes its coverage profile or test report in a
+directory of its own, with a name no one can predict, created for that run
+under the first of these the engine can create it in: the plugin's data
+directory (`$CLAUDE_PLUGIN_DATA/runs`), which sandboxed agents cannot write,
+the user cache directory (`millennium/runs`), which Claude Code's sandbox
+makes read-only too, and the temporary directory. The directory is removed
+when the suite is done, whether it passed, failed or could not run. The
+engine reads the profile or report only when it is a regular file: never
+through a link, opened without waiting on a FIFO, checked after opening to
+be the file it inspected, and at most 256 MiB; anything else blocks the
+suite with `tool-failed`, and the message says what was found (`must be a
+regular file, found a named pipe`, `changed while it was being read`, `is
+larger than 268435456 bytes`). The engine reads its config and other rule
+files the same way. A component's own [recipe](configuration.md#test-recipes)
+writes its lcov report where it says.
+
+What remains: a process running as you that can write the base the run
+directory is under (under the temporary directory, any agent of the
+session; under pi, which has no sandbox, any agent), or Go's own work
+directory, where `go test` builds the profile before it writes it, can
+forge the coverage the gate reads. The private bases keep sandboxed agents
+out; they cannot keep out code running as you outside the sandbox.
 
 The coverage report of changed logic in a tested layer is checked before it
 is used, whichever tool wrote it (the Go profile, the Python helper, an
@@ -378,8 +469,16 @@ reason rather than being checked half-way.
   exclude the paths of filtered files in the config if they are not code.
 - **Nested repositories are not entered.** Changes inside a submodule's or
   nested repository's working tree are not part of the change (git would
-  have to run `git status` in it, with that repository's own config); a
-  change of the commit it points at still is.
+  have to run `git status` in it, with that repository's own config). See
+  [Nested repositories and gitlinks](#nested-repositories-and-gitlinks)
+  for what the gates do with them.
+- **Every output is bounded.** What git prints is read up to a limit per
+  command: 1 MiB for one-line answers (versions, object names, sizes),
+  1 GiB for listings and diffs (`ls-files`, `diff --raw`, `ls-tree`), and
+  the source-file limit for a file read from history. No real repository
+  comes near them; past one, the command blocks naming the git command and
+  the limit, and none of the output is read. Git's own error output is kept
+  up to 64 KiB.
 - **Nothing is fetched.** A partial clone fetches missing objects from its
   remote on demand, which runs the programs the remote's config names
   (`remote.<name>.uploadpack`, `core.sshCommand`, credential helpers), and
@@ -446,6 +545,58 @@ What blocks, and what to do:
 | `list the filter drivers in git's config` | `git config` failed, for example on a config file it cannot parse. | Fix what git reports after it. |
 | `GIT_CONFIG_COUNT is "x", which is not a count` | The environment holds a `GIT_CONFIG_COUNT` the engine cannot number its own settings after. | Fix or unset it. |
 | `cannot use bare repository` | The directory is a bare repository, or inside one. | Run the engine in a working tree. |
+| `git reported "a\\b", whose name holds a backslash` | A changed, untracked or listed file's name holds a backslash. A backslash separates paths on Windows, where the same name leads elsewhere, so the engine accepts none in a name. | Rename the file. |
+| `git reported a path outside the repository` | Git listed a path the engine cannot place inside the repository (absolute, or with an empty, `.` or `..` part), so it blocks rather than guess where the file is. | Check for a symbolic link on the way to the file, or a path git was given from outside the repository. |
+
+### Nested repositories and gitlinks
+
+Two kinds of directory hold no file of the repository for a gate to read,
+and `gate` and `audit` leave them out and name each on every report, text
+(`left out: "<path>", <why>`, the path quoted so a name holding a newline
+or an escape sequence prints escaped) and JSON (`leftOut`, see
+[the CLI](cli.md#json-reports)):
+
+- **An untracked nested repository**: a directory, not ignored, that holds
+  a repository of its own (a `.git` directory, or a `.git` file pointing
+  at one), such as a clone of another project dropped into the working
+  tree. Git lists it as the directory with a trailing `/` and none of its
+  files. The engine looks at the directory and its `.git` without
+  following a link and opens neither; it runs no git in the nested
+  repository, so nothing of it is read or run. Anything else git lists
+  with a trailing `/` blocks: a symbolic link, a `.git` that is a link, a
+  named pipe or anything but a directory or a regular file, or a directory
+  without `.git`; the message says to remove it or add its line to the
+  `.gitignore` at the repository's root (see below).
+- **A gitlink**: a submodule's entry, the commit of another repository
+  that the index records. `gate` sees one the change moves or adds, when
+  git gives its new side the gitlink mode (160000) and it is a directory on
+  disk; `audit` sees every gitlink in the index. The commits it points at
+  are not checked (a dependency check of their code is a known gap). A
+  gitlink replaced by a file, or anything else in its place, is checked
+  like any changed file.
+
+Either is left out only when it lies outside every component. Inside a
+component's directory, at its root, or holding one, every Go module and
+TypeScript project the gates build there would read its files while no
+gate checks them, so the run blocks with `another repository where a
+component's files are`, naming each, its kind and its component, with the
+way out: move a nested repository out of the component, or add the line
+the message prints between backticks to the `.gitignore` at the
+repository's root; move a submodule out of the component (`git mv`), or
+remove it (`git rm`). A `git add` of a nested repository makes it a gitlink
+at the same place, which blocks the same way. `audit --path` sees the nested
+repositories and gitlinks inside the path, and the one that holds it, if
+any: an audit of a path inside a nested repository names it, or blocks
+when a component overlaps it, rather than passing having read nothing.
+
+The `.gitignore` line ignores that directory and nothing else: it is
+`/<dir>/`, anchored at the root so a directory of the same name deeper down
+stays listed, with each `\`, `[`, `]`, `*` and `?` in the name escaped by a
+backslash, so that `scripts/[x]` gives `/scripts/\[x\]/` rather than a
+pattern matching `scripts/x`. A name that is not printable text (a newline,
+an escape sequence) or holds a backtick gets no line, since printing it
+could forge report lines and a newline cannot stand in a `.gitignore`
+pattern: move that repository.
 
 ## Gate failures
 

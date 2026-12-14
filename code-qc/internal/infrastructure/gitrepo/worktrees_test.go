@@ -10,15 +10,39 @@ import (
 	"testing"
 )
 
+// gitDirLayout is where a test repository keeps its git directory.
+type gitDirLayout int
+
+const (
+	// dotGit: in the main checkout's `.git`, which the engine reads the
+	// worktree records of itself.
+	dotGit gitDirLayout = iota
+	// separateGitDir: in a directory named `repo.git` beside the checkout
+	// (`git init --separate-git-dir`), whose worktrees git lists.
+	separateGitDir
+)
+
 // worktreeRepo makes a repository with a linked worktree under
 // .claude/worktrees and one that was deleted without git's knowledge, as a
 // removed agent worktree is. Paths are resolved, as git reports them.
 func worktreeRepo(t *testing.T) (main, linked, gone string) {
 	t.Helper()
-	dir := newRepo(t)
-	main, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		t.Fatal(err)
+	main, _, linked, gone = worktreeRepoIn(t, dotGit)
+	return main, linked, gone
+}
+
+// worktreeRepoIn is worktreeRepo with the git directory laid out as
+// layout says, and the common git directory.
+func worktreeRepoIn(t *testing.T, layout gitDirLayout) (main, common, linked, gone string) {
+	t.Helper()
+	isolateGit(t)
+	main = resolvedTempDir(t)
+	common = filepath.Join(main, ".git")
+	if layout == separateGitDir {
+		common = filepath.Join(resolvedTempDir(t), "repo.git")
+		gitT(t, main, "init", "-q", "-b", "main", "--separate-git-dir", common)
+	} else {
+		gitT(t, main, "init", "-q", "-b", "main")
 	}
 	write(t, main, "a.txt", "a")
 	commitAll(t, main, "base")
@@ -29,7 +53,7 @@ func worktreeRepo(t *testing.T) (main, linked, gone string) {
 	if err := os.RemoveAll(gone); err != nil {
 		t.Fatal(err)
 	}
-	return main, linked, gone
+	return main, common, linked, gone
 }
 
 // Every worktree but the one at hand is listed, whichever that is, gone
@@ -49,12 +73,17 @@ func TestOtherWorktrees(t *testing.T) {
 			if err != nil {
 				t.Fatalf("OtherWorktrees: %v", err)
 			}
-			slices.Sort(got)
-			slices.Sort(tt.want)
-			if !slices.Equal(got, tt.want) {
-				t.Fatalf("OtherWorktrees() = %q, want %q", got, tt.want)
-			}
+			assertSameSet(t, got, tt.want)
 		})
+	}
+}
+
+// assertSameSet fails unless got and want hold the same paths.
+func assertSameSet(t *testing.T, got, want []string) {
+	t.Helper()
+	got, want = slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))
+	if !slices.Equal(got, want) {
+		t.Fatalf("worktrees = %q, want %q", got, want)
 	}
 }
 
@@ -62,34 +91,39 @@ func TestOtherWorktrees(t *testing.T) {
 func TestWorktreeListIsBounded(t *testing.T) {
 	main, _, _ := worktreeRepo(t)
 	in := gitCall{dir: main}
-	_, err := in.limited(t.Context(), 16, "worktree", "list", "--porcelain")
+	_, err := in.output(t.Context(), 16, "worktree", "list", "--porcelain")
 	if err == nil || !strings.Contains(err.Error(), "printed more than 16 bytes") {
 		t.Fatalf("err = %v, want the output limit", err)
 	}
-	if out, err := in.limited(t.Context(), maxWorktreeList, "rev-parse", "--is-inside-work-tree"); err != nil || trimLine(out) != "true" {
+	if out, err := in.output(t.Context(), maxWorktreeList, "rev-parse", "--is-inside-work-tree"); err != nil || trimLine(out) != "true" {
 		t.Fatalf("within the limit: %q, %v", out, err)
 	}
-	if _, err := in.limited(t.Context(), maxWorktreeList, "rev-parse", "--verify", "no-such-rev"); err == nil || !strings.Contains(err.Error(), "git rev-parse") {
+	if _, err := in.output(t.Context(), maxWorktreeList, "rev-parse", "--verify", "no-such-rev"); err == nil || !strings.Contains(err.Error(), "git rev-parse") {
 		t.Fatalf("a failing command: err = %v", err)
 	}
 }
 
-// Without the repository's worktree records there is no linked worktree,
-// and git is not asked: the listing is what made every hook slow. With
-// them, git is asked, as a cancelled context shows.
-func TestOtherWorktreesAsksGitOnlyWhenThereAreRecords(t *testing.T) {
+// Listing the worktrees starts no git process when the common directory
+// is named `.git` (R2-PERF-2, AC-8): with a cancelled context, which any
+// git process would fail on, the records are still read. Only a common
+// directory named otherwise asks git (SR-12), and without records nothing
+// is listed at all.
+func TestOtherWorktreesStartsNoGit(t *testing.T) {
 	single := newRepo(t)
 	write(t, single, "a.txt", "a")
 	commitAll(t, single, "base")
-	linked, _, _ := worktreeRepo(t)
+	main, linked, gone := worktreeRepo(t)
+	separate, _, _, _ := worktreeRepoIn(t, separateGitDir)
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
 	for name, tt := range map[string]struct {
 		dir     string
+		want    []string
 		wantErr string
 	}{
-		"no records": {dir: single},
-		"records":    {dir: linked, wantErr: "list the repository's worktrees"},
+		"no records":                  {dir: single},
+		"records under .git":          {dir: main, want: []string{linked, gone}},
+		"a common directory repo.git": {dir: separate, wantErr: "list the repository's worktrees"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo := open(t, tt.dir)
@@ -97,15 +131,17 @@ func TestOtherWorktreesAsksGitOnlyWhenThereAreRecords(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := repo.OtherWorktrees(cancelled)
-			if got != nil || !errorMatches(err, tt.wantErr) {
-				t.Fatalf("OtherWorktrees = %q, %v; want no worktree, error %q", got, err, tt.wantErr)
+			if !errorMatches(err, tt.wantErr) {
+				t.Fatalf("OtherWorktrees = %q, %v; want error %q", got, err, tt.wantErr)
 			}
+			assertSameSet(t, got, tt.want)
 		})
 	}
 }
 
-// Records that cannot be read, a config git cannot read and a common
-// directory gone since Open fail the listing rather than hide a worktree.
+// Records that cannot be read, a config git cannot read where git lists
+// the worktrees, and a common directory gone since Open fail the listing
+// rather than hide a worktree.
 func TestOtherWorktreesFailsClosed(t *testing.T) {
 	dir := newRepo(t)
 	if err := os.WriteFile(filepath.Join(dir, ".git", "worktrees"), []byte("not a directory"), 0o644); err != nil {
@@ -114,13 +150,13 @@ func TestOtherWorktreesFailsClosed(t *testing.T) {
 	if _, err := open(t, dir).OtherWorktrees(t.Context()); !errorMatches(err, "read the repository's worktree records") {
 		t.Fatalf("records in a file: err = %v", err)
 	}
-	main, _, _ := worktreeRepo(t)
+	main, common, _, _ := worktreeRepoIn(t, separateGitDir)
 	repo := open(t, main)
-	write(t, main, ".git/config", "[filter \"x\"\n")
+	writeFile(t, filepath.Join(common, "config"), "[filter \"x\"\n")
 	if _, err := repo.OtherWorktrees(t.Context()); !errorMatches(err, "list the repository's worktrees") || !errorMatches(err, "bad config line") {
 		t.Fatalf("a config git cannot read: err = %v", err)
 	}
-	if err := os.Rename(filepath.Join(main, ".git"), filepath.Join(main, "moved")); err != nil {
+	if err := os.Rename(common, filepath.Join(filepath.Dir(common), "moved")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := repo.Identity(); !errorMatches(err, "resolve the git directory") {
@@ -128,24 +164,32 @@ func TestOtherWorktreesFailsClosed(t *testing.T) {
 	}
 }
 
-// A worktree whose path holds a newline makes git's listing ambiguous, so
-// it is refused rather than read as other worktrees.
-func TestOtherWorktreesRefusesAPathWithANewline(t *testing.T) {
+// A worktree whose path holds a newline is one worktree at that path when
+// the engine reads the records; it never reads as other worktrees. Where
+// git lists them, its listing is ambiguous and refused.
+func TestOtherWorktreesReadsAPathWithANewline(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows file names cannot hold a newline")
 	}
-	main, _, _ := worktreeRepo(t)
-	gitT(t, main, "worktree", "add", "-q", "-b", "nl", filepath.Join(main, ".claude", "worktrees", "a\nHEAD 0\n\nworktree /elsewhere"))
-	_, err := open(t, main).OtherWorktrees(t.Context())
-	if !errorMatches(err, "cannot read git's list of worktrees unambiguously") {
-		t.Fatalf("err = %v", err)
+	forged := "a\nHEAD 0\n\nworktree /elsewhere"
+	main, linked, gone := worktreeRepo(t)
+	gitT(t, main, "worktree", "add", "-q", "-b", "nl", filepath.Join(main, ".claude", "worktrees", forged))
+	got, err := open(t, main).OtherWorktrees(t.Context())
+	if err != nil {
+		t.Fatalf("records under .git: %v", err)
+	}
+	assertSameSet(t, got, []string{linked, gone, filepath.Join(main, ".claude", "worktrees", forged)})
+	separate, _, _, _ := worktreeRepoIn(t, separateGitDir)
+	gitT(t, separate, "worktree", "add", "-q", "-b", "nl", filepath.Join(separate, ".claude", "worktrees", forged))
+	if _, err := open(t, separate).OtherWorktrees(t.Context()); !errorMatches(err, "cannot read git's list of worktrees unambiguously") {
+		t.Fatalf("git's listing: err = %v", err)
 	}
 }
 
 // git lists only the worktree records that have a gitdir file to name the
-// worktree, so an entry without one, which an agent can make under
-// .git/worktrees, must not make room in the count for a record forged by a
-// path with a newline.
+// worktree, so where git lists them, an entry without one, which an agent
+// can make under the records, must not make room in the count for a
+// record forged by a path with a newline.
 func TestOtherWorktreesCountsOnlyRecordsGitLists(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows file names cannot hold a newline")
@@ -173,15 +217,26 @@ func TestOtherWorktreesCountsOnlyRecordsGitLists(t *testing.T) {
 	}
 	for name, pad := range pads {
 		t.Run(name, func(t *testing.T) {
-			main, _, _ := worktreeRepo(t)
+			main, common, _, _ := worktreeRepoIn(t, separateGitDir)
 			gitT(t, main, "worktree", "add", "-q", "-b", "nl", filepath.Join(main, ".claude", "worktrees", "a\nHEAD 0\n\nworktree /elsewhere"))
-			pad(t, filepath.Join(main, ".git", "worktrees", "pad"))
+			pad(t, filepath.Join(common, "worktrees", "pad"))
 			got, err := open(t, main).OtherWorktrees(t.Context())
 			if !errorMatches(err, "it names 5 worktrees, and git records 4") {
 				t.Fatalf("OtherWorktrees = %q, %v; want the forged record refused", got, err)
 			}
 		})
 	}
+}
+
+// resolvedTempDir is a new temporary directory, its links resolved, as git
+// reports paths.
+func resolvedTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 func mkdir(t *testing.T, dir string) {

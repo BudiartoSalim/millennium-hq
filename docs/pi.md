@@ -76,6 +76,14 @@ maintainability-reviewer, performance-reviewer, threat-modeler,
 security-reviewer, security-researcher and qa-tester. Any other name,
 including the former `security-engineer`, is refused as an unknown agent.
 
+- **Checked skills.** Each skill an agent's file lists must be a plain name,
+  after an optional `millennium:` prefix: lower-case letters, digits and
+  `-`, starting with a letter, at most 64 characters. Its `SKILL.md` must be
+  a regular file (not a link) that resolves inside the plugin's `skills/`
+  folder, of at most 128 KiB. Otherwise the agent is not started, and the
+  task fails with an error naming the agent's file and the skill's name.
+  The prompt gives each skill's location as an absolute path, since the
+  agent opens a skill's references by it.
 - **Fresh context.** An agent sees only the task text.
 - **Parallel.** Up to 4 tasks in one call run at once.
 - **Worktrees.** The agents whose definition says `isolation: worktree`

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { symlinkSync } from "node:fs";
+import { mkdirSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cases, plugin, reviewCase, tempDir, writeTree } from "./__tests__/fixtures.ts";
+import { cases, plugin, reviewCase, savedReport, savedRun, tempDir, writeTree } from "./__tests__/fixtures.ts";
 import { answer, held, recordingTransport, startServer, testKey, type FakeServer, type Handler } from "./__tests__/server.ts";
 import { main, processEnvironment, readBodyExtra, type Environment } from "./main.ts";
+import type { Transport } from "./client.ts";
+import { maxReportBytes } from "./savedfile.ts";
 import { nodeTransport } from "./transport.ts";
 
 interface Outcome {
@@ -320,4 +322,195 @@ test("processEnvironment points at this checkout's plugin and cases, and sends w
   assert.equal(environment.env, process.env);
   environment.stdout("");
   environment.stderr("");
+});
+
+// rescored runs main in re-score mode against the fixture cases, with a
+// transport that fails the test if anything calls it (SR-3).
+async function rescored(args: string[], options: { casesRoot?: string; env?: Record<string, string> } = {}): Promise<Outcome> {
+  const calls: string[] = [];
+  const transport: Transport = (outgoing) => {
+    calls.push(outgoing.url);
+    throw new Error("a re-score called the transport");
+  };
+  let stdout = "";
+  let stderr = "";
+  const code = await main({
+    args,
+    env: options.env ?? {},
+    pluginRoot: join(tempDir(), "no-plugin"),
+    casesRoot: options.casesRoot ?? cases({ review: reviewCase }),
+    transport,
+    stdout: (text) => (stdout += text),
+    stderr: (text) => (stderr += text),
+  });
+  assert.deepEqual(calls, [], "the transport was called");
+  return { code, stdout, stderr, requested: calls };
+}
+
+function reportFile(report: unknown): string {
+  return join(writeTree(tempDir(), { "eval.json": typeof report === "string" ? report : JSON.stringify(report) }), "eval.json");
+}
+
+const flags = (report: { cases: Array<{ runs: Array<{ checks: Array<{ pass: boolean }> }> }> }) => report.cases.map((c) => c.runs.map((run) => run.checks.map((check) => check.pass)));
+
+test("--rescore judges the saved replies with the current checks, sends nothing, and writes the report format", async () => {
+  const saved = savedReport();
+  const run2 = { ...savedRun(2), text: "Not yet.", checks: [{ name: "says-ok", pass: true, reason: "passed" }] };
+  const file = reportFile({ ...saved, cases: [{ ...(saved["cases"] as object[])[0], runs: [savedRun(1), run2] }] });
+  const json = await rescored(["--rescore", file, "--format", "json"]);
+  assert.equal(json.code, 0, json.stderr);
+  assert.equal(json.stderr, "");
+  const report = JSON.parse(json.stdout);
+  assert.deepEqual(flags(report), [[[true], [false]]]);
+  assert.deepEqual(report.cases[0].checks, [{ name: "says-ok", passed: 1, runs: 2 }]);
+  assert.equal(report.cases[0].runs[1].checks[0].reason, "no match for /\\bOK\\b/");
+  assert.deepEqual(Object.keys(report), ["model", "endpoint", "runsPerCase", "timeoutSeconds", "bodyExtra", "stopped", "cases"]);
+  const text = await rescored(["--rescore", file]);
+  assert.equal(text.code, 0, text.stderr);
+  assert.equal(text.stdout, "");
+  assert.match(text.stderr, /^evals: model test-model at http:\/\/127\.0\.0\.1:8080\/v1\/chat\/completions, 2 runs per case, timeout 300 s\n/);
+  assert.match(text.stderr, /\nre-scored .*eval\.json with the checks in evals\/cases; no request was sent\ncheck pass counts, as saved and as re-scored:\n\ncase review\n  check    saved  re-scored\n  says-ok  2\/2    1\/2\n$/);
+});
+
+// SR-1: the report is read only as a regular file, within 64 MiB.
+test("--rescore refuses a link, a directory, a device and a file past 64 MiB, and writes nothing", async () => {
+  const dir = writeTree(tempDir(), { "eval.json": JSON.stringify(savedReport()) });
+  symlinkSync(join(dir, "eval.json"), join(dir, "link.json"));
+  mkdirSync(join(dir, "folder.json"));
+  writeFileSync(join(dir, "sparse.json"), "");
+  truncateSync(join(dir, "sparse.json"), maxReportBytes + 1);
+  const notRegular = "not a regular file (links, FIFOs, devices and directories are refused)";
+  const cases: Array<[string, string]> = [
+    [join(dir, "link.json"), notRegular],
+    [join(dir, "folder.json"), notRegular],
+    ["/dev/null", notRegular],
+    [join(dir, "sparse.json"), "larger than 67108864 bytes"],
+    [join(dir, "missing.json"), "no such file"],
+  ];
+  for (const [path, message] of cases) {
+    const result = await rescored(["--rescore", path, "--format", "json"]);
+    assert.equal(result.code, 2, path);
+    assert.equal(result.stdout, "", path);
+    assert.equal(result.stderr, `evals: --rescore ${path}: ${message}\n`, path);
+  }
+});
+
+// SR-2: a report a run would not have written is refused whole.
+test("--rescore refuses a report that is not one, and writes no report", async () => {
+  const reviewOnly = cases({ review: reviewCase, "lead-spec": reviewCase });
+  const json = JSON.stringify(savedReport());
+  const sources: Array<[string, RegExp]> = [
+    ["not json", /: the report is not valid JSON\n$/],
+    [json.replace('"name":"review"', '"name":"../lead-spec"'), /: cases\[0\]: case "\.\.\/lead-spec" is not one of the cases in evals\/cases\n$/],
+    [json.replace('"name":"review"', '"name":"absent"'), /: cases\[0\]: case "absent" is not one of the cases in evals\/cases\n$/],
+    ['{"__proto__": {}, ' + json.slice(1), /: the report: unknown field "__proto__"\n$/],
+    [json.replace('"bodyExtra":null', '"bodyExtra":null,"key":"x"'), /: the report: unknown field "key"\n$/],
+    [json.replace(/"cases":\[(.*)\]\}$/, '"cases":[$1,$1]}'), /: case "review" appears twice\n$/],
+    [json.replace('"text":"Looks OK."', `"text":"${"x".repeat((1 << 20) + 1)}"`), /runs\[0\]\.text is larger than 1048576 bytes, the harness's cap on a reply\n$/],
+    [json.replace(',"text":"Looks OK."', ""), /runs\[0\]: no reply text, so the run cannot be re-scored\n$/],
+  ];
+  for (const [source, want] of sources) {
+    for (const format of ["text", "json"]) {
+      const result = await rescored(["--rescore", reportFile(source), "--format", format], { casesRoot: reviewOnly });
+      assert.equal(result.code, 2, `${format}: ${result.stderr}`);
+      assert.equal(result.stdout, "");
+      assert.match(result.stderr, /^evals: --rescore \//);
+      assert.match(result.stderr, want);
+    }
+  }
+});
+
+test("--rescore beside a flag that shapes a request is a usage error, and nothing is read or sent", async () => {
+  const file = reportFile(savedReport());
+  for (const [flag, value] of [["--endpoint", "http://127.0.0.1:1"], ["--model", "m"], ["--runs", "2"], ["--timeout", "5"], ["--body-extra", file]] as const) {
+    const result = await rescored(["--rescore", file, flag, value]);
+    assert.equal(result.code, 2, flag);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, new RegExp(`^evals: --rescore cannot be combined with ${flag}: a re-score judges a saved report and sends no request\nrun with --help for the usage\n$`));
+  }
+});
+
+// SR-4: the saved report's strings came from the network once; they are
+// made printable, and the key redacted, again on the way out.
+test("terminal and bidi controls in a saved report are escaped again, and the key redacted, in both formats", async () => {
+  const hostile = "x\u001b[2J\u001b]52;c;ZXZpbA==\u0007\u202ey";
+  const saved = savedReport({ model: hostile, endpoint: `http://127.0.0.1/${hostile}`, stopped: hostile, bodyExtra: hostile });
+  const kase = (saved["cases"] as Array<Record<string, unknown>>)[0] ?? {};
+  kase["role"] = hostile;
+  kase["runs"] = [savedRun(1, { finishReason: hostile }), savedRun(2, { text: `Looks OK. ${hostile} example-eval-key-for-tests` })];
+  for (const format of ["text", "json"]) {
+    const result = await rescored(["--rescore", reportFile(saved), "--format", format], { env: { MILLENNIUM_EVAL_API_KEY: "example-eval-key-for-tests" } });
+    assert.equal(result.code, 0, result.stderr);
+    const out = result.stdout + result.stderr;
+    for (const bad of ["\u001b", "\u0007", "\u202e", "example-eval-key-for-tests"]) assert.ok(!out.includes(bad), `${format}: ${JSON.stringify(bad)}`);
+    assert.match(out, /x\\{1,2}u001b\[2J\\{1,2}u001b\]52;c;ZXZpbA==\\{1,2}u0007\\{1,2}u202ey/, format);
+  }
+  const json = JSON.parse((await rescored(["--rescore", reportFile(saved), "--format", "json"])).stdout);
+  assert.equal(json.model, "x\\u001b[2J\\u001b]52;c;ZXZpbA==\\u0007\\u202ey");
+  assert.equal(json.endpoint, "http://127.0.0.1/x\\u001b[2J\\u001b]52;c;ZXZpbA==\\u0007\\u202ey");
+});
+
+// SR-5: a run that ended without a reply fails every check again, whatever
+// the saved report says it passed.
+test("a saved pass on a run without a reply never counts", async () => {
+  const failed = savedRun(2, { outcome: "failed", failure: "timed out after 300 s", text: "Looks OK.", checks: [{ name: "says-ok", pass: true, reason: "passed" }] });
+  const unreachable = savedRun(1, { outcome: "unreachable", failure: "could not reach the endpoint", text: "OK", checks: [{ name: "says-ok", pass: true, reason: "passed" }] });
+  const saved = savedReport();
+  const kase = (saved["cases"] as Array<Record<string, unknown>>)[0] ?? {};
+  kase["runs"] = [unreachable, failed];
+  kase["checks"] = [{ name: "says-ok", passed: 2, runs: 2 }];
+  const result = await rescored(["--rescore", reportFile(saved), "--format", "json"]);
+  assert.equal(result.code, 0, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.deepEqual(report.cases[0].checks, [{ name: "says-ok", passed: 0, runs: 2 }]);
+  assert.deepEqual(report.cases[0].runs.map((run: { outcome: string; failure: string; checks: unknown[] }) => [run.outcome, run.failure, run.checks]), [
+    ["unreachable", "could not reach the endpoint", [{ name: "says-ok", pass: false, reason: "the run failed: could not reach the endpoint" }]],
+    ["failed", "timed out after 300 s", [{ name: "says-ok", pass: false, reason: "the run failed: timed out after 300 s" }]],
+  ]);
+});
+
+// SR-6: a report a run wrote re-scores to itself. The reply has CRLF lines
+// and holds the key, which the report saves escaped and redacted; the checks
+// see both, so a run that judged the raw reply would disagree with its own
+// re-score.
+test("re-scoring a run's own report reproduces it, CRLF and a redacted key included", async () => {
+  const root = cases({
+    review: {
+      ...reviewCase,
+      "case.json": JSON.stringify({
+        agent: "reviewer",
+        task: "task.md",
+        files: ["change.diff"],
+        checks: [
+          { kind: "matches", name: "says-ok", pattern: "\\bOK\\b" },
+          { kind: "matches", name: "ends-a-line", pattern: "OK\\.$", flags: "m" },
+          { kind: "not-matches", name: "no-key", pattern: "example-eval-key" },
+        ],
+      }),
+    },
+  });
+  const env = { MILLENNIUM_EVAL_API_KEY: "example-eval-key-for-tests" };
+  await withServer(answer("Looks OK.\r\nThe key is example-eval-key-for-tests\r\n"), async (server) => {
+    const live = await harness(run(server, "--format", "json"), { casesRoot: root, env });
+    assert.equal(live.code, 0, live.stderr);
+    const saved = JSON.parse(live.stdout);
+    assert.equal(saved.cases[0].runs[0].text, "Looks OK.\\u000d\nThe key is [redacted]\\u000d\n");
+    assert.deepEqual(flags(saved), [[[true, false, true], [true, false, true]]]);
+    const again = await rescored(["--rescore", reportFile(live.stdout), "--format", "json"], { casesRoot: root, env });
+    assert.equal(again.code, 0, again.stderr);
+    assert.equal(again.stdout, live.stdout);
+  });
+});
+
+test("re-scoring a saved report with CRLF escapes and a redacted key reproduces its pass flags", async () => {
+  const saved = savedReport();
+  const text = "Looks OK.\\u000d\nsent with [redacted]\\u000d\n";
+  const kase = (saved["cases"] as Array<Record<string, unknown>>)[0] ?? {};
+  kase["runs"] = [savedRun(1, { text }), savedRun(2, { text: "Not yet.\\u000d\n", checks: [{ name: "says-ok", pass: false, reason: "no match for /\\bOK\\b/" }] })];
+  kase["checks"] = [{ name: "says-ok", passed: 1, runs: 2 }];
+  const file = reportFile(saved);
+  const result = await rescored(["--rescore", file, "--format", "json"]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(flags(JSON.parse(result.stdout)), [[[true], [false]]]);
+  assert.deepEqual(JSON.parse(result.stdout), saved);
 });

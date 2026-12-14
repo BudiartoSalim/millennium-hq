@@ -71,6 +71,11 @@ func (g *Tests) suiteFor(lang domain.Language, match domain.ComponentMatch, file
 		if dir == "." {
 			dir = ""
 		}
+		// No go.mod inside the component gives no suite, yet no silent pass:
+		// the build gate, which runs in every tier and whose rule no config
+		// can disable, blocks a file whose module lies above its component
+		// (go-module-outside-component), and the structure gate one with no
+		// go.mod at all. A finding here would only repeat that block.
 		module, ok := g.finder.NearestUp(dir, "go.mod", match.Root)
 		base.kind, base.dir = "go", module
 		return base, ok

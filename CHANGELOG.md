@@ -3,6 +3,107 @@
 User-facing changes to millennium and its engine, `millennium-code-qc`.
 Releases of the engine are tagged `code-qc/vX.Y.Z` (see docs/releasing.md).
 
+## Unreleased
+
+Eval scoring fixes and a re-score mode, Linux CI, and engine hardening from
+the findings 0.5.0 deferred. The spec is
+`docs/specs/eval-scoring-and-hardening.md`; its decisions and evidence are in
+`docs/specs/eval-scoring-and-hardening.decisions.md`.
+
+### Breaking
+
+- **The shell guard denies git commands that write git's config or hooks
+  without naming them**, as it already denied `echo x > .git/config`:
+  `git config` in any writing form, `git remote` but its reading forms,
+  `git init` or `git clone` with a template, `--separate-git-dir` or
+  injected config, any `GIT_TEMPLATE_DIR`, `git sparse-checkout` and
+  `git maintenance` but their reading forms, and a command git may run as an
+  alias of injected config (`-c`, `GIT_CONFIG_*`, `HOME=`,
+  `XDG_CONFIG_HOME=`). Leave git settings to you. `git init "$dir"` is
+  denied, since the word could be an option; write `git init -- "$dir"`.
+  When the match is in text, such as a commit message naming
+  `git remote add`, the refusal says to reword it or commit with
+  `git commit -F <file>`; a provably read-only search (`grep`, `rg`) for
+  such a command passes. See docs/hooks.md.
+- **A GOFLAGS outside an allowlist blocks before any Go tool runs** (rule
+  `goflags` in `build` and `tests`), set in the environment or with
+  `go env -w`. Allowed: `-mod=readonly|vendor`, `-tags`, `-trimpath`,
+  `-buildvcs=false|auto`, `-modcacherw`, `-count`, `-p`, `-a`, `-timeout`.
+  Flags such as `-race`, `-run`, `-toolexec` or `-overlay` could choose which
+  tests run or what the go command executes. The finding names each place
+  that sets a refused flag, the environment and `go env -w` alike, with the
+  command that drops it and keeps the allowed rest. See docs/checks.md.
+- **The engine's shared fallback state folder must be trusted.** Without
+  `MILLENNIUM_STATE_DIR`, `CLAUDE_PLUGIN_DATA` or a user cache directory,
+  the engine keeps its state in a folder under the system temp directory,
+  which it now creates
+  owner-only and refuses when another user owns it, others can write it,
+  or it is a link. On Windows, and on file systems that show every file as
+  writable by all (WSL's drvfs), it blocks: set `MILLENNIUM_STATE_DIR`. See
+  docs/configuration.md.
+- **TypeScript is loaded only from a `node_modules` inside the
+  repository.** A `typescript` above the repository, on `NODE_PATH` or in
+  Node's global folders is never used; the analysis blocks and names where
+  it looked. Install the project's dependencies (`npm ci`). A linked
+  `node_modules` inside the repository (pnpm) still works.
+- **pi refuses an agent whose skills are not plain names**, or whose
+  `SKILL.md` is a link, lies outside the plugin's `skills/` folder or is
+  over 128 KiB, and an agent file whose `name` is not its file name. The
+  agent is not started. See docs/pi.md.
+- **Go code whose module lies above its component blocks** (rule
+  `go-module-outside-component` in `build`, which cannot be disabled)
+  instead of passing unbuilt and untested: a component `svc/pkg` whose
+  only `go.mod` is in `svc` was never vetted or tested, so a compile error
+  there passed both tiers. Change the component's path to the module's
+  folder or one above it (`"paths": ["svc"]`), or give the component its
+  own `go.mod`. See docs/checks.md.
+
+### Engine
+
+- **Nested repositories and gitlinks.** An untracked nested repository
+  outside every component no longer blocks: the gate leaves it out, runs no
+  git inside it, and names it in the report. One overlapping a component
+  still blocks, saying to move it or add it to `.gitignore`. A gitlink (a
+  submodule's commit) outside every component is left out and named
+  instead of blocking with `hygiene/scan-failed`; one overlapping a
+  component blocks, saying to move or remove the submodule (an `audit`
+  sees every gitlink in the index, changed or not). JSON reports carry a
+  `leftOut` list; `scope` checks those paths too. See docs/checks.md.
+- **Every git output the engine reads is bounded**, and the rule files,
+  test reports and worktree records are opened without following a link or
+  waiting on a named pipe.
+- **The guard reads worktrees from git's records** instead of running
+  `git worktree list` for every write, and blocks on a record it cannot
+  trust (a FIFO, a link, oversized, a NUL).
+- **Test reports** (Go and Python coverage reports) are written to a
+  private per-run folder under the plugin's data or the user's cache, and
+  read only as bounded regular files.
+- **`config apply`** adds no `.gitignore` line git already applies
+  (`/.claude/worktrees/` counts as `.claude/worktrees/`), the last matching
+  line deciding, as in git.
+- **The `.gitignore` line suggested for a nested repository** is anchored
+  at the root and escapes gitignore's special characters, so adding it
+  ignores exactly that folder (`/scripts/\[x\]/`).
+- **A path whose name holds a backslash** still blocks, now saying why (a
+  backslash separates paths on Windows) and to rename the file, instead of
+  calling it a path outside the repository.
+
+### Evals
+
+- **Scoring fixes:** a package plan's paths overlap by their literal
+  prefix (globs included), a plan's list ends at a heading or paragraph, and
+  `lead-integration-scope` checks only commands for a blanket add.
+- **`--rescore`** scores a saved report again with the current checks,
+  offline, and prints both scores per case. The 0.5.0 baselines and their
+  re-scored copies are in `evals/baseline-0.5.0/`. See docs/evals.md.
+- Long model calls keep their connection alive.
+
+### Release and CI
+
+- **Linux tests on every pull request** (`test-code-qc-linux.yml`): go vet
+  and go test on ubuntu-24.04, with no third-party actions. The Windows
+  workflow also runs the state-folder tests. See docs/releasing.md.
+
 ## 0.5.0
 
 From two field reports on 0.4.0. Aimed at good results when every role, the

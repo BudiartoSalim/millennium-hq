@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -84,6 +85,21 @@ func TestGoIntegrityProblems(t *testing.T) {
 	got := GoIntegrityProblems(map[string]string{"GOSUMDB": "off", "GONOSUMCHECK": "1", "GOINSECURE": "example.com", "GOFLAGS": "-mod=mod"})
 	if len(got) != 4 {
 		t.Fatalf("problems = %q", got)
+	}
+}
+
+// The GOFLAGS allowlist refuses -mod=mod and -insecure as well, but the
+// deps gate still reports them as weakened integrity, in either dash form,
+// with GOFLAGS escaped.
+func TestGoIntegrityProblemsOfGOFLAGS(t *testing.T) {
+	for _, goflags := range []string{"-mod=mod", "--mod=mod", "-trimpath --mod=mod", "-insecure", "--insecure"} {
+		got := GoIntegrityProblems(map[string]string{"GOFLAGS": goflags})
+		if len(got) != 1 || !strings.Contains(got[0], fmt.Sprintf("GOFLAGS %q lets builds fetch", goflags)) {
+			t.Errorf("GOFLAGS=%s: problems = %q, want one naming it", goflags, got)
+		}
+	}
+	if got := GoIntegrityProblems(map[string]string{"GOFLAGS": "-mod=mod\x1b[2J"}); len(got) != 1 || strings.Contains(got[0], "\x1b") {
+		t.Errorf("problems = %q, want GOFLAGS escaped", got)
 	}
 }
 

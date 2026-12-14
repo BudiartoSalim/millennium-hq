@@ -168,17 +168,17 @@ func (w *Writer) importAgents() error {
 	return w.WriteFile(claude, []byte(strings.TrimRight(text, "\n")+"\n\n@AGENTS.md\n"))
 }
 
-// Ignore adds pattern to .gitignore when no line already says it.
+// Ignore adds pattern, a path at the repository root with a trailing slash
+// for a directory, to .gitignore unless the file already ignores that path
+// (see ignoredAtRoot).
 func (w *Writer) Ignore(pattern string) error {
 	path := filepath.Join(w.root, ".gitignore")
 	text, err := readOptional(path)
 	if err != nil {
 		return err
 	}
-	for _, line := range strings.Split(text, "\n") {
-		if strings.TrimSpace(line) == pattern {
-			return nil
-		}
+	if ignoredAtRoot(text, pattern) {
+		return nil
 	}
 	if text != "" && !strings.HasSuffix(text, "\n") {
 		text += "\n"

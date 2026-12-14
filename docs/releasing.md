@@ -23,6 +23,8 @@ so a published binary can only be one built from reviewed source.
   third-party actions: git clones the tag, and Go comes from the official
   tarball checked against a pinned SHA-256. The publishing job alone may
   write; the rest read.
+- `.github/workflows/test-code-qc-linux.yml` runs the engine's tests on
+  Linux for every pull request (see below).
 - `.github/workflows/test-code-qc-windows.yml` runs the engine's
   Windows-specific tests on Windows (see below).
 
@@ -80,6 +82,27 @@ tag of a published release: users' locks already name its hashes.
 - Keep the default workflow permissions read-only; the workflow asks for
   `contents: write` in its publishing job only.
 
+## The Linux tests
+
+`.github/workflows/test-code-qc-linux.yml` runs on every pull request and
+every push to `main`, on a pinned `ubuntu-24.04` runner. It prints the
+runner's `git --version`, then runs `go vet ./...` and
+`go test -count=1 ./...` in `code-qc/`. Before it, the release workflow
+was the first Linux run of the engine's tests, so a runner's newer git
+could fail a release after the merge and the tag; now it fails the pull
+request.
+
+It is built like the release workflow's verifying job, with no third-party
+actions. git fetches the commit (for a pull request, GitHub's merge commit)
+with the job's read-only token, passed to that one fetch through
+`GIT_CONFIG_COUNT` and never written to `.git/config`. Go comes from the
+official `<version>.linux-amd64.tar.gz`, downloaded over HTTPS only and
+checked with `sha256sum -c` against `GO_SHA256`, the release workflow's
+value. `GOTOOLCHAIN` is `local`, and the job fails unless `go env GOVERSION`
+is `GO_VERSION`, so the tests never run on another Go. The job reads only
+(`contents: read`; the workflow's default is no permissions), and its
+scripts get every value through `env`, never through `${{ }}`.
+
 ## The Windows tests
 
 `.github/workflows/test-code-qc-windows.yml` runs on every pull request and
@@ -87,10 +110,13 @@ every push to `main`, on a pinned `windows-2025` runner. The engine has
 Windows-only code that no Linux run reaches: the path walk that follows
 directory junctions and volume mount points, the respelling of 8.3 short
 names, and the call that lists where Windows mounts a volume. The job runs
-`go vet ./...`, the tests of `gitrepo`, `domain` and `interface/cli`, and
+`go vet ./...`, the tests of `gitrepo`, `statestore`, `domain` and
+`interface/cli`, and
 the end-to-end hook test through a junction
 (`TestHookFollowsJunctionsOnWindows`), and fails unless the junction tests
-ran and passed rather than matched nothing. Like the release workflow it
+and the state folder's Windows test (`TestSharedFolderAlwaysBlocksOnWindows`:
+the fallback in the shared temporary directory blocks) ran and passed
+rather than matched nothing. Like the release workflow it
 uses no third-party actions: git fetches the commit with the job's
 read-only token, and Go comes from the official
 `<version>.windows-amd64.zip`, checked against `GO_SHA256_WINDOWS`. The job
@@ -112,5 +138,6 @@ Update `go_version` in `scripts/release-build.sh`, and `GO_VERSION` and
 `https://go.dev/dl/?mode=json&include=all` (the `sha256` of
 `<version>.linux-amd64.tar.gz`). Check the hash against
 `https://dl.google.com/go/<version>.linux-amd64.tar.gz.sha256` as well.
+Set the same `GO_VERSION` and `GO_SHA256` in the Linux test workflow.
 Update `GO_VERSION` and `GO_SHA256_WINDOWS` in the Windows test workflow the
 same way, from the `sha256` of `<version>.windows-amd64.zip`.

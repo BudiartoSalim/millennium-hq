@@ -52,12 +52,12 @@ func (g *Tests) runSuite(ctx context.Context, suite suite) (*domain.Finding, por
 	if suite.kind != "go" {
 		return suiteOutcome(ctx, suite, g.runner)
 	}
-	if problem, ok := g.goCache.check(ctx); ok {
+	if problem, ok := g.goPreflight.check(ctx); ok {
 		return &problem, port.TestResult{}
 	}
 	finding, result := suiteOutcome(ctx, suite, g.runner)
 	if finding != nil {
-		finding.Message = g.goCache.withHint(finding.Message)
+		finding.Message = g.goPreflight.withHint(finding.Message)
 	}
 	return finding, result
 }

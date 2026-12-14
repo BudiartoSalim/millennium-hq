@@ -67,7 +67,8 @@ func buildDeps(ctx context.Context, dir string) (cli.Deps, error) {
 	loadConfig := usecase.NewLoadConfig(files.Committed, repo).WithLocal(files.Local)
 	node := toolpath.Find("node")
 	analyzers, closeAnalyzers := newAnalyzers(repo.Root(), node)
-	g := gates(repo, node, analyzers, approvals.New(files.CommittedApprovals, files.LocalApprovals))
+	private := statestore.PrivateLocations()
+	g := gates(repo, node, analyzers, approvals.New(files.CommittedApprovals, files.LocalApprovals), private.ReportBases)
 	runGates := usecase.NewRunGates(loadConfig, repo, g)
 	writer := projectfiles.New(repo.Root())
 	resolver := gitrepo.NewResolver()
@@ -77,7 +78,7 @@ func buildDeps(ctx context.Context, dir string) (cli.Deps, error) {
 		Config:          loadConfig,
 		Explain:         usecase.NewExplainFile(loadConfig),
 		Guard:           usecase.NewGuardToolCall(loadConfig),
-		Stop:            usecase.NewStopCheck(runGates, statestore.New(stateDir())),
+		Stop:            usecase.NewStopCheck(runGates, statestore.New(private.State, private.Place)),
 		Scope:           usecase.NewCheckScope(loadConfig, repo),
 		Apply:           usecase.NewApplyConfig(configfile.Codec{}, files, writer),
 		Discover:        usecase.NewDiscover(repo, repo, files.Committed),
@@ -150,16 +151,16 @@ func openRepository(ctx context.Context, dir string) (*gitrepo.Repository, error
 }
 
 // gates lists every gate in the order reports show them.
-func gates(repo *gitrepo.Repository, node string, analyzers map[domain.Language]port.Analyzer, approved port.ApprovalSource) []port.Gate {
+func gates(repo *gitrepo.Repository, node string, analyzers map[domain.Language]port.Analyzer, approved port.ApprovalSource, reportBases []string) []port.Gate {
 	tools := buildtools.New(repo.Root(), node)
-	goCache := gate.NewGoCache(goenv.New(repo.Root()))
+	goPreflight := gate.NewGoPreflight(goenv.New(repo.Root()))
 	return []port.Gate{
 		gate.NewToolchain(toolpath.Locator{}),
 		gate.NewStructure(analyzers, repo),
 		gate.NewShell(repo, shelltools.New(repo.Root())),
 		gate.NewHygiene(analyzers, repo),
-		gate.NewBuild(tools, repo, goCache),
-		gate.NewTests(analyzers, repo, testrunner.New(repo.Root(), toolpath.Python()), repo, goanalyzer.NewSources(repo.Root()), goCache),
+		gate.NewBuild(tools, repo, goPreflight),
+		gate.NewTests(analyzers, repo, testrunner.New(repo.Root(), toolpath.Python()).WithReportBases(reportBases...), repo, goanalyzer.NewSources(repo.Root()), goPreflight),
 		gate.NewDeps(repo, manifests.Reader{}, approved, registry.New(registry.Public()), tools, time.Now),
 	}
 }
@@ -188,22 +189,6 @@ func localConfig(repo *gitrepo.Repository) (base, file string, err error) {
 	}
 	sum := sha256.Sum256([]byte(identity))
 	return base, filepath.Join(base, hex.EncodeToString(sum[:8]), "config.json"), nil
-}
-
-// stateDir is where the hooks keep their counters: MILLENNIUM_STATE_DIR when
-// set, the plugin's data directory when run by Claude Code (outside the
-// agents' writable area), or the user cache directory.
-func stateDir() string {
-	if dir := os.Getenv("MILLENNIUM_STATE_DIR"); dir != "" {
-		return dir
-	}
-	if dir := os.Getenv("CLAUDE_PLUGIN_DATA"); dir != "" {
-		return filepath.Join(dir, "state")
-	}
-	if dir, err := os.UserCacheDir(); err == nil {
-		return filepath.Join(dir, "millennium", "state")
-	}
-	return filepath.Join(os.TempDir(), "millennium-state")
 }
 
 // engineCommand is how agents' shells reach the engine: the plugin's

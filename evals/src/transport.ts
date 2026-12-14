@@ -5,9 +5,15 @@
 // at 300 s whatever --timeout said. node:http has no time limit of its own,
 // so the timer in send is the only one. It follows no redirect and does not
 // decode bodies; each request gets its own connection, closed after it.
+// TCP keepalive is on for that connection: a reply can take hours, and a
+// server that dies without closing the connection is noticed by the probes
+// rather than only when --timeout fires.
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { Unreachable, type Transport } from "./client.ts";
+
+/** keepAliveDelayMs is how long a connection is idle before the first keepalive probe. */
+export const keepAliveDelayMs = 30_000;
 
 /** nodeTransport sends a request with node:http or node:https, by the URL's scheme. */
 export const nodeTransport: Transport = (outgoing) =>
@@ -19,7 +25,10 @@ export const nodeTransport: Transport = (outgoing) =>
     // handshake is done: an error before that is a connection that could
     // not be made, one after it an exchange that broke off.
     let connected = false;
-    request.on("socket", (socket) => socket.once(secure ? "secureConnect" : "connect", () => (connected = true)));
+    request.on("socket", (socket) => {
+      socket.setKeepAlive(true, keepAliveDelayMs);
+      socket.once(secure ? "secureConnect" : "connect", () => (connected = true));
+    });
     request.on("error", (error) => reject(connected ? error : new Unreachable(error.message)));
     request.on("response", (response) => {
       const refused = encodingRefused(response);

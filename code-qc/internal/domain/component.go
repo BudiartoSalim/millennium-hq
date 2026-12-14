@@ -68,6 +68,25 @@ func (c componentCandidate) beats(other componentCandidate) bool {
 	return c.literals > other.literals
 }
 
+// OverlappingComponent finds a component a nested repository at dir would
+// share files with: one whose root could be dir, lie inside it or contain
+// it. Git lists no file inside a nested repository, so the gates would
+// check none of that component's files there, while its builds and test
+// runs (go vet ./..., go test ./..., tsc) would still read them. Every Go
+// module and TypeScript project the gates build lies inside a component's
+// root, so this covers them too. It returns false when no component
+// overlaps dir.
+func (c Config) OverlappingComponent(dir string) (Component, bool) {
+	for _, component := range c.Components {
+		for _, pattern := range component.Patterns {
+			if pattern.Overlaps(dir) {
+				return component, true
+			}
+		}
+	}
+	return Component{}, false
+}
+
 // ComponentFor finds the component that owns file. The most specific
 // matching pattern wins: the deepest root, then the most literal segments.
 // It returns false when no component owns the file.

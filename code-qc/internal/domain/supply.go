@@ -154,8 +154,10 @@ func GoIntegrityProblems(env map[string]string) []string {
 	if env["GOINSECURE"] != "" {
 		problems = append(problems, "GOINSECURE allows fetching modules without TLS: "+env["GOINSECURE"])
 	}
+	// "-mod=mod" is in "--mod=mod" too. GOFLAGS is printed escaped: a
+	// control character in it must not reach a terminal.
 	if strings.Contains(env["GOFLAGS"], "-insecure") || strings.Contains(env["GOFLAGS"], "-mod=mod") {
-		problems = append(problems, "GOFLAGS "+env["GOFLAGS"]+" lets builds fetch or change dependencies unchecked")
+		problems = append(problems, fmt.Sprintf("GOFLAGS %q lets builds fetch or change dependencies unchecked", env["GOFLAGS"]))
 	}
 	return problems
 }

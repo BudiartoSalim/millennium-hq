@@ -34,6 +34,20 @@ function labelled(line: string, fieldNames: readonly string[]): { label: string;
   return label === undefined ? undefined : { label, value: line.slice(colon + 1).replace(/^\s*\*\*/, "") };
 }
 
+// A field's value runs on over the lines after its label, but not past the
+// end of its block: a heading or a thematic break, or a new paragraph that
+// is not a list item or indented (a "Parallel plan" paragraph, a closing
+// sentence). Prose after the last block is never read as its paths. A label
+// or a "Package P<n>" line after the break starts collecting again.
+const heading = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+const thematicBreak = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+const continuation = /^(?:[ \t]+\S|[ \t]*(?:[-*+]|[0-9]{1,9}[.)])[ \t])/;
+
+function endsField(raw: string, afterBlank: boolean): boolean {
+  if (heading.test(raw) || thematicBreak.test(raw)) return true;
+  return afterBlank && !continuation.test(raw);
+}
+
 /**
  * parsePlan splits a reply into package blocks and reads the named fields of
  * each. A field's lines are collected and joined once at the end: joining as
@@ -43,23 +57,33 @@ function labelled(line: string, fieldNames: readonly string[]): { label: string;
 export function parsePlan(content: string, fieldNames: readonly string[]): PackageBlock[] {
   const blocks: Array<{ id: string; lines: Map<string, string[]> }> = [];
   let field: string | undefined;
+  let afterBlank = false;
   for (const raw of content.split(/\r?\n/)) {
+    if (raw.trim() === "") {
+      afterBlank = true;
+      continue;
+    }
     const line = undecorate(raw);
     const start = header.exec(line);
     if (start !== null) {
       blocks.push({ id: (start[1] ?? "").toUpperCase(), lines: new Map() });
       field = undefined;
-      continue;
+    } else {
+      const found = labelled(line, fieldNames);
+      if (found !== undefined) field = found.label;
+      else if (endsField(raw, afterBlank)) field = undefined;
+      collect(blocks.at(-1)?.lines, field, found?.value ?? line);
     }
-    const block = blocks.at(-1);
-    const found = labelled(line, fieldNames);
-    field = found?.label ?? field;
-    if (block === undefined || field === undefined) continue;
-    const lines = block.lines.get(field) ?? [];
-    lines.push(found === undefined ? line : found.value);
-    block.lines.set(field, lines);
+    afterBlank = false;
   }
   return blocks.map(({ id, lines }) => ({ id, fields: new Map([...lines].map(([name, values]) => [name, joinLines(values)])) }));
+}
+
+function collect(lines: Map<string, string[]> | undefined, field: string | undefined, value: string): void {
+  if (lines === undefined || field === undefined) return;
+  const values = lines.get(field) ?? [];
+  values.push(value);
+  lines.set(field, values);
 }
 
 // joinLines joins a field's lines with single spaces, skipping empty ones.
@@ -93,24 +117,21 @@ export function pathPatterns(value: string): string[] {
 }
 
 /**
- * overlaps is conservative: two patterns overlap when the literal part of
- * one, up to its first wildcard, lies within the other's. So `a/**` and
- * `a/b/c.go` overlap, `a/x.go` and `a/y.go` do not, and `a/*.go` and
- * `a/b/**` are taken to overlap although no file matches both.
+ * overlaps is conservative: two patterns overlap when the literal prefix of
+ * one (its text up to the first wildcard, or all of it when it has none)
+ * starts with the other's. So `a/**` and `a/b/c.go` overlap, `a/x.go` and
+ * `a/y.go` do not, `a/export*.go` and `a/reminders*.go` do not, and
+ * `a/*.go` and `a/b/**` are taken to overlap although no file matches both.
+ * A brace counts as a wildcard too: cutting there only shortens a prefix,
+ * which can find more overlaps but never fewer.
  */
 export function overlaps(a: string, b: string): boolean {
-  const left = stem(a);
-  const right = stem(b);
-  return within(left, right) || within(right, left);
+  const left = literalPrefix(a);
+  const right = literalPrefix(b);
+  return left.startsWith(right) || right.startsWith(left);
 }
 
-function stem(pattern: string): string {
+function literalPrefix(pattern: string): string {
   const wildcard = pattern.search(/[*?[{]/);
-  if (wildcard === -1) return pattern.replace(/\/+$/, "");
-  const literal = pattern.slice(0, wildcard);
-  return literal.slice(0, Math.max(literal.lastIndexOf("/"), 0));
-}
-
-function within(path: string, dir: string): boolean {
-  return dir === "" || path === dir || path.startsWith(dir + "/");
+  return wildcard === -1 ? pattern : pattern.slice(0, wildcard);
 }

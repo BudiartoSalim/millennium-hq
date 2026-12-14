@@ -42,14 +42,17 @@ func (u *RunAudit) Execute(ctx context.Context, in AuditInput) (domain.Report, e
 	if err != nil {
 		return domain.Report{}, err
 	}
-	paths, err := u.repo.Files(ctx)
+	files, err := u.repo.Files(ctx)
 	if err != nil {
 		return domain.Report{}, fmt.Errorf("list files: %w", err)
 	}
 	// An empty Base tells the gates there is no "before": every file is new
 	// code to them.
-	changes := domain.ChangeSet{}
-	for _, p := range paths {
+	changes := domain.ChangeSet{LeftOut: leftOutWithin(files.LeftOut, in.Path)}
+	if err := checkLeftOut(cfg, changes.LeftOut); err != nil {
+		return domain.Report{}, err
+	}
+	for _, p := range files.Paths {
 		if domain.Within(p, in.Path) {
 			changes.Files = append(changes.Files, domain.ChangedFile{Path: p, Kind: domain.ChangeAdded})
 		}

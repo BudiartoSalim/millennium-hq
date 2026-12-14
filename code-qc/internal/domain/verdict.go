@@ -26,6 +26,9 @@ type Report struct {
 	// Proposed says the run used a proposal's config, not the applied one,
 	// so a pass is not yet the verdict the hooks will reach.
 	Proposed bool
+	// LeftOut are the nested repositories and gitlinks no gate read, named
+	// on every report so none is left out unseen.
+	LeftOut []LeftOut
 }
 
 // Passed reports whether the run lets the change through. A repository that

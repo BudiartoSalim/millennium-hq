@@ -56,8 +56,14 @@ func (f *fakeBuildTools) Mypy(_ context.Context, dir string, files []string) ([]
 	return f.mypy, f.err
 }
 
-// fakeFinder knows which directories hold which marker files.
+// fakeFinder knows which directories hold which marker files. A value that
+// is not the marker asked for, such as linkedGoMod, is a file the real
+// finder skips.
 type fakeFinder map[string]string
+
+// linkedGoMod is a go.mod that is not a regular file (a link), which the
+// real finder does not count as a module's go.mod.
+const linkedGoMod = "go.mod, a link"
 
 func (f fakeFinder) NearestUp(from, marker, within string) (string, bool) {
 	for dir := from; domain.Within(dir, within); dir = parentOf(dir) {
@@ -150,5 +156,128 @@ func TestBuildToolFailureBlocks(t *testing.T) {
 	findings := runBuild(t, buildConfig(t, false), tools, modified("services/game/api/a.go"))
 	if got := rules(findings); !slices.Equal(got, []string{"build/tool-failed"}) {
 		t.Fatalf("findings = %q", got)
+	}
+}
+
+// moduleConfig has two Go components, each of which lies below a module's
+// folder in some cases: svc/pkg, and tools/cmd, which has a test recipe.
+func moduleConfig(t *testing.T) domain.Config {
+	t.Helper()
+	cfg, err := domain.NewConfig(domain.ConfigInput{Version: ptr(1), Components: []domain.ComponentInput{
+		{Paths: []string{"svc/pkg"}, Languages: []string{"go"}},
+		{Paths: []string{"tools/cmd"}, Languages: []string{"go"}, Test: &domain.TestRecipe{Command: []string{"make", "cover"}, LCOV: "lcov.info"}},
+	}})
+	if err != nil {
+		t.Fatalf("NewConfig: %v", err)
+	}
+	return cfg
+}
+
+func TestBuildBlocksGoCodeWhoseModuleLiesAboveItsComponent(t *testing.T) {
+	tests := []moduleCase{
+		{
+			name:   "module above the component, one finding per file",
+			finder: fakeFinder{"svc": "go.mod"},
+			files:  []domain.ChangedFile{modified("svc/pkg/a.go"), added("svc/pkg/sub/b.go")},
+			rules:  []string{"build/go-module-outside-component", "build/go-module-outside-component"},
+			texts: []string{"no go.mod inside component svc/pkg is a regular file for svc/pkg/a.go; the nearest lies at svc/go.mod, above the component",
+				"would not build or test it", "make the component's path the module's folder or one above it", "its own go.mod as a regular file"},
+		},
+		{
+			name:   "module at the repository root",
+			finder: fakeFinder{"": "go.mod"},
+			files:  []domain.ChangedFile{modified("svc/pkg/a.go")},
+			rules:  []string{"build/go-module-outside-component"},
+			texts:  []string{"no go.mod inside component svc/pkg is a regular file for svc/pkg/a.go; the nearest lies at go.mod, above the component"},
+		},
+		{
+			// The finder sees only regular files, so the component's own
+			// go.mod, a link here, is not found, and the message must not
+			// claim the component has none.
+			name:   "a go.mod inside the component that is not a regular file",
+			finder: fakeFinder{"svc": "go.mod", "svc/pkg": linkedGoMod},
+			files:  []domain.ChangedFile{modified("svc/pkg/a.go")},
+			rules:  []string{"build/go-module-outside-component"},
+			texts:  []string{"no go.mod inside component svc/pkg is a regular file", "the nearest lies at svc/go.mod", "its own go.mod as a regular file"},
+		},
+		{
+			name:   "a component with a test recipe still blocks",
+			finder: fakeFinder{"tools": "go.mod"},
+			files:  []domain.ChangedFile{modified("tools/cmd/main.go")},
+			rules:  []string{"build/go-module-outside-component"},
+			texts:  []string{"no go.mod inside component tools/cmd is a regular file", "the nearest lies at tools/go.mod"},
+		},
+		{
+			name:   "module at the component's folder is built as before",
+			finder: fakeFinder{"svc": "go.mod", "svc/pkg": "go.mod"},
+			files:  []domain.ChangedFile{modified("svc/pkg/a.go")},
+			calls:  []string{"gofmt svc/pkg/a.go", "vet svc/pkg"},
+		},
+		{
+			name:   "module below the component's folder is built, a file above it blocks",
+			finder: fakeFinder{"svc": "go.mod", "svc/pkg/sub": "go.mod"},
+			files:  []domain.ChangedFile{modified("svc/pkg/a.go"), modified("svc/pkg/sub/b.go")},
+			rules:  []string{"build/go-module-outside-component"},
+			calls:  []string{"gofmt svc/pkg/sub/b.go", "vet svc/pkg/sub"},
+			texts:  []string{"for svc/pkg/a.go; the nearest lies at svc/go.mod"},
+		},
+		{
+			name:   "no go.mod anywhere is left to the structure gate",
+			finder: fakeFinder{},
+			files:  []domain.ChangedFile{modified("svc/pkg/a.go")},
+		},
+		{
+			name:   "deleted files, other languages and files outside every component",
+			finder: fakeFinder{"svc": "go.mod"},
+			files: []domain.ChangedFile{{Path: "svc/pkg/gone.go", Kind: domain.ChangeDeleted},
+				modified("svc/pkg/README.md"), modified("svc/pkg/x.py"), modified("svc/main.go")},
+		},
+	}
+	for _, tt := range tests {
+		for _, tier := range []domain.Tier{domain.TierFast, domain.TierFull} {
+			t.Run(tt.name+"/"+string(tier), func(t *testing.T) { tt.check(t, tier) })
+		}
+	}
+}
+
+// moduleCase is a change to Go components and the go.mod files around them,
+// with the findings, tool calls and message texts the build gate must give.
+type moduleCase struct {
+	name   string
+	finder fakeFinder
+	files  []domain.ChangedFile
+	rules  []string
+	calls  []string
+	texts  []string
+}
+
+func (tt moduleCase) check(t *testing.T, tier domain.Tier) {
+	t.Helper()
+	tools := &fakeBuildTools{}
+	in := port.GateInput{Config: moduleConfig(t), Tier: tier, Changes: domain.ChangeSet{Files: tt.files}}
+	findings, err := NewBuild(tools, tt.finder, writableGoCache()).Run(t.Context(), in)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := rules(findings); !slices.Equal(got, tt.rules) {
+		t.Fatalf("findings = %q, want %q", got, tt.rules)
+	}
+	if !slices.Equal(tools.calls, tt.calls) {
+		t.Fatalf("calls = %q, want %q", tools.calls, tt.calls)
+	}
+	for _, want := range tt.texts {
+		if !strings.Contains(findings[0].Message, want) {
+			t.Errorf("message %q lacks %q", findings[0].Message, want)
+		}
+	}
+}
+
+// The rule reports code no gate builds or tests, so no config may switch it
+// off.
+func TestModuleOutsideComponentCannotBeDisabled(t *testing.T) {
+	rules := NewBuild(nil, nil, nil).Rules()
+	i := slices.IndexFunc(rules, func(r port.Rule) bool { return r.Name == "go-module-outside-component" })
+	if i < 0 || rules[i].Disableable {
+		t.Fatalf("go-module-outside-component must be declared and not disableable: %+v", rules)
 	}
 }

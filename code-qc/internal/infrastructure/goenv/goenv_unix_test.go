@@ -55,9 +55,10 @@ func TestGoCachesInAReadOnlyLocationAreNotWritable(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(readOnly, 0o755) })
 	t.Setenv("GOCACHE", filepath.Join(readOnly, "go-build"))
 	env := New(t.TempDir())
-	caches, err := env.GoCaches(t.Context())
+	settings, err := env.GoSettings(t.Context())
+	caches := settings.Caches
 	if err != nil {
-		t.Fatalf("GoCaches: %v", err)
+		t.Fatalf("GoSettings: %v", err)
 	}
 	if err := env.ProbeWritable(caches.Build); err == nil {
 		t.Fatalf("ProbeWritable(%s) passed, want it refused", caches.Build)

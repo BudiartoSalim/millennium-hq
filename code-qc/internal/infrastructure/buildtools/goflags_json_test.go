@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/goenv/fakego"
 )
 
 // Fail closed: a vet issue blocks whatever GOFLAGS the environment carries.
@@ -39,7 +40,7 @@ func TestGoVetWithoutFix(t *testing.T) {
 	root := repoWith(t, map[string]string{"go.mod": "module m\n\ngo 1.22\n"})
 	for _, vet := range []string{"go1.25", "quoting"} {
 		t.Run(vet, func(t *testing.T) {
-			installFakeGo(t)
+			fakego.Install(t)
 			t.Setenv(fakeGoVet, vet)
 			issues, err := New(root, "").GoVet(t.Context(), "")
 			if err != nil || len(issues) != 1 || issues[0].File != "v.go" || issues[0].Line != 5 {

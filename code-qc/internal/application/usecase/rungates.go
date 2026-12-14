@@ -63,6 +63,9 @@ func (u *RunGates) Execute(ctx context.Context, in RunGatesInput) (domain.Report
 	if err != nil {
 		return domain.Report{}, fmt.Errorf("detect changes: %w", err)
 	}
+	if err := checkLeftOut(cfg, changes.LeftOut); err != nil {
+		return domain.Report{}, err
+	}
 	changes.Files = withoutExcluded(cfg, changes.Files)
 	report, err := runAll(ctx, u.gates, port.GateInput{Config: cfg, Changes: changes, Tier: tierOrFull(in.Tier)})
 	report.Proposed = in.Proposed != nil
@@ -83,7 +86,7 @@ func runAll(ctx context.Context, gates []port.Gate, in port.GateInput) (domain.R
 	if err := checkDisabled(in.Config, gates); err != nil {
 		return domain.Report{}, err
 	}
-	report := domain.Report{Enabled: true, ChangedFiles: len(in.Changes.Files)}
+	report := domain.Report{Enabled: true, ChangedFiles: len(in.Changes.Files), LeftOut: in.Changes.LeftOut}
 	for _, g := range gates {
 		report.Results = append(report.Results, runGate(ctx, g, in))
 	}

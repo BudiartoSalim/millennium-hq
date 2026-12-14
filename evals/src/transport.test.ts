@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Socket } from "node:net";
 import { test } from "node:test";
 import { answer, completion, held, recordingTransport, startServer, type Handler } from "./__tests__/server.ts";
 import { send, type Outcome } from "./client.ts";
@@ -64,5 +65,31 @@ test("an encoded body fails the run unread, whatever the coding; identity is rea
       response.end(completion("plain"));
     });
     assert.equal(outcome.kind, "reply", `${JSON.stringify(coding)}: ${reason(outcome)}`);
+  }
+});
+
+// F10-3: a server that dies without closing the connection was noticed only
+// when --timeout fired, hours later for a slow model. The transport turns
+// keepalive on for every request's socket, plain and TLS, with a first probe
+// within 60 s. Node's own sockets never call setKeepAlive for a request
+// without an agent, so a call seen here is the transport's.
+test("every request's socket gets TCP keepalive with a first probe within 60 s", async () => {
+  const calls: Array<[boolean | undefined, number | undefined]> = [];
+  const original = Socket.prototype.setKeepAlive;
+  Socket.prototype.setKeepAlive = function (enable?: boolean, initialDelayMs?: number) {
+    calls.push([enable, initialDelayMs]);
+    return original.call(this, enable, initialDelayMs);
+  };
+  try {
+    await against(answer("plain"));
+    await against(answer("plain"));
+    await against(answer("plain http"), { scheme: "https:" });
+  } finally {
+    Socket.prototype.setKeepAlive = original;
+  }
+  assert.equal(calls.length, 3, JSON.stringify(calls));
+  for (const [enable, delay] of calls) {
+    assert.equal(enable, true);
+    assert.ok(delay !== undefined && delay > 0 && delay <= 60_000, String(delay));
   }
 });

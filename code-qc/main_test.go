@@ -225,11 +225,10 @@ func TestHookProtectsCheckoutsGitDoesNotList(t *testing.T) {
 	})
 	newline := filepath.Join(root, ".claude", "worktrees", "a\nb")
 	gitIn(t, root, "worktree", "add", "-q", "-b", "nl", newline)
-	ambiguous := "cannot read git's list of worktrees unambiguously"
 	assertHookCases(t, []hookCase{
-		{name: "the config of a worktree named with a newline", event: toolEvent(root, "Edit", "", filepath.Join(newline, ".millennium", "config.json")), wantCode: 2, want: ambiguous},
-		{name: "a role call while the list is ambiguous", event: toolEvent(root, "Read", "millennium:qa-tester", filepath.Join(root, "README.md")), wantCode: 2, want: ambiguous},
-		{name: "a write while the list is ambiguous", event: toolEvent(root, "Write", "", filepath.Join(moved, "main.go")), wantCode: 2, want: ambiguous},
+		{name: "the config of a worktree named with a newline", event: toolEvent(root, "Edit", "", filepath.Join(newline, ".millennium", "config.json")), want: denied},
+		{name: "a role call with such a worktree", event: toolEvent(root, "Read", "millennium:qa-tester", filepath.Join(root, "README.md"))},
+		{name: "code in that worktree", event: toolEvent(root, "Write", "", filepath.Join(newline, "main.go"))},
 		{name: "a read, which needs no list", event: toolEvent(root, "Read", "", filepath.Join(root, "README.md"))},
 	})
 }
@@ -552,6 +551,46 @@ func TestHookFollowsJunctionsOnWindows(t *testing.T) {
 
 // The hooks compare absolute paths, so a relative local config directory
 // is refused rather than compared with nothing.
+// runGate runs `gate --tier fast` in dir as main wires it.
+func runGate(t *testing.T, dir string) (int, string) {
+	t.Helper()
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	code := cli.New("test", strings.NewReader(""), &stdout, &stderr, buildDeps).Run(t.Context(), []string{"gate", "--tier", "fast"})
+	return code, stdout.String() + stderr.String()
+}
+
+// AC-10, AC-11: a changed gitlink and an untracked nested repository
+// outside every component no longer block the gate, which names each; a
+// nested repository inside a component still blocks, with the fix.
+func TestGateLeavesOutNestedRepositoriesAndGitlinks(t *testing.T) {
+	isolate(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, root, "init", "-q", "-b", "main")
+	writeFile(t, root, ".millennium/config.json", `{"version": 1, "components": [{"paths": ["app"], "languages": ["go"]}]}`)
+	writeFile(t, root, "README.md", "readme\n")
+	gitIn(t, root, "init", "-q", "-b", "main", "sub")
+	gitIn(t, filepath.Join(root, "sub"), "commit", "-q", "--allow-empty", "-m", "sub")
+	gitIn(t, root, "add", "-A")
+	gitIn(t, root, "commit", "-q", "-m", "base")
+	gitIn(t, filepath.Join(root, "sub"), "commit", "-q", "--allow-empty", "-m", "moved")
+	gitIn(t, root, "init", "-q", "-b", "main", "tools/upstream")
+	writeFile(t, root, "README.md", "changed\n")
+
+	code, out := runGate(t, root)
+	if code != 0 || !strings.Contains(out, `left out: "sub", a gitlink`) || !strings.Contains(out, `left out: "tools/upstream", a nested repository`) {
+		t.Fatalf("exit %d, output %q", code, out)
+	}
+	gitIn(t, root, "init", "-q", "-b", "main", "app/fork")
+	code, out = runGate(t, root)
+	if code != 2 || !strings.Contains(out, `"app/fork" (component "app")`) || !strings.Contains(out, "or add it to .gitignore") {
+		t.Fatalf("exit %d, output %q", code, out)
+	}
+}
+
 func TestLocalConfigNeedsAnAbsoluteDirectory(t *testing.T) {
 	root, _, _ := optedInRepo(t)
 	t.Setenv("MILLENNIUM_LOCAL_DIR", filepath.Join("relative", "dir"))

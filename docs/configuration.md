@@ -217,7 +217,8 @@ millennium-code-qc: passed (gates: 6, changed files: 4)
   would let unchecked code pass: `toolchain/tool-missing`, and every
   `analysis-failed`, `analysis-unavailable`, `convention-unavailable`,
   `component-ambiguous`, `syntax-error`, `scan-failed`, `tool-failed`,
-  `tsconfig-missing` and `tests-unconfigured` rule.
+  `tsconfig-missing`, `go-module-outside-component` and
+  `tests-unconfigured` rule.
 - For one line of `secret` or `banned-construct`, use a
   [waiver](checks.md#waivers) instead.
 
@@ -317,7 +318,18 @@ For a config in the repository, it writes:
 - the proposed convention packs in `.millennium/conventions/<name>/`;
 - `millennium.proposal.json`, the `millennium.proposal/` folder of draft
   packs, and the agent worktrees (`.claude/worktrees/`, and
-  `.pi/worktrees/` for [pi](pi.md)) in `.gitignore`.
+  `.pi/worktrees/` for [pi](pi.md)) in `.gitignore`, each added at the
+  end unless the file already ignores it. An equivalent spelling counts:
+  with or without a leading `/` (`/.claude/worktrees/`), and for a folder
+  with or without the trailing `/`. As in git, the last line that matches
+  decides, so a later negation (`!/.claude/worktrees/`) re-includes the
+  folder and the line is added after it. The command does not re-implement
+  git's matching: a line it cannot read for certain counts against the
+  existing entry, so a negation with a glob, an escape or a carriage
+  return, or one naming a parent or the folder's base name, gets the line
+  added too, as does an ignoring line it does not recognise as covering
+  the path (a parent such as `.claude/`, a glob, an escape). At worst
+  that is a duplicate line, never a folder left unignored.
 
 The applied default proposal is removed; its draft packs stay in
 `millennium.proposal/` until you delete them. Inside an agent's sandbox the command
@@ -426,6 +438,30 @@ agents cannot write there, and the hooks deny their file tools.
 `millennium-code-qc config export --local` prints the local config as a proposal, to
 back it up or apply it on another machine. A local config is lost when the
 directory is removed; it is not tied to the plugin's data directory.
+
+## Where the engine keeps its state
+
+The hooks keep a small counter of blocked stops per session and agent. The
+engine keeps it in the first of:
+
+1. `MILLENNIUM_STATE_DIR`, when set (pi's extension sets it to
+   `<agent dir>/millennium/state`);
+2. `$CLAUDE_PLUGIN_DATA/state`, which Claude Code gives its hooks and
+   sandboxed agents cannot write;
+3. `millennium/state` in the user cache directory.
+
+Without any of them it falls back to `millennium-state` in the temporary
+directory, which every user can write. It creates that folder readable and
+writable by you only, and uses it only when it is your own directory, not a
+link, and writable by no one else; otherwise it stops with a message naming
+the folder. On a file system that shows every file as writable by all (a
+Windows drive under WSL) and on Windows that fallback always stops. Set
+`MILLENNIUM_STATE_DIR` to an absolute path of a folder only you can write,
+such as one in your home directory, and run again.
+
+The coverage profiles and test reports of a run go in a directory of their
+own under the plugin's data directory, the user cache directory or the
+temporary directory (see [Checks: test reports](checks.md#test-reports)).
 
 ## Removing the config
 

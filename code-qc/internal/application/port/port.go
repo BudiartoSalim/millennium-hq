@@ -84,11 +84,14 @@ type ProjectWriter interface {
 type Repository interface {
 	// Changes lists files that differ between base and the working tree,
 	// untracked files included, with the resolved base revision. An empty
-	// base means HEAD.
+	// base means HEAD. A changed gitlink and an untracked nested repository
+	// are not files: they are listed in LeftOut, and an entry that only
+	// looks like one blocks.
 	Changes(ctx context.Context, base string) (domain.ChangeSet, error)
 	// Files lists every file in the working tree that is tracked or not
-	// ignored.
-	Files(ctx context.Context) ([]string, error)
+	// ignored, with its gitlinks and untracked nested repositories in
+	// LeftOut.
+	Files(ctx context.Context) (domain.WorkingFiles, error)
 	// Tracked reports whether path exists in revision rev. A repository
 	// without commits tracks nothing.
 	Tracked(ctx context.Context, rev, path string) (bool, error)
@@ -219,12 +222,16 @@ type IntegrityTools interface {
 	NpmAuditSignatures(ctx context.Context, dir string) error
 }
 
-// GoEnvironment says where the go command keeps its caches and whether it
-// can write there. It reads and probes only; it never sets a variable.
+// GoEnvironment says what GOFLAGS the go command would run with, where it
+// keeps its caches and whether it can write there. It reads and probes
+// only; it never sets a variable.
 type GoEnvironment interface {
-	// GoCaches is GOCACHE, GOMODCACHE and GOPATH as `go env` reports them,
-	// run with the engine's environment, unchanged.
-	GoCaches(ctx context.Context) (domain.GoCaches, error)
+	// GoSettings is GOCACHE, GOMODCACHE and GOPATH as `go env` reports them,
+	// run with the engine's environment, unchanged, and GOFLAGS in each
+	// place it is set: the environment, and the GOENV file, which a set
+	// environment hides from go env. With an error, the GOFLAGS read before
+	// it are still set: the environment's is known without go env.
+	GoSettings(ctx context.Context) (domain.GoSettings, error)
 	// ProbeWritable creates, with O_EXCL, and removes a file of an
 	// unpredictable name in dir, or in its nearest ancestor that exists,
 	// leaving nothing behind; an error says why it cannot.

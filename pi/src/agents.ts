@@ -1,8 +1,8 @@
 // Reads millennium's agent definitions (plugin/agents/*.md, written for
 // Claude Code) and turns each into what a pi process needs: its tools and
 // its system prompt, with the skills the agent preloads.
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, join, sep } from "node:path";
 
 /** Agent is one agent definition, in pi's terms. */
 export interface Agent {
@@ -69,7 +69,7 @@ export function parseAgent(text: string): Agent {
     name,
     description: str(fields.get("description")),
     tools: tools.filter((tool) => !denied.includes(tool)),
-    skills: skills.map((skill) => skill.slice(skill.lastIndexOf(":") + 1)),
+    skills: skills.map(bareSkillName),
     worktree: fields.get("isolation") === "worktree",
     body: (match[2] ?? "").trim(),
   };
@@ -111,21 +111,74 @@ function str(value: string | string[] | undefined): string {
   return typeof value === "string" ? value : "";
 }
 
-/** loadAgent reads an agent of the plugin at pluginRoot. */
+// A skill name becomes a path and an attribute in the prompt, so only plain
+// names pass: no separators, dots or quotes, and no upper case, which a
+// case-insensitive file system would resolve to another skill's folder.
+const skillPrefix = "millennium:";
+const plainName = /^[a-z][a-z0-9-]{0,63}$/;
+const plainNameRule = "a skill name holds only lower-case letters, digits and '-', starts with a letter and has at most 64 characters";
+
+// The cap of evals/src/prompt.ts; the largest skill is far below it.
+const maxSkillBytes = 128 * 1024;
+
+// bareSkillName drops the plugin's own prefix; any other prefix is refused,
+// since it names another plugin's skill, which this one cannot load.
+function bareSkillName(listed: string): string {
+  const bare = listed.startsWith(skillPrefix) ? listed.slice(skillPrefix.length) : listed;
+  if (!plainName.test(bare)) throw new Error(`skill ${JSON.stringify(listed)}: ${plainNameRule}, after an optional ${skillPrefix} prefix`);
+  return bare;
+}
+
+function agentFile(pluginRoot: string, name: string): string {
+  return join(pluginRoot, "agents", `${name}.md`);
+}
+
+/**
+ * loadAgent reads an agent of the plugin at pluginRoot. Its frontmatter must
+ * name the agent, so that the name also names the file in systemPrompt's
+ * errors.
+ */
 export function loadAgent(pluginRoot: string, name: AgentName): Agent {
-  return parseAgent(readFileSync(join(pluginRoot, "agents", `${name}.md`), "utf8"));
+  const file = agentFile(pluginRoot, name);
+  let agent: Agent;
+  try {
+    agent = parseAgent(readFileSync(file, "utf8"));
+  } catch (error) {
+    throw new Error(`${file}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+  }
+  if (agent.name !== name) throw new Error(`${file}: its frontmatter names the agent ${JSON.stringify(agent.name)}`);
+  return agent;
 }
 
 /**
  * systemPrompt is the agent's instructions followed by its preloaded skills,
- * each in the form pi uses when a skill is invoked.
+ * each in the form pi uses when a skill is invoked. A skill whose name or
+ * file is not as expected is an error naming the agent's file, thrown before
+ * the agent starts. Skill locations stay absolute: the agent opens a skill's
+ * references by them.
  */
 export function systemPrompt(pluginRoot: string, agent: Agent): string {
   const parts = [agent.body];
   for (const skill of agent.skills) {
-    const file = join(pluginRoot, "skills", skill, "SKILL.md");
+    const file = skillFile(pluginRoot, skill, `${agentFile(pluginRoot, agent.name)}: skill ${JSON.stringify(skill)}`);
     const body = readFileSync(file, "utf8").replaceAll("\r\n", "\n").replace(/^---\n[\s\S]*?\n---\n/, "").trim();
     parts.push(`<skill name="${skill}" location="${file}">\nReferences are relative to ${dirname(file)}.\n\n${body}\n</skill>`);
   }
   return parts.join("\n\n");
+}
+
+// skillFile is the path of a skill's SKILL.md once it is known to be a plain
+// name's regular file inside the plugin's skills directory, under the cap.
+// lstat sees only the last step of the path, so a linked skill directory, or
+// a linked skills directory, is caught by resolving the whole path.
+function skillFile(pluginRoot: string, skill: string, what: string): string {
+  if (!plainName.test(skill)) throw new Error(`${what}: ${plainNameRule}`);
+  const skills = join(pluginRoot, "skills");
+  const file = join(skills, skill, "SKILL.md");
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (stat === undefined) throw new Error(`${what}: no file ${file}`);
+  if (!stat.isFile()) throw new Error(`${what}: ${file} is not a regular file`);
+  if (!realpathSync(file).startsWith(join(realpathSync(pluginRoot), "skills") + sep)) throw new Error(`${what}: ${file} resolves outside ${skills}`);
+  if (stat.size > maxSkillBytes) throw new Error(`${what}: ${file} is larger than ${String(maxSkillBytes)} bytes`);
+  return file;
 }

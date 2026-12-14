@@ -89,6 +89,30 @@ function failureLines(run: RunResult, clean: (text: string) => string): string[]
   return lines;
 }
 
+/**
+ * renderComparison is the text summary of a re-score: each case's check pass
+ * counts as the saved report recorded them and as re-scored. A check the
+ * case no longer has shows "-" as re-scored, a new one "-" as saved.
+ */
+export function renderComparison(file: string, results: Results, saved: ReadonlyMap<string, readonly CheckRate[]>, secret: string | undefined): string {
+  const clean = (text: string) => printable(text, secret);
+  const lines = [`re-scored ${clean(file)} with the checks in evals/cases; no request was sent`, "check pass counts, as saved and as re-scored:"];
+  for (const c of results.cases) lines.push("", ...comparisonLines(c, saved.get(c.name) ?? [], clean));
+  return clean(lines.join("\n") + "\n");
+}
+
+function comparisonLines(c: CaseResult, saved: readonly CheckRate[], clean: (text: string) => string): string[] {
+  const now = rates(c);
+  const fraction = (rate: CheckRate | undefined) => (rate === undefined ? "-" : `${String(rate.passed)}/${String(rate.runs)}`);
+  const rows = [
+    ...now.map((rate) => [rate.name, fraction(saved.find((old) => old.name === rate.name)), fraction(rate)]),
+    ...saved.filter((old) => !now.some((rate) => rate.name === old.name)).map((old) => [clean(old.name), fraction(old), "-"]),
+  ];
+  const width = Math.max(...rows.map(([name]) => (name ?? "").length), 5);
+  const line = (cells: string[]) => `  ${(cells[0] ?? "").padEnd(width)}  ${(cells[1] ?? "").padEnd(5)}  ${cells[2] ?? ""}`;
+  return [`case ${clean(c.name)}`, line(["check", "saved", "re-scored"]), ...rows.map(line)];
+}
+
 /** renderJson is the report for programs: stdout, every string printable, replies in full. */
 export function renderJson(header: Header, results: Results, secret: string | undefined): string {
   const clean = (text: string | undefined) => (text === undefined ? null : printable(text, secret));

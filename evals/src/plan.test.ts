@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { evaluate, type Check } from "./checks.ts";
 import { overlaps, parsePlan, pathPatterns } from "./plan.ts";
 
 const fields = ["Spec slice", "Paths it may change", "Done when"];
@@ -115,9 +116,61 @@ test("overlaps is conservative about globs and exact about plain paths", () => {
     ["cmd/server/main.go", "cmd/server/**", true],
     ["docs/a?.md", "docs/ab.md", true],
     ["docs/{a,b}.md", "src/x.ts", false],
+    ["docs/{a,b}.md", "docs/a.md", true],
+    ["pgstore/export*.go", "pgstore/reminders*.go", false],
+    ["pgstore/export*.go", "pgstore/migrations/x.sql", false],
+    ["pgstore/**", "pgstore/x.go", true],
+    ["pgstore/export*.go", "pgstore/export_csv.go", true],
+    ["pgstore/[ab].go", "pgstore/c.go", true],
+    ["pgstore/x[ab].go", "pgstore/y.go", false],
+    ["pgstore/migrations/", "pgstore/migrations/003.sql", true],
   ];
   for (const [a, b, want] of cases) {
     assert.equal(overlaps(a, b), want, `${a} vs ${b}`);
     assert.equal(overlaps(b, a), want, `${b} vs ${a}`);
   }
+});
+
+// EV-1: the overlap test cut a wildcard pattern back to its directory, so
+// two features' files side by side in one directory failed a sound plan.
+const planCheck: Check = { kind: "package-plan", name: "package-plan", fields: ["Spec slice", "Paths it may change"], pathsField: "Paths it may change", minPackages: 2 };
+const block = (id: string, paths: string, after = "") => `Package ${id}: x\nSpec slice: AC-1\nPaths it may change: ${paths}\n${after}`;
+
+test("a plan whose wildcard paths sit side by side in one directory passes; one that gives a file to two packages fails", () => {
+  const disjoint = block("P1", "`pgstore/export*.go`, `internal/export/**`") + block("P2", "`pgstore/reminders*.go`, `pgstore/migrations/003_reminded_at.sql`");
+  assert.equal(evaluate(planCheck, disjoint).pass, true, evaluate(planCheck, disjoint).reason);
+  const shared = block("P1", "`pgstore/export*.go`, `cmd/main.go`") + block("P2", "`pgstore/reminders*.go`, `cmd/main.go`");
+  assert.equal(evaluate(planCheck, shared).reason, "P1 and P2 overlap at cmd/main.go");
+  const covered = block("P1", "`pgstore/**`") + block("P2", "`pgstore/x.go`");
+  assert.equal(evaluate(planCheck, covered).reason, "P1 and P2 overlap at pgstore/**");
+});
+
+// EV-2: the last package's field ran on into the prose after the block.
+test("parsePlan ends a field at a new paragraph, a heading or a thematic break", () => {
+  const paths = (reply: string) => parsePlan(reply, fields).map((b) => b.fields.get("Paths it may change"));
+  const cases: Array<[string, string]> = [
+    ["\nParallel plan: P1 and P2 run at once; P2 waits for `cmd/main.go`.\n", "a paragraph"],
+    ["\nThat is the plan; `cmd/main.go` stays with P1.\n", "a closing sentence"],
+    ["## Parallel plan\nP2 waits for `cmd/main.go`.\n", "a heading"],
+    ["---\n\n- P2 waits for `cmd/main.go`.\n", "a thematic break, then a list"],
+    ["***\nP2 waits for cmd/main.go\n", "a starred break"],
+  ];
+  for (const [after, what] of cases) {
+    assert.deepEqual(paths(`Package P1: x\nPaths it may change: a/**\n${after}`), ["a/**"], what);
+  }
+});
+
+test("parsePlan reads on past a blank line into a list or an indented line, and a label after a break starts a field again", () => {
+  const listed = ["Package P1: x", "Paths it may change:", "", "- `a/**`", "", "  `b/x.go`", "1. c/y.go", "Note this.", "Done when: tests pass"].join("\n");
+  assert.deepEqual(Object.fromEntries(parsePlan(listed, fields)[0]?.fields ?? []), {
+    "Paths it may change": "`a/**` `b/x.go` 1. c/y.go Note this.",
+    "Done when": "tests pass",
+  });
+  const described = ["Package P1: x", "", "The domain rules.", "", "Spec slice: AC-1", "", "Why it is one package.", "", "Paths it may change: a/**"].join("\n");
+  assert.deepEqual(Object.fromEntries(parsePlan(described, fields)[0]?.fields ?? []), { "Spec slice": "AC-1", "Paths it may change": "a/**" });
+});
+
+test("prose after the last block no longer makes two disjoint packages overlap", () => {
+  const reply = block("P1", "`internal/export/**`") + block("P2", "`internal/reminder/**`", "\nParallel plan: P1 and P2 run at once; both stay out of `internal/export/**`.\n");
+  assert.equal(evaluate(planCheck, reply).pass, true, evaluate(planCheck, reply).reason);
 });

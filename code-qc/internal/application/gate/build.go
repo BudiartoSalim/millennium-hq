@@ -16,17 +16,17 @@ import (
 // vet on their modules, tsc on the TypeScript projects (whose tsconfig must
 // keep strict mode on), and mypy when the config asks for it. Compile and
 // type errors anywhere in a touched module block, because the change may be
-// what broke them. The Go tools run only once the go command's build cache
-// is known to be writable (see GoCache).
+// what broke them. The Go tools run only once GOFLAGS is known to hold only
+// allowed flags and the build cache to be writable (see GoPreflight).
 type Build struct {
-	tools   port.BuildTools
-	finder  port.FileFinder
-	goCache *GoCache
+	tools       port.BuildTools
+	finder      port.FileFinder
+	goPreflight *GoPreflight
 }
 
 // NewBuild returns the build gate.
-func NewBuild(tools port.BuildTools, finder port.FileFinder, goCache *GoCache) *Build {
-	return &Build{tools: tools, finder: finder, goCache: goCache}
+func NewBuild(tools port.BuildTools, finder port.FileFinder, goPreflight *GoPreflight) *Build {
+	return &Build{tools: tools, finder: finder, goPreflight: goPreflight}
 }
 
 // Rules lists the rules the gate reports.
@@ -37,8 +37,10 @@ func (*Build) Rules() []port.Rule {
 		{Name: "type-error", Disableable: true},
 		{Name: "tsconfig-weakened", Disableable: true},
 		{Name: "tsconfig-missing", Disableable: false},
+		{Name: "go-module-outside-component", Disableable: false},
 		{Name: "tool-failed", Disableable: false},
 		goCacheRule,
+		goFlagsRule,
 	}
 }
 
@@ -88,10 +90,7 @@ func (g *Build) addToPlan(plan *buildPlan, cfg domain.Config, lang domain.Langua
 	}
 	switch lang {
 	case domain.LanguageGo:
-		// A Go file without go.mod is reported by the structure gate.
-		if module, ok := g.finder.NearestUp(dir, "go.mod", match.Root); ok {
-			plan.goModules[module] = append(plan.goModules[module], file)
-		}
+		g.addGo(plan, match, dir, file)
 	case domain.LanguageTypeScript:
 		project, ok := g.finder.NearestUp(dir, "tsconfig.json", match.Root)
 		if !ok {
@@ -107,13 +106,34 @@ func (g *Build) addToPlan(plan *buildPlan, cfg domain.Config, lang domain.Langua
 	}
 }
 
+// addGo plans go vet on the module of a changed Go file. The gates build and
+// test only a module whose go.mod lies inside the file's component, so a
+// file whose module lies above its component would pass unbuilt here and
+// untested in the tests gate: it blocks instead. The finder sees only a
+// go.mod that is a regular file, so the component may hold one that is not
+// (a link), which the structure and hygiene gates report; the message says
+// only what is known in both cases. A file with no go.mod anywhere in the
+// repository is left to the structure gate, whose Go analysis reports it.
+func (g *Build) addGo(plan *buildPlan, match domain.ComponentMatch, dir, file string) {
+	if module, ok := g.finder.NearestUp(dir, "go.mod", match.Root); ok {
+		plan.goModules[module] = append(plan.goModules[module], file)
+		return
+	}
+	if module, ok := g.finder.NearestUp(dir, "go.mod", ""); ok {
+		plan.findings = append(plan.findings, domain.Finding{Rule: "go-module-outside-component", File: file, Message: fmt.Sprintf(
+			"no go.mod inside component %s is a regular file for %s; the nearest lies at %s, above the component, so the gates would not build or test it; "+
+				"make the component's path the module's folder or one above it, or give the component its own go.mod as a regular file",
+			match.Component.Name(), file, path.Join(module, "go.mod"))})
+	}
+}
+
 // goModules checks the Go modules, each with its changed files, once the
 // build cache is known to be writable; otherwise no Go tool runs.
 func (g *Build) goModules(ctx context.Context, modules map[string][]string) []domain.Finding {
 	if len(modules) == 0 {
 		return nil
 	}
-	if problem, ok := g.goCache.check(ctx); ok {
+	if problem, ok := g.goPreflight.check(ctx); ok {
 		return []domain.Finding{problem}
 	}
 	var findings []domain.Finding
@@ -129,7 +149,7 @@ func (g *Build) goModules(ctx context.Context, modules map[string][]string) []do
 func (g *Build) goModule(ctx context.Context, module string, files []string) []domain.Finding {
 	findings := g.goTools(ctx, module, files)
 	for i := range findings {
-		findings[i].Message = g.goCache.withHint(findings[i].Message)
+		findings[i].Message = g.goPreflight.withHint(findings[i].Message)
 	}
 	return findings
 }

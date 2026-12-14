@@ -28,6 +28,45 @@ type ChangedFile struct {
 type ChangeSet struct {
 	Base  string
 	Files []ChangedFile
+	// LeftOut are the directories git lists that hold no file of this
+	// repository, sorted by path. The use cases decide whether each may be
+	// left out (see Config.OverlappingComponent).
+	LeftOut []LeftOut
+}
+
+// WorkingFiles is every file in the working tree that the gates can read,
+// tracked or not ignored, and the directories git lists that hold none of
+// this repository's files.
+type WorkingFiles struct {
+	Paths   []string
+	LeftOut []LeftOut
+}
+
+// LeftOutReason says why a directory git lists holds no file of this
+// repository.
+type LeftOutReason string
+
+// Reasons to leave a directory out.
+const (
+	// LeftOutNestedRepository is an untracked directory holding a
+	// repository of its own: git lists the directory, never its files.
+	LeftOutNestedRepository LeftOutReason = "nested-repository"
+	// LeftOutGitlink is a submodule's entry: a commit of another
+	// repository, whose files are that repository's.
+	LeftOutGitlink LeftOutReason = "gitlink"
+)
+
+// LeftOutReasons lists every reason.
+func LeftOutReasons() []LeftOutReason {
+	return []LeftOutReason{LeftOutNestedRepository, LeftOutGitlink}
+}
+
+// LeftOut is a directory that holds no file of this repository for the
+// gates to read. Path is relative to the repository root, without a
+// trailing slash.
+type LeftOut struct {
+	Path   string
+	Reason LeftOutReason
 }
 
 // LanguageOf maps a path to the language whose checks apply to it, by

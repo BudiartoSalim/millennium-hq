@@ -68,9 +68,17 @@ declare module "node:fs" {
   export function mkdtempSync(prefix: string): string;
   export function rmSync(path: string, options: { recursive: true; force: true }): void;
   export function chmodSync(path: string, mode: number): void;
+  export function symlinkSync(target: string, path: string): void;
+  export function realpathSync(path: string): string;
+  interface Stats {
+    readonly size: number;
+    isFile(): boolean;
+  }
+  export function lstatSync(path: string, options: { throwIfNoEntry: false }): Stats | undefined;
 }
 
 declare module "node:path" {
+  export const sep: string;
   export function isAbsolute(path: string): boolean;
   export function join(...paths: string[]): string;
   export function resolve(...paths: string[]): string;
@@ -104,7 +112,7 @@ declare module "node:assert/strict" {
     ok(value: unknown, message?: string): void;
     match(value: string, pattern: RegExp, message?: string): void;
     doesNotMatch(value: string, pattern: RegExp, message?: string): void;
-    throws(fn: () => unknown, pattern?: RegExp): void;
+    throws(fn: () => unknown, pattern?: RegExp, message?: string): void;
     rejects(promise: Promise<unknown>, pattern?: RegExp): Promise<void>;
   }
   const assert: Assert;

@@ -29,8 +29,11 @@ var replacingCommands = []string{"ln", "mv", "cp", "rm", "install"}
 var gitReplacing = []string{"rm", "mv", "checkout", "restore"}
 
 // gitValueOptions are git's own options whose value is the next word
-// (`git -C sub rm .pi`).
-var gitValueOptions = []string{"-C", "-c", "--config-env", "--git-dir", "--work-tree", "--namespace", "--attr-source"}
+// (`git -C sub rm .pi`); git 2.31 to 2.39 read `--super-prefix` so too
+// (CR-2).
+var gitValueOptions = []string{
+	"-C", "-c", "--config-env", "--git-dir", "--work-tree", "--namespace", "--attr-source", "--super-prefix",
+}
 
 // gitConfigOptions start git's own options that set its config or where
 // it finds its commands, after which any command name can be an alias of
@@ -45,14 +48,20 @@ const maxScriptDepth = 4
 
 // guardShell matches a Bash call's command; it reads no paths. A command
 // that looks like it changes a protected path (see protectedInCommand) is
-// denied unless it provably changes no file (see provablyReadOnly).
+// denied unless it provably changes no file (see provablyReadOnly), and so
+// is one with a git command that writes git's config or hooks without
+// naming them (see gitWriteOf).
 func guardShell(_ Config, call ToolCall) GuardDecision {
 	command := call.Command
 	if applyCommand.MatchString(command) {
 		return deny("only the user runs `millennium-code-qc config apply`; write a proposal instead and ask them to apply it")
 	}
-	if protected, ok := protectedInCommand(command); ok && !provablyReadOnly(command) {
+	m := matchScript(command, 0)
+	if protected, ok := protectedMatched(command, m); ok && !provablyReadOnly(command) {
 		return deny(shellRefusal, protected)
+	}
+	if write := gitWriteOf(m); write.protected != "" {
+		return write.refusal()
 	}
 	return GuardDecision{}
 }
@@ -71,7 +80,12 @@ const shellRefusal = "a command that names %[1]s must be provably read-only, and
 // The matcher names the path more precisely; the floor makes sure that
 // nothing the round-4 rule denied is missed.
 func protectedInCommand(command string) (string, bool) {
-	m := matchScript(command, 0)
+	return protectedMatched(command, matchScript(command, 0))
+}
+
+// protectedMatched is protectedInCommand from m, what matching the
+// command found.
+func protectedMatched(command string, m shellMatch) (string, bool) {
 	if m.protected != "" {
 		return m.protected, true
 	}
@@ -89,6 +103,14 @@ type shellMatch struct {
 	// words are the words of the script and of the scripts inside it,
 	// redirection targets included.
 	words []string
+	// git is what a git command in it writes of git's config or hooks
+	// without naming them (see matchGit).
+	git gitWrite
+	// gitUnlisted: a git command in it may be an alias (see
+	// gitInvocation.mayBeAlias); gitInit: one is git init or git clone.
+	// Config the environment injects decides what they write (see
+	// gitEnvWrite).
+	gitUnlisted, gitInit bool
 }
 
 // add adds what matching a script inside the script found.
@@ -98,24 +120,83 @@ func (m *shellMatch) add(inner shellMatch) {
 	}
 	m.writes = m.writes || inner.writes
 	m.words = append(m.words, inner.words...)
+	if m.git.protected == "" {
+		m.git = inner.git
+	}
+	m.gitUnlisted = m.gitUnlisted || inner.gitUnlisted
+	m.gitInit = m.gitInit || inner.gitInit
+}
+
+// addCommand adds what matching a simple command found: a git write the
+// command runs is named before one found earlier in a here-document's
+// line, which may be only text.
+func (m *shellMatch) addCommand(c shellMatch) {
+	inText := m.git.inText
+	m.add(c)
+	if inText && c.git.protected != "" && !c.git.inText {
+		m.git = c.git
+	}
+}
+
+// withoutGit is m without what its git commands write and are: those of
+// a script that is only text.
+func (m shellMatch) withoutGit() shellMatch {
+	m.git, m.gitUnlisted, m.gitInit = gitWrite{}, false, false
+	return m
 }
 
 // matchScript matches a shell script at depth, the number of scripts it
 // lies inside: each simple command that changes a protected path (see
-// matchSimpleCommand) changes it. The scripts its words may hold (see
-// scriptsIn), and its lines (see linesOf), are matched too, to
-// maxScriptDepth. What it names otherwise is left to the floor, which
-// reads every word found here.
+// matchSimpleCommand) changes it, and each git command that writes git's
+// config or hooks (see matchGit) writes them. The scripts its words may
+// hold, and its lines, are matched too (see matchInner). What it names
+// otherwise is left to the floor, which reads every word found here.
 func matchScript(script string, depth int) shellMatch {
 	scan := scanShell(script)
 	m := shellMatch{words: scan.words, writes: writeLike(script, scan.words)}
 	for i := 0; m.protected == "" && i < len(scan.commands); i++ {
-		m.add(matchSimpleCommand(scan.commands[i].words))
+		m.addCommand(matchCommand(scan.commands[i]))
 	}
-	inner := append(scriptsIn(scan), linesOf(script)...)
+	m.matchInner(script, scan, depth)
+	return m
+}
+
+// matchInner adds to m what the scripts a script's words may hold (see
+// scriptsIn) and its lines (see linesOf) hold, matched as scripts to
+// maxScriptDepth; a git write found in a word is found in text. A deeper
+// one that mentions git counts as writing git's config, since its git
+// commands are not read (see unreadGit). In a script that is provably
+// read-only (see provablyReadOnly), no word runs as a script, so the git
+// commands in its words are only text: a search for one (`grep -rn 'git
+// config core.x y' docs`) writes nothing (QT-2).
+func (m *shellMatch) matchInner(script string, scan shellScan, depth int) {
+	words := scriptsIn(scan)
+	inner := append(words, linesOf(script)...)
+	if len(inner) == 0 {
+		return
+	}
+	text := inertShellText(script) && readOnlyScan(scan)
 	for i := 0; m.protected == "" && depth < maxScriptDepth && i < len(inner); i++ {
-		m.add(matchScript(inner[i], depth+1))
+		found := matchScript(inner[i], depth+1)
+		found.git.inText = found.git.inText || (i < len(words) && found.git.protected != "")
+		if text {
+			found = found.withoutGit()
+		}
+		m.add(found)
 	}
+	if !text && depth >= maxScriptDepth && m.git.protected == "" && unreadGit(script, inner) {
+		m.git = gitWrite{protected: gitConfigPath, how: "a git command in a script nested deeper than the guard reads", inText: true}
+	}
+}
+
+// matchCommand matches a simple command for both rules, from one reading
+// of its git words (see gitWords): what it changes of a protected path
+// (see matchSimpleCommand), and what its git commands write of git's
+// config or hooks (see matchGit).
+func matchCommand(c shellCommand) shellMatch {
+	git := readGitWords(c.words)
+	m := matchSimpleCommand(c.words, git)
+	m.add(matchGit(c, git))
 	return m
 }
 
@@ -125,54 +206,32 @@ func writeLike(script string, words []string) bool {
 	return shellWrite.MatchString(script) || shellWrite.MatchString(strings.Join(words, " "))
 }
 
-// matchSimpleCommand matches a simple command, its words. One that puts,
-// moves or removes something (see isReplacing), wherever among its words
-// its name stands (`timeout 5 ln -s conf .pi`, `find . -exec mv {} .pi
-// \;`), changes any protected path or leading part of one among its words.
-func matchSimpleCommand(words []string) shellMatch {
-	if !isReplacing(words) {
+// matchSimpleCommand matches a simple command, its words, git their
+// reading (see readGitWords). One that puts, moves or removes something
+// (see isReplacing), wherever among its words its name stands (`timeout 5
+// ln -s conf .pi`, `find . -exec mv {} .pi \;`), changes any protected
+// path or leading part of one among its words.
+func matchSimpleCommand(words []string, git *gitWords) shellMatch {
+	if !isReplacing(words, git) {
 		return shellMatch{}
 	}
 	protected, _ := protectedWord(words, protectedOrLeadIn)
 	return shellMatch{protected: protected, writes: true}
 }
 
-// isReplacing reports whether a simple command, its words, puts, moves or
-// removes something: one of replacingCommands is among its words, or a
-// git among them replaces (see gitReplaces).
-func isReplacing(words []string) bool {
+// isReplacing reports whether a simple command, its words, git their
+// reading, puts, moves or removes something: one of replacingCommands is
+// among its words, or a git among them replaces (see gitWords.replaces).
+// Every git among a command's words is read so (`sudo -u git git
+// checkout`).
+func isReplacing(words []string, git *gitWords) bool {
 	for i, word := range words {
 		name := commandName(word)
-		if slices.Contains(replacingCommands, name) || (name == "git" && gitReplaces(words[i+1:])) {
+		if slices.Contains(replacingCommands, name) || (name == "git" && git.replaces(i)) {
 			return true
 		}
 	}
 	return false
-}
-
-// gitReplaces reports whether git, with args, puts, moves, removes or
-// restores files: its command is one of gitReplacing, or its own options
-// set its config (see gitConfigOptions). Every git among a command's
-// words is read so (`sudo -u git git checkout`).
-func gitReplaces(args []string) bool {
-	command, configured := gitSubcommand(args)
-	return configured || slices.Contains(gitReplacing, command)
-}
-
-// gitSubcommand is the command of git's args, past git's own options, and
-// whether one of those options sets its config (see gitConfigOptions).
-func gitSubcommand(args []string) (command string, configured bool) {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		configured = configured || slices.ContainsFunc(gitConfigOptions, func(option string) bool { return strings.HasPrefix(arg, option) })
-		switch {
-		case slices.Contains(gitValueOptions, arg):
-			i++
-		case !strings.HasPrefix(arg, "-"):
-			return arg, configured
-		}
-	}
-	return "", configured
 }
 
 // linesOf are the lines of a script of more than one line, each matched

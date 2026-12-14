@@ -7,7 +7,6 @@ package helperanalyzer
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -20,6 +19,7 @@ import (
 	"time"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/boundedio"
 )
 
 //go:embed scripts/analyze.js
@@ -134,7 +134,7 @@ type process struct {
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
 	lines  chan readResult
-	stderr *limitedBuffer
+	stderr *boundedio.Buffer
 }
 
 type readResult struct {
@@ -142,11 +142,15 @@ type readResult struct {
 	err  error
 }
 
+// helperStderrLimit bounds what is kept of a helper's stderr. It only goes
+// into error messages, so its head is enough and the helper writes on.
+const helperStderrLimit = 8 << 10
+
 func start(argv []string) (*process, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = os.TempDir()
 	cmd.Env = helperEnv()
-	stderr := &limitedBuffer{limit: 8 << 10}
+	stderr := boundedio.New(helperStderrLimit, boundedio.KeepHead)
 	cmd.Stderr = stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -247,19 +251,3 @@ func (p *process) stop() {
 	for range p.lines {
 	}
 }
-
-// limitedBuffer keeps the first limit bytes of the helper's stderr for error
-// messages and discards the rest.
-type limitedBuffer struct {
-	buf   bytes.Buffer
-	limit int
-}
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if room := b.limit - b.buf.Len(); room > 0 {
-		b.buf.Write(p[:min(room, len(p))])
-	}
-	return len(p), nil
-}
-
-func (b *limitedBuffer) String() string { return b.buf.String() }

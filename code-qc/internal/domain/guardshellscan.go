@@ -23,6 +23,19 @@ type shellCommand struct {
 	// file named `-delete`). A lone `[`, the test command's name, is no
 	// pattern: bash and zsh both read it as written.
 	globbed bool
+	// heredoc: it was read on a line of a here-document, or its closing
+	// line, which the shell gives a program as input rather than run.
+	// The scanner still reads such a line as commands, so that one fed to
+	// a shell (`sh <<EOF`) is matched; this only words the refusal (QT-1).
+	heredoc bool
+}
+
+// heredoc is a here-document the scanner waits for the lines of: the word
+// that closes it, and whether tabs before that word are stripped
+// (`<<-EOF`).
+type heredoc struct {
+	delimiter string
+	stripTabs bool
 }
 
 // shellRedirect is a redirection: its operator (`>`, `>>`, `>&`, `<<<`)
@@ -74,6 +87,11 @@ type shellScanner struct {
 	// pending is the operator of a redirection whose target is the next
 	// word, "" for none.
 	pending string
+	// heredocs are the here-documents whose lines follow, in order;
+	// inBody: the line being read is one of the first one's, or its
+	// closing line; closing: it is the closing line.
+	heredocs        []heredoc
+	inBody, closing bool
 }
 
 // scan reads the rune at i, with the runes that belong to it, and returns
@@ -87,7 +105,10 @@ func (s *shellScanner) scan(runes []rune, i int) int {
 		return s.quotedString(runes, i)
 	case r == '$' && i+1 < len(runes) && strings.ContainsRune(`'"`, runes[i+1]):
 		return s.dollarQuoted(runes, i+1)
-	case strings.ContainsRune(";&|()`\n", r):
+	case r == '\n':
+		s.endCommand()
+		s.startLine(runes, i+1)
+	case strings.ContainsRune(";&|()`", r):
 		s.endCommand()
 	case r == '<' || r == '>':
 		return s.redirection(runes, i)
@@ -253,6 +274,7 @@ func (s *shellScanner) endWord() {
 	s.result.words = append(s.result.words, word)
 	if s.pending != "" {
 		s.result.redirects = append(s.result.redirects, shellRedirect{op: s.pending, target: word})
+		s.awaitHeredoc(word)
 		s.pending = ""
 	} else {
 		s.words = append(s.words, word)
@@ -280,7 +302,45 @@ func (s *shellScanner) endCommand() {
 	s.endWord()
 	s.endRedirection()
 	if len(s.words) > 0 {
-		s.result.commands = append(s.result.commands, shellCommand{words: s.words, globbed: s.globbed})
+		s.result.commands = append(s.result.commands, shellCommand{words: s.words, globbed: s.globbed, heredoc: s.inBody})
 	}
 	s.words, s.globbed = nil, false
+}
+
+// awaitHeredoc notes the here-document that word, the target of the
+// redirection being read, closes, if the redirection starts one: `<<`,
+// whose `-` the scanner reads as the target's first character
+// (`<<-EOF`). A `<<` on a here-document's line is text.
+func (s *shellScanner) awaitHeredoc(word string) {
+	if s.pending != "<<" || s.inBody {
+		return
+	}
+	h := heredoc{delimiter: word}
+	if rest, ok := strings.CutPrefix(word, "-"); ok && rest != "" {
+		h = heredoc{delimiter: rest, stripTabs: true}
+	}
+	s.heredocs = append(s.heredocs, h)
+}
+
+// startLine notes, at start, the start of a line, whether it is a line of
+// a here-document, which begins on the line after its operator's, and
+// whether it is the line that closes it. Each line is looked at once,
+// which keeps the scan linear.
+func (s *shellScanner) startLine(runes []rune, start int) {
+	if s.closing {
+		s.heredocs, s.closing = s.heredocs[1:], false
+	}
+	s.inBody = len(s.heredocs) > 0
+	if !s.inBody {
+		return
+	}
+	end := start
+	for end < len(runes) && runes[end] != '\n' {
+		end++
+	}
+	line := string(runes[start:end])
+	if s.heredocs[0].stripTabs {
+		line = strings.TrimLeft(line, "\t")
+	}
+	s.closing = line == s.heredocs[0].delimiter
 }

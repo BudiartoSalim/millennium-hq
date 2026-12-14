@@ -134,7 +134,7 @@ func TestFilesLeavesOutSandboxPlaceholders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Files: %v", err)
 	}
-	if strings.Join(files, ",") != ".gitmodules,pkg/__init__.py" {
+	if strings.Join(files.Paths, ",") != ".gitmodules,pkg/__init__.py" || files.LeftOut != nil {
 		t.Fatalf("Files = %v, want .gitmodules and pkg/__init__.py", files)
 	}
 }

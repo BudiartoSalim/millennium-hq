@@ -48,12 +48,26 @@ func (u *CheckScope) Execute(ctx context.Context, in ScopeInput) (domain.Report,
 		return domain.Report{}, fmt.Errorf("detect changes: %w", err)
 	}
 	result := domain.GateResult{Gate: "scope"}
-	for _, f := range changes.Files {
-		if finding, ok := scopeFinding(cfg, allowed, f.Path); ok {
+	for _, p := range changedPaths(changes) {
+		if finding, ok := scopeFinding(cfg, allowed, p); ok {
 			result.Findings = append(result.Findings, finding)
 		}
 	}
 	return domain.Report{Enabled: true, ChangedFiles: len(changes.Files), Results: []domain.GateResult{result}}, nil
+}
+
+// changedPaths is every path the branch changes: its files, and the
+// gitlinks and nested repositories the gates leave out, which are changes
+// too and must be inside the package's paths like any file.
+func changedPaths(changes domain.ChangeSet) []string {
+	paths := make([]string, 0, len(changes.Files)+len(changes.LeftOut))
+	for _, f := range changes.Files {
+		paths = append(paths, f.Path)
+	}
+	for _, entry := range changes.LeftOut {
+		paths = append(paths, entry.Path)
+	}
+	return paths
 }
 
 func parseAllowed(raw []string) ([]domain.Pattern, error) {

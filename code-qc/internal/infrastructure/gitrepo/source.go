@@ -24,45 +24,59 @@ const maxSourceBytes = 4 << 20
 // Files lists every tracked or non-ignored untracked file present in the
 // working tree, sorted. Special files, the sandbox's placeholders and files
 // gone from the working tree, including untracked ones that vanish while
-// they are listed, are left out: an audit checks what is there.
-func (r *Repository) Files(ctx context.Context) ([]string, error) {
-	tracked, err := r.listPaths(ctx, "--cached")
+// they are listed, are left out: an audit checks what is there. Gitlinks
+// and untracked nested repositories are listed apart, in LeftOut.
+func (r *Repository) Files(ctx context.Context) (domain.WorkingFiles, error) {
+	tracked, gitlinks, err := r.trackedFiles(ctx)
 	if err != nil {
-		return nil, err
+		return domain.WorkingFiles{}, err
 	}
-	untracked, err := r.listPaths(ctx, "--others", "--exclude-standard")
+	untracked, nested, err := r.listOthers(ctx)
 	if err != nil {
-		return nil, err
+		return domain.WorkingFiles{}, err
 	}
 	files, err := r.keepPaths(tracked, func(_ string, state entryState) bool { return state.present() })
 	if err != nil {
-		return nil, err
+		return domain.WorkingFiles{}, err
 	}
 	others, err := r.keepPaths(untracked, untrackedKept)
 	if err != nil {
-		return nil, err
+		return domain.WorkingFiles{}, err
 	}
 	files = append(files, others...)
 	slices.Sort(files)
-	return slices.Compact(files), nil
+	return domain.WorkingFiles{Paths: slices.Compact(files), LeftOut: sortedLeftOut(gitlinks, nested)}, nil
 }
 
-// listPaths runs `git ls-files` with the given selection.
-func (r *Repository) listPaths(ctx context.Context, selection ...string) ([]string, error) {
-	out, err := r.git(ctx, append(append([]string{"ls-files"}, selection...), "-z")...)
+// trackedFiles lists the index's paths, with its gitlinks apart.
+func (r *Repository) trackedFiles(ctx context.Context) ([]string, []domain.LeftOut, error) {
+	fields, err := r.listFields(ctx, "--stage")
+	if err != nil {
+		return nil, nil, err
+	}
+	entries, err := parseStage(fields)
+	if err != nil {
+		return nil, nil, err
+	}
+	files, gitlinks, err := r.splitGitlinks(entries)
+	if err != nil {
+		return nil, nil, err
+	}
+	paths := make([]string, len(files))
+	for i, f := range files {
+		paths[i] = f.Path
+	}
+	return paths, gitlinks, nil
+}
+
+// listFields runs `git ls-files` with the given selection and returns its
+// entries as git wrote them.
+func (r *Repository) listFields(ctx context.Context, selection ...string) ([]string, error) {
+	out, err := r.git(ctx, maxListing, append(append([]string{"ls-files"}, selection...), "-z")...)
 	if err != nil {
 		return nil, fmt.Errorf("list files: %w", err)
 	}
-	fields := splitNUL(out)
-	paths := make([]string, 0, len(fields))
-	for _, field := range fields {
-		p, err := checkedPath(field)
-		if err != nil {
-			return nil, err
-		}
-		paths = append(paths, p)
-	}
-	return paths, nil
+	return splitNUL(out), nil
 }
 
 // keepPaths keeps the paths keep accepts in their current state.
@@ -121,7 +135,7 @@ func (r *Repository) ReadAt(ctx context.Context, rev, p string) ([]byte, bool, e
 	if err != nil || !found {
 		return nil, false, err
 	}
-	sizeOut, err := r.git(ctx, "cat-file", "-s", blob)
+	sizeOut, err := r.git(ctx, maxLineOutput, "cat-file", "-s", blob)
 	if err != nil {
 		return nil, false, fmt.Errorf("size of %s at %s: %w", p, rev, err)
 	}
@@ -129,7 +143,9 @@ func (r *Repository) ReadAt(ctx context.Context, rev, p string) ([]byte, bool, e
 	if err != nil || size > maxSourceBytes {
 		return nil, false, fmt.Errorf("%s at %s is larger than %d bytes or has an unreadable size", p, rev, maxSourceBytes)
 	}
-	data, err := r.git(ctx, "cat-file", "blob", blob)
+	// The size was checked, but the object could change between the two
+	// calls; the limit holds whatever cat-file then prints.
+	data, err := r.git(ctx, maxSourceBytes, "cat-file", "blob", blob)
 	if err != nil {
 		return nil, false, fmt.Errorf("read %s at %s: %w", p, rev, err)
 	}
@@ -139,7 +155,7 @@ func (r *Repository) ReadAt(ctx context.Context, rev, p string) ([]byte, bool, e
 // blobAt finds the blob of p in rev from `git ls-tree` output:
 // "<mode> <type> <object>\t<path>". A submodule or tree is not a file.
 func (r *Repository) blobAt(ctx context.Context, rev, p string) (string, bool, error) {
-	out, err := r.git(ctx, "ls-tree", "-z", rev, "--", p)
+	out, err := r.git(ctx, maxListing, "ls-tree", "-z", rev, "--", p)
 	if err != nil {
 		return "", false, fmt.Errorf("look up %s in %s: %w", p, rev, err)
 	}

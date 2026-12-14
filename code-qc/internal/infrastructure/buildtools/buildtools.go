@@ -6,7 +6,6 @@ package buildtools
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -19,6 +18,7 @@ import (
 	"strings"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/goenv"
 )
 
 var (
@@ -264,25 +264,10 @@ func atoi(s string) int {
 var goEnvNames = []string{"GOSUMDB", "GONOSUMDB", "GONOSUMCHECK", "GOINSECURE", "GOFLAGS"}
 
 // GoEnv returns the settings that decide how the go command fetches and
-// verifies modules, for the module in dir. go env prints every name it is
-// asked for, unset ones as "", unless GOFLAGS holds -changed, which leaves
-// out each one at its default: a name missing from its output is an error,
-// not an empty setting.
+// verifies modules, for the module in dir, read with goenv.Read: a name
+// missing from go env's output is an error, not an empty setting.
 func (t *Tools) GoEnv(ctx context.Context, dir string) (map[string]string, error) {
-	out, err := t.run(ctx, dir, "go", append([]string{"env", "-json"}, goEnvNames...)...)
-	if err != nil || out.exitCode != 0 {
-		return nil, toolFailure("go env", out, err)
-	}
-	env := map[string]string{}
-	if err := json.Unmarshal([]byte(out.stdout), &env); err != nil {
-		return nil, fmt.Errorf("read go env: %w", err)
-	}
-	for _, name := range goEnvNames {
-		if _, ok := env[name]; !ok {
-			return nil, fmt.Errorf("go env left %s out of its output, as it does with -changed in GOFLAGS; remove -changed from GOFLAGS (go env -w GOFLAGS=... or the environment)", name)
-		}
-	}
-	return env, nil
+	return goenv.Read(ctx, t.abs(dir), goEnvNames...)
 }
 
 // NpmAuditSignatures verifies the registry signatures and provenance of the
