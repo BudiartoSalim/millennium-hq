@@ -38,7 +38,8 @@ takes the small follow-ups F2-1 and VER-1
   A changed, missing, linked or special file among them blocks with a finding
   that names the package folder, the version it claims (quoted and shortened)
   and the fix (`npm ci`). Other files in the package are ignored, since
-  nothing reads them. None of the package's code runs.
+  nothing reads them. `package.json` is read for its version only, so it need
+  not match and is not part of the copy. None of the package's code runs.
 - AC-2: What runs is the engine's own copy of exactly those files, in the
   first usable of `CLAUDE_PLUGIN_DATA`, the user cache directory and a fresh
   owner-only temporary folder, never in an agent-writable folder. The copy is
@@ -99,8 +100,9 @@ takes the small follow-ups F2-1 and VER-1
   file (`go env -w`) sets `GOROOT`, `CC`, `CXX`, `AR`, `FC`, `GCCGO`,
   `PKG_CONFIG`, `GOCACHEPROG`, `GOAUTH`, a `CGO_*FLAGS` or a
   `CGO_*FLAGS_ALLOW` to something other than its default. The finding names
-  each variable and gives the `go env -u` line. Finding this out starts none
-  of those programs. The same variable set in the user's environment is the
+  each variable and gives the `go env -u` line; for `GOROOT` the line starts
+  with `GOROOT=<the default>`, since go refuses to run when the file names a
+  folder that does not exist. Finding this out starts none of those programs. The same variable set in the user's environment is the
   user's and passes.
 
 ### Follow-ups
@@ -200,8 +202,10 @@ From the [threat model](hook-runs-only-trusted-code.decisions.md).
   (the `go1.99.9` case).
 - SR-4: Each listed file is opened without following a link or waiting on a
   pipe, refused unless its size is the listed one, read once, hashed, and
-  those same bytes written to the copy. The copy is built beside its place and
-  renamed, hashed again before each run, rebuilt once when it fails, then
+  those same bytes written to the copy, which holds nothing else. The copy is
+  built beside its place and renamed. Before each run it is hashed again, and
+  an entry that is not listed fails it too; it is rebuilt once when it fails,
+  then
   replaced by a fresh temporary one, which is removed at exit. Test: unit
   (pipe, link, wrong size, missing file, changed byte, damaged copy,
   `CLAUDE_PLUGIN_DATA` inside the repository); acceptance (a planted
