@@ -85,7 +85,9 @@ takes the small follow-ups F2-1 and VER-1
   interpreter.
 - AC-10: The launcher takes its own tools only from a fixed list of system
   folders, never from `PATH`; a missing tool exits 2 and says which. It passes
-  the user's `PATH` on to the engine unchanged.
+  the user's `PATH` on to the engine unchanged. `MILLENNIUM_CODE_QC` must be
+  the absolute path of an executable regular file; anything else exits 2 and
+  says so, and is never looked up on `PATH`.
 
 ### mypy ([U-3](hook-runs-only-trusted-code.decisions.md))
 
@@ -228,7 +230,8 @@ From the [threat model](hook-runs-only-trusted-code.decisions.md).
   unit with real go (marker programs for `CC` and `GOCACHEPROG` are named and
   do not run; the same names in the environment pass).
 - SR-9: The launcher's folders are `/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`,
-  `/usr/local/bin`, `/run/current-system/sw/bin` and `/mingw64/bin`. Test:
+  `/usr/local/bin`, `/run/current-system/sw/bin`, `/mingw64/bin` and
+  `/clangarm64/bin` (Git for Windows on arm64). Test:
   `scripts/test-launcher.sh` (planted `sha256sum`, `uname` and `curl` do not
   run; the engine sees the original `PATH`).
 - SR-10: The list script pins npm's public keys, fails on a missing or wrong
