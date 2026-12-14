@@ -1,0 +1,238 @@
+# Hooks run only trusted code
+
+## Goal
+
+Hooks run the engine outside Claude Code's sandbox, with the user's rights.
+The engine then starts programs, and some of them are files an agent, or a
+dependency's install script, could have written
+([E-1](hook-runs-only-trusted-code.decisions.md)). Such a file escapes the
+sandbox, and a planted checker can also report a pass it did not earn.
+
+After this change, a hook starts no program, and loads no code, that comes
+from a place agents write: the repository and its worktrees
+([U-1](hook-runs-only-trusted-code.decisions.md)). Nor does it write a file at
+a place an agent's file names. The change closes T34, the two `PATH` findings
+made while researching it (PATH-1, PATH-2), mypy's plugins and TM-P2, and
+takes the small follow-ups F2-1 and VER-1
+([U-2](hook-runs-only-trusted-code.decisions.md)).
+
+## Terms
+
+- **Trusted tools**: every program the engine starts to read or check code in
+  any tier: `git`, `go vet`, `go env`, `gofmt`, `node`, the Python of the
+  analyzer helper, `bash`, `shellcheck`, and what those start through `PATH`.
+- **Project tools**: programs that run the project's own code by purpose: the
+  test suites, mypy and `npm`. They run in the full tier only. `go test` runs
+  the trusted `go` with the user's `PATH`.
+- **Agent-writable folders**: the folder the session started in, the
+  repository's working tree, its main checkout and every other worktree,
+  reached by name or through any link.
+
+## Acceptance criteria
+
+### TypeScript (T34)
+
+- AC-1: The engine runs a project's TypeScript (the analyzer's compiler API,
+  `tsc --noEmit`, `tsc --showConfig`), in every tier, only when every file it
+  runs or reads from the package is byte for byte that of a listed release.
+  A changed, missing, linked or special file among them blocks with a finding
+  that names the package folder, the version it claims (quoted and shortened)
+  and the fix (`npm ci`). Other files in the package are ignored, since
+  nothing reads them. None of the package's code runs.
+- AC-2: What runs is the engine's own copy of exactly those files, in the
+  first usable of `CLAUDE_PLUGIN_DATA`, the user cache directory and a fresh
+  owner-only temporary folder, never in an agent-writable folder. The copy is
+  checked before each run. The compiler loads no module but its own files and
+  Node's built-in ones, whatever the environment says.
+- AC-3: The list holds every stable TypeScript release from 4.0 to 6.0. A
+  version not on it (a pre-release, a patched compiler, a release newer than
+  the engine) blocks with a finding that says so and names the newest listed
+  version. TypeScript 7 keeps its own message. The version is read from
+  `package.json` as data; no package is loaded to find it.
+- AC-4: For a project with a listed release, findings are the same as before
+  this change: type errors, `tsconfig-weakened`, imports, function limits. An
+  error in a compiler library file is reported under the project's
+  `node_modules/typescript` path, as before.
+- AC-5: The list is data, made by a script in `scripts/` that takes each
+  release from the npm registry and checks its integrity hash and registry
+  signature. It accepts npm's expired signing key only for releases published
+  before its expiry. `docs/releasing.md` says when and how to run it.
+- AC-6 (T-4, T-5): `tsc`, run by the engine, writes no file at a place
+  `tsconfig.json` names and trusts no build-info file from the repository. A
+  `tsBuildInfoFile` or `generateTrace` path outside the repository is not
+  created, and a forged build-info file does not hide a type error
+  ([E-7](hook-runs-only-trusted-code.decisions.md)).
+
+### Programs on `PATH` (PATH-1, PATH-2)
+
+- AC-7: The engine uses a trusted tool only when neither its `PATH` folder
+  nor any link on the way to the file is in an agent-writable folder. It
+  ignores relative and empty entries, and gives trusted tools a `PATH` of the
+  remaining folders. This holds for the first git call, and when the event's
+  `cwd` is outside the repository. With the repository's `.venv/bin` first on
+  `PATH`, holding a planted `git`, a planted `go1.99.9` that `go.mod` asks for
+  and a virtualenv whose `.pth` file runs code, none of them runs in the
+  guard, the Stop hook or `gate --tier fast`, and the checks run with the next
+  tool on `PATH`.
+- AC-8: When the only copy of a trusted tool is in an agent-writable folder,
+  the gate blocks with `tool-missing`, and the message says where the ignored
+  copy is and why it is not used. For `git`, every hook blocks with the same
+  explanation. For Python, the message says to install 3.10 or newer outside
+  the repository.
+- AC-9: Project tools are found on and given the user's `PATH`: a full-tier
+  run in an active repository virtualenv still runs the Python suite with that
+  interpreter.
+- AC-10: The launcher takes its own tools only from a fixed list of system
+  folders, never from `PATH`; a missing tool exits 2 and says which. It passes
+  the user's `PATH` on to the engine unchanged.
+
+### mypy ([U-3](hook-runs-only-trusted-code.decisions.md))
+
+- AC-11: With `"typeCheck": "mypy"`, mypy runs in the full tier only. The
+  fast tier's report says that mypy was not run and that the full gate runs
+  it, so a pass there is never read as type-checked. A missing mypy is
+  reported in the full tier only.
+
+### Go settings that choose programs (TM-P2)
+
+- AC-12: Before `go vet` or `go test` runs, the engine blocks when the GOENV
+  file (`go env -w`) sets `GOROOT`, `CC`, `CXX`, `AR`, `FC`, `GCCGO`,
+  `PKG_CONFIG`, `GOCACHEPROG`, `GOAUTH`, a `CGO_*FLAGS` or a
+  `CGO_*FLAGS_ALLOW` to something other than its default. The finding names
+  each variable and gives the `go env -u` line. Finding this out starts none
+  of those programs. The same variable set in the user's environment is the
+  user's and passes.
+
+### Follow-ups
+
+- AC-13 (F2-1): `gitrepo`'s reads of a worktree record and of a working-tree
+  file never wait on a named pipe swapped in after the file was inspected;
+  they refuse it at once. A worktree record's `gitdir` that is a link is now
+  refused too, which the changelog says.
+- AC-14 (VER-1): `scripts/verify.sh` and `scripts/release-build.sh` refuse to
+  start on anything but Linux or macOS, exit non-zero and say to run them in
+  WSL. `docs/releasing.md` says the same.
+
+### Documentation
+
+- AC-15: `docs/checks.md`, `docs/hooks.md`, `docs/configuration.md`,
+  `docs/design.md` and `CHANGELOG.md` describe the rules above, what they do
+  not cover, and the breaking changes: tools found only in `.venv` or
+  `node_modules/.bin`, patched compilers, no reuse of the project's
+  build-info file, mypy in the full tier.
+
+## Non-goals
+
+- TM2-7, TM2-11, TM-Q3, P1-3 and TM-Q7: their own change.
+- Approving an unlisted or patched TypeScript through the config.
+- TypeScript 7 support.
+- What Claude Code itself starts from `PATH`.
+- Version-manager shims that obey repository files (asdf's `path:` versions):
+  documented as a limit (proposed, U-6).
+- Confining project tools in the full tier, which agents run in their sandbox.
+
+## Constraints
+
+- Go standard library only; helpers use only Node's and Python's.
+- A Stop hook with TypeScript changes takes at most 300 ms longer than
+  before on a Linux file system, and the guard (`PreToolUse`) at most 20 ms
+  longer. On drvfs, hashing a release costs about 0.3 s more.
+- The list adds at most 1 MiB to the engine.
+
+## Runtime
+
+- Claude Code hooks: outside the sandbox, the harness's environment and cwd,
+  `/bin/sh` launcher started by bash. Linux, macOS, WSL2 (drvfs included),
+  native Windows through Git Bash, where there is no sandbox.
+- `CLAUDE_PROJECT_DIR` is the folder the session started in; the event's
+  `cwd` follows the agent and can be outside the repository. Agents' shells
+  and pi may not set the variable.
+- Agents' shells: inside the sandbox, home read-only, `TMPDIR` writable.
+- pi: no sandbox; same-user agents can write anything the user can.
+- `npm run`, `npx` and active virtualenvs put repository folders first on
+  `PATH`, which can also hold relative and empty entries. Tool folders that
+  are git checkouts of their own (nvm, pyenv, Homebrew) stay usable.
+- Node 22 and 24. Node 22 and later keep a compile cache in the temporary
+  directory; Claude Code's sandbox switches it off, so a test run there does
+  not see it.
+- TypeScript 4.0 to 6.0 from npm, pnpm (linked `node_modules`) or yarn's
+  `node_modules` layout. TypeScript 4.0 does not know `--generateTrace`.
+- Python 3.10 or newer; Debian's ships its own `sitecustomize`, which hides a
+  planted one in tests. Go 1.23 or newer; git 2.31 or newer.
+- macOS before 15 has `shasum` but no system `sha256sum`; NixOS keeps system
+  tools in `/run/current-system/sw/bin`, Git Bash in `/mingw64/bin` too.
+
+## Risk
+
+Tier: standard ([U-4](hook-runs-only-trusted-code.decisions.md)). It runs on repositories with untrusted content, and
+the failure is code execution with the user's rights. Applies: input,
+permissions, hot paths (every tool call and every stop).
+
+## Approach
+
+See [E-2 and the options](hook-runs-only-trusted-code.decisions.md). The
+analyzer needs TypeScript 6 or older, and 6.0.3 (2026-04-16) is the last such
+release, so the set of genuine compilers is nearly closed. The engine embeds
+their hashes, verifies the project's copy, and runs its own copy. Tools are
+found through one resolver that knows the agent-writable folders.
+
+## Security requirements
+
+From the [threat model](hook-runs-only-trusted-code.decisions.md).
+
+- SR-1: Before the first git call, the engine computes the agent-writable
+  folders without running a program, from the event's `cwd`, its own working
+  directory and `CLAUDE_PROJECT_DIR`: for each, the nearest folder with a
+  `.git` entry, its main checkout and its linked worktrees;
+  `CLAUDE_PROJECT_DIR` itself always counts. Reads are bounded and never wait
+  on a pipe; an unreadable worktree record is skipped here, and the guard's
+  existing check still blocks writes. Once git answers, its root and main
+  checkout are added before any other tool is looked up. Test: unit (main
+  checkout, `.claude/worktrees/x`, a linked worktree elsewhere, a repointed
+  `.git` file); acceptance (a planted `git`, `cwd` outside the repository).
+- SR-2: A tool is refused when any name on the way to it lies in an
+  agent-writable folder: the `PATH` folder as written, every link step and the
+  file's own links. Folders are compared by identity. Test: unit (links out
+  of, into and through the repository, a linked file, `.` and empty entries,
+  letter case, another git checkout accepted).
+- SR-3: Trusted tools are started by absolute path with the filtered `PATH`;
+  on Windows also `NoDefaultCurrentDirectoryInExePath=1`. Test: acceptance
+  (the `go1.99.9` case).
+- SR-4: Each listed file is opened without following a link or waiting on a
+  pipe, refused unless its size is the listed one, read once, hashed, and
+  those same bytes written to the copy. The copy is built beside its place and
+  renamed, hashed again before each run, rebuilt once when it fails, then
+  replaced by a fresh temporary one, which is removed at exit. Test: unit
+  (pipe, link, wrong size, missing file, changed byte, damaged copy,
+  `CLAUDE_PLUGIN_DATA` inside the repository); acceptance (a planted
+  `lib/node_modules/@microsoft/typescript-etw` does not run).
+- SR-5: Every `node` the engine starts for the helper or `tsc` runs without
+  `NODE_OPTIONS`, `NODE_PATH`, `NODE_ENV` and `TS_ETW_MODULE_PATH`, and with
+  `NODE_DISABLE_COMPILE_CACHE=1`. A plain `--max-old-space-size=<n>` from
+  `NODE_OPTIONS` is passed as an argument. Test: unit (the child's
+  environment); acceptance (a `--require` marker is not created).
+- SR-6: `tsc` gets `--incremental --tsBuildInfoFile <private file>`, plus
+  `--generateTrace null` on versions that know it. Test: acceptance, on the
+  oldest and the newest listed release (AC-6).
+- SR-7: The Python helper runs with `-I -S`. Test: unit (arguments);
+  acceptance (a `.pth` file in a virtualenv outside the repository does not
+  run).
+- SR-8: The Go settings check starts no program but `go`: each call sets
+  `GOTOOLCHAIN=local` and empties the names it asks for; a second call with
+  `GOENV=off` gives the defaults, and a difference comes from the file. It
+  asks for `PKG_CONFIG` and `CGO_*FLAGS` only once the others are clean. Test:
+  unit with real go (marker programs for `CC` and `GOCACHEPROG` are named and
+  do not run; the same names in the environment pass).
+- SR-9: The launcher's folders are `/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`,
+  `/usr/local/bin`, `/run/current-system/sw/bin` and `/mingw64/bin`. Test:
+  `scripts/test-launcher.sh` (planted `sha256sum`, `uname` and `curl` do not
+  run; the engine sees the original `PATH`).
+- SR-10: The list script pins npm's public keys, fails on a missing or wrong
+  signature or integrity hash, reads archives in memory and runs nothing from
+  them. Test: offline fixtures (wrong hash, wrong signature, unknown key,
+  expired key with a later publish date).
+
+## Re-checks
+
+- Any change -> `bash scripts/verify.sh`.
+- Changed workflow or release script -> the CI run on the pull request.
