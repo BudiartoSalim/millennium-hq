@@ -1,18 +1,26 @@
-// AC-16 (L-2), SR-33: the TypeScript helper loads `typescript` only from a
+// AC-16 (L-2), SR-33: the TypeScript helper takes `typescript` only from a
 // node_modules folder inside the repository. A planted `typescript` package
 // that records being loaded (it writes a marker file) shows from outside
-// which one, if any, the engine ran. Observed through
+// whether the engine ran it. Observed through
 // `millennium-code-qc gate --tier fast` on a changed TypeScript file.
+//
+// AC-1 of docs/specs/hook-runs-only-trusted-code.md supersedes one part of
+// AC-16: a package inside the repository runs only when it is a genuine
+// release. So the tests that need the inside one to count install a genuine
+// package (MILLENNIUM_TYPESCRIPT, see README.md) and see it used because the
+// gate can check the file at all.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as c from './lib/common.mjs';
+import * as tr from './lib/trusted.mjs';
 
 const CONFIG = { version: 1, languages: ['typescript'] };
 const FILES = {
+  '.gitignore': 'node_modules\n',
   'package.json': JSON.stringify({ name: 'fixture', version: '1.0.0', private: true }) + '\n',
-  'tsconfig.json': JSON.stringify({ compilerOptions: { strict: true, noEmit: true } }) + '\n',
+  'tsconfig.json': JSON.stringify({ compilerOptions: { strict: true, noEmit: true, types: [] } }) + '\n',
   'src/a.ts': 'export function a(): number {\n  return 1;\n}\n',
 };
 
@@ -71,22 +79,33 @@ test('AC-16 SR-33: a typescript on NODE_PATH is never loaded', () => {
   assertFailsClosed(r, s);
 });
 
-test('AC-16 SR-33: a node_modules inside the repository that links elsewhere counts as inside and is loaded', () => {
+// The gate passes on the clean change and finds the type error of a wrong
+// one, so the compiler inside the repository was found and used.
+function assertChecksTypes(s) {
+  const clean = gateFast(s);
+  assert.equal(clean.status, 0, `the typescript inside the repository was not used:\n${clean.stderr}`);
+  fs.appendFileSync(path.join(s.repo, 'src/a.ts'), '\nexport const wrong: string = 3;\n');
+  const wrong = gateFast(s);
+  assert.equal(wrong.status, 2, wrong.stderr);
+  assert.match(wrong.stderr, /\[build\/type-error\] src\/a\.ts:\d+: TS2322/);
+}
+
+test('AC-16 SR-33 (trusted AC-1): a node_modules inside the repository that links elsewhere counts as inside, and one above is never loaded', (t) => {
   const s = setup();
   const store = path.join(c.mkTemp('acc-store-'), 'node_modules');
-  const marker = plantTypescript(store);
+  t.after(() => fs.rmSync(store, { recursive: true, force: true }));
+  tr.installGenuine(s.repo, tr.NEWEST, path.join(store, 'typescript'));
   fs.symlinkSync(store, path.join(s.repo, 'node_modules'));
   const above = plantTypescript(path.join(s.parent, 'node_modules'));
-  gateFast(s);
-  assert.equal(fs.existsSync(marker), true, 'the typescript in the repository\'s linked node_modules was not loaded');
+  assertChecksTypes(s);
   assert.equal(fs.existsSync(above), false, 'the typescript above the repository was loaded');
 });
 
-test('AC-16 SR-33: a typescript inside the repository wins over one above it', () => {
+test('AC-16 SR-33 (trusted AC-1): a typescript inside the repository is used and one above it is never loaded', (t) => {
   const s = setup();
-  const inside = plantTypescript(path.join(s.repo, 'node_modules'));
+  t.after(() => fs.rmSync(s.repo, { recursive: true, force: true }));
+  tr.installGenuine(s.repo);
   const above = plantTypescript(path.join(s.parent, 'node_modules'));
-  gateFast(s);
+  assertChecksTypes(s);
   assert.equal(fs.existsSync(above), false, 'the typescript above the repository was loaded');
-  assert.equal(fs.existsSync(inside), true, 'the repository\'s own typescript was not loaded');
 });
