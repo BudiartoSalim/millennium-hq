@@ -188,7 +188,11 @@ From the [threat model](hook-runs-only-trusted-code.decisions.md).
   folders without running a program, from the event's `cwd`, its own working
   directory and `CLAUDE_PROJECT_DIR`: for each, the nearest folder with a
   `.git` entry, its main checkout and its linked worktrees;
-  `CLAUDE_PROJECT_DIR` itself always counts. Reads are bounded and never wait
+  `CLAUDE_PROJECT_DIR` itself always counts. The root of a file system never
+  does, since it would leave no tool to trust: a session started there is a
+  documented limit. Where no folder at or above `cwd` has a `.git` entry and
+  no git can be trusted, the hook passes, as outside any repository. Reads are
+  bounded and never wait
   on a pipe; an unreadable worktree record is skipped here, and the guard's
   existing check still blocks writes. Once git answers, its root and main
   checkout are added before any other tool is looked up. Test: unit (main
