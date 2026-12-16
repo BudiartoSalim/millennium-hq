@@ -11,7 +11,8 @@ Spec: [hook-runs-only-trusted-code.md](hook-runs-only-trusted-code.md).
 | U-3 | mypy runs in the full tier only, and the fast tier's report says it was not run (2026-12-14). |
 | U-4 | Tier `standard` (2026-12-14). The spec, SR-1 to SR-10, the Runtime additions and the work plan were presented with it, and the user raised no change. |
 | U-5 | A Python found only in the repository's `.venv` blocks (T-12, 2026-12-14). |
-| U-6 | Open: asdf `path:` shims (T-15) documented as a limit, with a follow-up (proposed by the lead; the user asked what asdf is). |
+| U-6 | asdf shims that obey repository files (T-15) are a documented limit, with a backlog follow-up (2026-12-16). |
+| U-7 | Go's toolchain switch (T-16): the engine picks the toolchain with the trusted go, with agent-writable folders off `PATH` and checksum checks on, then runs go vet and go test from it with switching off ("pick, then pin", 2026-12-16). Rejected: always `GOTOOLCHAIN=local` (breaks projects that rely on switching), and leaving it to another change. |
 
 ## Evidence
 
@@ -75,6 +76,7 @@ Spec: [hook-runs-only-trusted-code.md](hook-runs-only-trusted-code.md).
 | T-12, T-14 | false blocks; private paths in findings | introduced | medium, low | AC-1, AC-4, AC-8, AC-11 |
 | T-13 | a wrong hash enters the list | introduced | medium | SR-10 |
 | T-15 | asdf shims obey repository files | pre-existing | high where used | documented limit (U-6) |
+| T-16 | Go's toolchain switch runs a `go1.X` from the user's `PATH` in `go test`, or downloads one with checksums off as a GOENV file says (found by P3, 2026-12-16) | pre-existing | high | AC-16, SR-11 |
 
 Found, pre-existing and outside the goal, to defer: `tsc` and cgo quote files
 that links or includes reach outside the repository; a pipe named in

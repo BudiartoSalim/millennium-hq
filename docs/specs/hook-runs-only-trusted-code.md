@@ -107,6 +107,14 @@ takes the small follow-ups F2-1 and VER-1
   folder that does not exist. Finding this out starts none of those programs. The same variable set in the user's environment is the
   user's and passes.
 
+- AC-16 (T-16, [U-7](hook-runs-only-trusted-code.decisions.md)): When `go.mod` or the
+  user's `GOTOOLCHAIN` asks for another Go toolchain, no `go1.X` from an
+  agent-writable folder runs, in any tier, `go test` included, and none is
+  downloaded without its checksum verified, whatever the GOENV file says.
+  A project that relies on switching to a genuine toolchain still works.
+  A chosen toolchain that lies in an agent-writable folder blocks with a
+  finding that says where it is.
+
 ### Follow-ups
 
 - AC-13 (F2-1): `gitrepo`'s reads of a worktree record and of a working-tree
@@ -132,7 +140,7 @@ takes the small follow-ups F2-1 and VER-1
 - TypeScript 7 support.
 - What Claude Code itself starts from `PATH`.
 - Version-manager shims that obey repository files (asdf's `path:` versions):
-  documented as a limit (proposed, U-6).
+  documented as a limit (U-6).
 - Confining project tools in the full tier, which agents run in their sandbox.
 
 ## Constraints
@@ -242,6 +250,15 @@ From the [threat model](hook-runs-only-trusted-code.decisions.md).
   signature or integrity hash, reads archives in memory and runs nothing from
   them. Test: offline fixtures (wrong hash, wrong signature, unknown key,
   expired key with a later publish date).
+
+- SR-11: Pick, then pin. The first `go` call of a run picks the toolchain:
+  the trusted `go`, the filtered `PATH`, the user's `GOTOOLCHAIN`, and
+  checksum verification forced on for the download. Every later `go` call,
+  `go vet` and `go test` included, runs that toolchain's `go` by absolute
+  path, checked like a trusted tool, with `GOTOOLCHAIN=local`. Test: unit
+  and acceptance (a planted `go1.X` first on the user's `PATH` does not
+  run in `go test`; a GOENV file with checksums off does not lead to an
+  unverified download). Details from the threat-model pass.
 
 ## Re-checks
 
