@@ -74,16 +74,17 @@ func TestOpenIsBounded(t *testing.T) {
 	dir := newRepo(t)
 	gitT(t, dir, "commit", "-q", "--allow-empty", "-m", "one")
 	repo := open(t, dir)
+	in := gitCall{tools: repo.tools, dir: dir}
 	lower(t, &maxLineOutput, 2)
 	_, err := repo.Changes(t.Context(), "")
 	assertRefusedOutput(t, err, "rev-parse --verify --quiet HEAD^{commit}", 2)
-	assertRefusedOutput(t, gitSupport(t.Context(), dir), "version", 2)
+	assertRefusedOutput(t, gitSupport(t.Context(), in), "version", 2)
 	if _, err := Open(t.Context(), dir); err == nil {
 		t.Fatal("Open succeeded with every rev-parse refused")
 	}
 	for name, locate := range map[string]func() error{
-		"git 2.31 or later": func() error { _, err := locateAbsolute(t.Context(), dir); return err },
-		"an older git":      func() error { _, err := locateFromTop(t.Context(), dir); return err },
+		"git 2.31 or later": func() error { _, err := locateAbsolute(t.Context(), in); return err },
+		"an older git":      func() error { _, err := locateFromTop(t.Context(), in); return err },
 	} {
 		if err := locate(); err == nil || !strings.Contains(err.Error(), "printed more than 2 bytes") {
 			t.Fatalf("%s: err = %v; want rev-parse refused", name, err)

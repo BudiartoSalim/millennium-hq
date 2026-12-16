@@ -1,7 +1,9 @@
 // Package testrunner runs test suites and reads their line coverage: go test
 // with a coverage profile, an embedded Python helper around unittest, and a
 // component's own command writing an lcov report. Commands run without a
-// shell and with a time limit.
+// shell and with a time limit. They run the project's own code, so they are
+// found on and given the user's PATH, an active virtualenv's included; only
+// the go that runs go test is a trusted tool (see toolpath).
 package testrunner
 
 import (
@@ -25,6 +27,7 @@ import (
 	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/goanalyzer"
 	"millennium-code-qc/internal/infrastructure/strictfile"
+	"millennium-code-qc/internal/infrastructure/toolpath"
 )
 
 //go:embed scripts/run_tests.py
@@ -39,18 +42,20 @@ const maxReportBytes = 256 << 20
 
 // Runner runs the suites of the repository at root.
 type Runner struct {
-	root   string
-	python []string
+	root    string
+	python  []string
+	trusted *toolpath.Tools
 	// reportBases are where a run's report directory may go, most private
 	// first (see WithReportBases).
 	reportBases []string
 }
 
-// New returns a runner; python is the interpreter command, nil when none was
-// found. Its runs write their reports under the temporary directory until
+// New returns a runner; python is the command of the project's interpreter
+// (see toolpath.ProjectPython), nil when none was found, and trusted finds
+// go. Its runs write their reports under the temporary directory until
 // WithReportBases names better places.
-func New(root string, python []string) *Runner {
-	return &Runner{root: root, python: python, reportBases: []string{os.TempDir()}}
+func New(root string, python []string, trusted *toolpath.Tools) *Runner {
+	return &Runner{root: root, python: python, trusted: trusted, reportBases: []string{os.TempDir()}}
 }
 
 // WithReportBases sets where the runs write their coverage profiles and
@@ -84,9 +89,13 @@ func (r *Runner) GoTest(ctx context.Context, dir string) (port.TestResult, error
 
 // goTest runs go test with its coverage profile written to profile.
 func (r *Runner) goTest(ctx context.Context, dir, profile string) (port.TestResult, error) {
+	goCommand, err := r.trusted.Find("go")
+	if err != nil {
+		return port.TestResult{}, fmt.Errorf("run go test: %w", err)
+	}
 	args := append([]string{"test", "-mod=readonly"}, goTestOutputFlags...)
 	args = append(args, "-count=1", "-covermode=set", "-coverpkg=./...", "-coverprofile="+profile, "./...")
-	out, code, err := r.exec(ctx, dir, "go", args...)
+	out, code, err := r.exec(ctx, dir, goCommand, args...)
 	if err != nil {
 		return port.TestResult{}, err
 	}

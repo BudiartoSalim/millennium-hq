@@ -2,11 +2,25 @@ package domain
 
 import "strings"
 
+// ToolKind says whose code a tool runs, which decides where it may come
+// from.
+type ToolKind int
+
+const (
+	// TrustedTool reads or checks code. Hooks run it outside the agent's
+	// sandbox, so it must come from a place agents do not write.
+	TrustedTool ToolKind = iota
+	// ProjectTool runs the project's own code by purpose, so it is the
+	// user's, one installed in the repository included.
+	ProjectTool
+)
+
 // ToolRequirement is an executable that the configured checks cannot run
 // without. Names lists the names it may be installed under, in preference
 // order; any one of them satisfies the requirement.
 type ToolRequirement struct {
 	Names  []string
+	Kind   ToolKind
 	Reason string
 }
 
@@ -27,7 +41,7 @@ func RequiredTools(cfg Config) []ToolRequirement {
 		tools = append(tools, toolsFor(lang)...)
 	}
 	if cfg.PythonTypeCheck == PythonTypeCheckMypy {
-		tools = append(tools, ToolRequirement{Names: []string{"mypy"}, Reason: `python.typeCheck is "mypy"`})
+		tools = append(tools, ToolRequirement{Names: []string{"mypy"}, Kind: ProjectTool, Reason: `python.typeCheck is "mypy"`})
 	}
 	if cfg.Has(LanguageShell) && cfg.ShellLint == ShellLintShellcheck {
 		tools = append(tools, ToolRequirement{Names: []string{"shellcheck"}, Reason: `shell.lint is "shellcheck" (the default)`})

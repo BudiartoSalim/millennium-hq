@@ -71,7 +71,7 @@ func TestWalkFollowsAJunction(t *testing.T) {
 		t.Fatal(err)
 	}
 	junction(t, root, ".pi", "conf")
-	if kind, err := lstatKind(filepath.Join(root, ".pi")); kind != entryLink || err != nil {
+	if kind, err := newOSFiles().kind(filepath.Join(root, ".pi")); kind != entryLink || err != nil {
 		t.Fatalf("the junction's kind = %v, %v; want a link", kind, err)
 	}
 	resolver := NewResolver()

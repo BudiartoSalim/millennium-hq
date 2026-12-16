@@ -1,8 +1,9 @@
 // Package helperanalyzer runs the TypeScript and Python analyzers. Each is a
-// small script embedded in the engine, run with the project's own runtime
-// (node with the project's typescript package; python3 with only its
-// standard library). One process serves a whole run over a line-delimited
-// JSON protocol, and its answers are validated like any untrusted input.
+// small script embedded in the engine, run with a trusted node or Python,
+// never one from the repository (see toolpath): node with the project's
+// typescript package, Python with only its standard library. One process
+// serves a whole run over a line-delimited JSON protocol, and its answers
+// are validated like any untrusted input.
 package helperanalyzer
 
 import (
@@ -20,6 +21,7 @@ import (
 
 	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/boundedio"
+	"millennium-code-qc/internal/infrastructure/toolpath"
 )
 
 //go:embed scripts/analyze.js
@@ -38,36 +40,35 @@ const maxResponseBytes = 16 << 20
 // Analyzer is a lazily started helper process.
 type Analyzer struct {
 	language string
-	argv     []string
-	proc     *process
-	failure  error
+	// command makes the helper's command, or says why it cannot run.
+	command func() (*exec.Cmd, error)
+	proc    *process
+	failure error
 }
 
 // TypeScript returns the TypeScript analyzer for the repository at root, run
-// with the node executable at nodePath. An empty nodePath means node was not
-// found; every analysis then fails with that reason.
-func TypeScript(root, nodePath string) *Analyzer {
-	a := &Analyzer{language: "typescript"}
-	if nodePath == "" {
-		a.failure = errors.New("node was not found on PATH, so TypeScript cannot be analysed")
-		return a
-	}
-	a.argv = []string{nodePath, "-e", typeScriptScript, "--", root}
-	return a
+// with the node of tools. Without one, every analysis fails with the reason.
+func TypeScript(root string, tools *toolpath.Tools) *Analyzer {
+	return &Analyzer{language: "typescript", command: func() (*exec.Cmd, error) {
+		return tools.Command(context.Background(), os.TempDir(), "node", "-e", typeScriptScript, "--", root)
+	}}
 }
 
 // Python returns the Python analyzer for the repository at root, run with
-// the given interpreter command, for example ["python3"] or ["py", "-3"].
-// -I isolates the interpreter from the repository's own modules and the
-// PYTHON* environment, so a planted json.py cannot run.
-func Python(root string, python []string) *Analyzer {
-	a := &Analyzer{language: "python"}
-	if len(python) == 0 {
-		a.failure = errors.New("python3, python or py was not found on PATH, so Python cannot be analysed")
-		return a
-	}
-	a.argv = append(append([]string{}, python...), "-I", "-c", pythonScript, root)
-	return a
+// the Python of tools. -I isolates the interpreter from the repository's own
+// modules and the PYTHON* environment, so a planted json.py cannot run. -S
+// skips site-packages, where a virtualenv's `.pth` file, or the
+// sitecustomize.py of an editable install, which lies in the repository,
+// would run before the script; -I alone does not.
+func Python(root string, tools *toolpath.Tools) *Analyzer {
+	return &Analyzer{language: "python", command: func() (*exec.Cmd, error) {
+		python, err := tools.Python()
+		if err != nil {
+			return nil, err
+		}
+		args := append(python[1:], "-I", "-S", "-c", pythonScript, root)
+		return tools.Command(context.Background(), os.TempDir(), python[0], args...)
+	}}
 }
 
 // depth is what a request asks the helper to establish.
@@ -98,7 +99,7 @@ func (a *Analyzer) analyze(ctx context.Context, path string, content []byte, d d
 		return domain.FileFacts{}, a.failure
 	}
 	if a.proc == nil {
-		proc, err := start(a.argv)
+		proc, err := a.start()
 		if err != nil {
 			a.failure = fmt.Errorf("start the %s analyzer: %w", a.language, err)
 			return domain.FileFacts{}, a.failure
@@ -146,10 +147,13 @@ type readResult struct {
 // into error messages, so its head is enough and the helper writes on.
 const helperStderrLimit = 8 << 10
 
-func start(argv []string) (*process, error) {
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir = os.TempDir()
-	cmd.Env = helperEnv()
+// start starts the helper, which runs until it is stopped.
+func (a *Analyzer) start() (*process, error) {
+	cmd, err := a.command()
+	if err != nil {
+		return nil, err
+	}
+	cmd.Env = helperEnv(cmd.Env)
 	stderr := boundedio.New(helperStderrLimit, boundedio.KeepHead)
 	cmd.Stderr = stderr
 	stdin, err := cmd.StdinPipe()
@@ -168,10 +172,11 @@ func start(argv []string) (*process, error) {
 	return p, nil
 }
 
-// helperEnv drops variables that would make node or python load extra code.
-func helperEnv() []string {
+// helperEnv is environ without the variables that would make node or python
+// load extra code.
+func helperEnv(environ []string) []string {
 	var env []string
-	for _, kv := range os.Environ() {
+	for _, kv := range environ {
 		name, _, _ := strings.Cut(kv, "=")
 		if name == "NODE_OPTIONS" || name == "NODE_PATH" || strings.HasPrefix(name, "PYTHON") {
 			continue

@@ -1,5 +1,7 @@
 // Package buildtools runs each language's own formatter, compiler and type
 // checker, and turns their output into issues on repository-relative files.
+// go, gofmt and node are trusted tools, never one from the repository (see
+// toolpath); mypy and npm run the project's own code and are the user's.
 // A tool that fails without output it can read is an error, never a pass.
 package buildtools
 
@@ -19,6 +21,7 @@ import (
 
 	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/goenv"
+	"millennium-code-qc/internal/infrastructure/toolpath"
 )
 
 var (
@@ -33,27 +36,43 @@ var (
 
 // Tools runs the build tools of the repository at root.
 type Tools struct {
-	root string
-	node string
+	root    string
+	trusted *toolpath.Tools
 }
 
-// New returns the tools for the repository at root; node is the node
-// executable, "" when it was not found.
-func New(root, node string) *Tools { return &Tools{root: root, node: node} }
+// New returns the tools for the repository at root; trusted finds the
+// trusted ones.
+func New(root string, trusted *toolpath.Tools) *Tools { return &Tools{root: root, trusted: trusted} }
 
 type output struct {
 	stdout, stderr string
 	exitCode       int
 }
 
-// run runs a tool from dir with the engine's environment, unchanged (a nil
-// cmd.Env is the process's own): the engine never sets, overrides or
-// appends a variable, so what the user set, a Go variable included,
-// reaches the tool as set. Options the engine needs go on the command line.
-func (t *Tools) run(ctx context.Context, dir string, name string, args ...string) (output, error) {
-	var stdout, stderr bytes.Buffer
+// runTrusted runs the trusted tool name from dir, with the PATH of one (see
+// toolpath.Tools.Command) and every other variable, the Go ones included,
+// as the user set it. Options the engine needs go on the command line.
+func (t *Tools) runTrusted(ctx context.Context, dir, name string, args ...string) (output, error) {
+	cmd, err := t.trusted.Command(ctx, t.abs(dir), name, args...)
+	if err != nil {
+		return output{}, err
+	}
+	return run(cmd)
+}
+
+// runProject runs a project tool from dir, found on the user's PATH, with
+// the engine's environment, unchanged (a nil cmd.Env is the process's own):
+// the engine never sets, overrides or appends a variable.
+func (t *Tools) runProject(ctx context.Context, dir, name string, args ...string) (output, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = t.abs(dir)
+	return run(cmd)
+}
+
+// run runs cmd; an exit status other than 0 is part of the output, not an
+// error.
+func run(cmd *exec.Cmd) (output, error) {
+	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
 	out := output{stdout: stdout.String(), stderr: stderr.String()}
@@ -71,7 +90,7 @@ func (t *Tools) Gofmt(ctx context.Context, files []string) ([]string, error) {
 	for _, f := range files {
 		args = append(args, t.abs(f))
 	}
-	out, err := t.run(ctx, "", "gofmt", args...)
+	out, err := t.runTrusted(ctx, "", "gofmt", args...)
 	if err != nil || out.exitCode != 0 {
 		return nil, toolFailure("gofmt", out, err)
 	}
@@ -100,9 +119,9 @@ const fixUndefined = "flag provided but not defined: -fix\n"
 // GoVet runs go vet on the module in dir. Compile errors come back the same
 // way and are issues too.
 func (t *Tools) GoVet(ctx context.Context, dir string) ([]domain.LintIssue, error) {
-	out, err := t.run(ctx, dir, "go", goVetArgs...)
+	out, err := t.runTrusted(ctx, dir, "go", goVetArgs...)
 	if err == nil && out.exitCode != 0 && strings.HasPrefix(out.stderr, fixUndefined) {
-		out, err = t.run(ctx, dir, "go", slices.DeleteFunc(slices.Clone(goVetArgs), func(arg string) bool { return arg == "-fix=false" })...)
+		out, err = t.runTrusted(ctx, dir, "go", slices.DeleteFunc(slices.Clone(goVetArgs), func(arg string) bool { return arg == "-fix=false" })...)
 	}
 	if err != nil {
 		return nil, toolFailure("go vet", out, err)
@@ -122,7 +141,7 @@ func (t *Tools) TypeCheck(ctx context.Context, dir string) ([]domain.LintIssue, 
 	if err != nil {
 		return nil, err
 	}
-	out, err := t.run(ctx, dir, t.node, tsc, "--noEmit", "--pretty", "false", "-p", ".")
+	out, err := t.runTrusted(ctx, dir, "node", tsc, "--noEmit", "--pretty", "false", "-p", ".")
 	if err != nil {
 		return nil, toolFailure("tsc", out, err)
 	}
@@ -141,7 +160,7 @@ func (t *Tools) TSConfig(ctx context.Context, dir string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, err := t.run(ctx, dir, t.node, tsc, "--showConfig", "-p", ".")
+	out, err := t.runTrusted(ctx, dir, "node", tsc, "--showConfig", "-p", ".")
 	if err != nil || out.exitCode != 0 {
 		return nil, toolFailure("tsc --showConfig", out, err)
 	}
@@ -154,7 +173,7 @@ func (t *Tools) Mypy(ctx context.Context, dir string, files []string) ([]domain.
 	for _, f := range files {
 		args = append(args, filepath.FromSlash(domain.Relative(f, dir)))
 	}
-	out, err := t.run(ctx, dir, "mypy", args...)
+	out, err := t.runProject(ctx, dir, "mypy", args...)
 	if err != nil || out.exitCode > 1 {
 		return nil, toolFailure("mypy", out, err)
 	}
@@ -171,8 +190,8 @@ func (t *Tools) Mypy(ctx context.Context, dir string, files []string) ([]domain.
 // node_modules or, for a workspace that hoists it, in a parent's, never
 // outside the repository.
 func (t *Tools) tsc(dir string) (string, error) {
-	if t.node == "" {
-		return "", errors.New("node was not found on PATH, so TypeScript cannot be type-checked")
+	if _, err := t.trusted.Find("node"); err != nil {
+		return "", fmt.Errorf("TypeScript cannot be type-checked: %w", err)
 	}
 	for current := dir; ; current = parent(current) {
 		candidate := filepath.Join(t.abs(current), "node_modules", "typescript", "bin", "tsc")
@@ -267,7 +286,7 @@ var goEnvNames = []string{"GOSUMDB", "GONOSUMDB", "GONOSUMCHECK", "GOINSECURE", 
 // verifies modules, for the module in dir, read with goenv.Read: a name
 // missing from go env's output is an error, not an empty setting.
 func (t *Tools) GoEnv(ctx context.Context, dir string) (map[string]string, error) {
-	return goenv.Read(ctx, t.abs(dir), goEnvNames...)
+	return goenv.Read(ctx, t.trusted, t.abs(dir), goEnvNames...)
 }
 
 // NpmAuditSignatures verifies the registry signatures and provenance of the
@@ -278,7 +297,7 @@ func (t *Tools) NpmAuditSignatures(ctx context.Context, dir string) error {
 	if info, err := os.Stat(filepath.Join(t.abs(dir), "node_modules")); err != nil || !info.IsDir() {
 		return nil
 	}
-	out, err := t.run(ctx, dir, "npm", "audit", "signatures")
+	out, err := t.runProject(ctx, dir, "npm", "audit", "signatures")
 	if err != nil || out.exitCode != 0 {
 		return toolFailure("npm audit signatures", out, err)
 	}

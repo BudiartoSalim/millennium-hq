@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
 )
 
 // A location the OS will not let the engine write is not writable, whether
@@ -31,7 +33,7 @@ func TestProbeWritableRefusesAReadOnlyLocation(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.Chmod(readOnly, 0o755) })
-			err := New("").ProbeWritable(tt.probe(readOnly))
+			err := New("", toolpathtest.Trusted()).ProbeWritable(tt.probe(readOnly))
 			if err == nil || !strings.Contains(err.Error(), "cannot create a file in "+readOnly) {
 				t.Fatalf("ProbeWritable = %v, want an error naming %s", err, readOnly)
 			}
@@ -54,7 +56,7 @@ func TestGoCachesInAReadOnlyLocationAreNotWritable(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(readOnly, 0o755) })
 	t.Setenv("GOCACHE", filepath.Join(readOnly, "go-build"))
-	env := New(t.TempDir())
+	env := New(t.TempDir(), toolpathtest.Trusted())
 	settings, err := env.GoSettings(t.Context())
 	caches := settings.Caches
 	if err != nil {

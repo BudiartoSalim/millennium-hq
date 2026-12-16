@@ -9,6 +9,7 @@ import (
 
 	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/goenv/fakego"
+	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
 )
 
 // TestMain lets the test binary stand in for the go command (see fakego):
@@ -33,7 +34,7 @@ func TestGoTestGetsTheEnginesEnvironmentUnchanged(t *testing.T) {
 	t.Setenv("GOCACHE", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("GOFLAGS", "-tags=user")
 	t.Setenv("GOENV", filepath.Join(t.TempDir(), "goenv"))
-	_, _ = New(root, nil).GoTest(t.Context(), "") // the fake writes no coverage profile
+	_, _ = New(root, nil, toolpathtest.Trusted()).GoTest(t.Context(), "") // the fake writes no coverage profile
 	if got, want := fakego.Recorded(t, out), fakego.WithoutPWD(os.Environ()); !slices.Equal(got, want) {
 		t.Fatalf("go test got the environment\n%q\nwant the engine's\n%q", got, want)
 	}
@@ -47,7 +48,7 @@ func TestGoTestHonoursGOFLAGS(t *testing.T) {
 		"lib_test.go": "//go:build user\n\npackage m\n\nimport \"testing\"\n\nfunc TestTagged(t *testing.T) { t.Fatal(\"the user's tag applies\") }\n",
 	})
 	t.Setenv("GOFLAGS", "-tags=user")
-	result, err := New(root, nil).GoTest(t.Context(), "")
+	result, err := New(root, nil, toolpathtest.Trusted()).GoTest(t.Context(), "")
 	if err != nil || !result.Failed || !strings.Contains(result.Summary, "TestTagged") {
 		t.Fatalf("GoTest = %+v, %v; want TestTagged, which the user's tag selects, to fail", result, err)
 	}
@@ -65,7 +66,7 @@ func TestGoTestRunsTheTestsWhateverGOFLAGSSays(t *testing.T) {
 	for _, goflags := range []string{"-json", "-n", "-c", "-list=.", "-json -n=true -c=true -list=TestF"} {
 		t.Run(goflags, func(t *testing.T) {
 			t.Setenv("GOFLAGS", goflags)
-			result, err := New(root, nil).GoTest(t.Context(), "")
+			result, err := New(root, nil, toolpathtest.Trusted()).GoTest(t.Context(), "")
 			if err != nil || !result.Failed || !strings.HasPrefix(result.Summary, "--- FAIL: TestF") {
 				t.Fatalf("GoTest = %+v, %v; want TestF to run and fail with GOFLAGS=%s, and the summary to start with it", result, err, goflags)
 			}
@@ -136,7 +137,7 @@ func TestGoTestRunsWithEveryAllowedGOFLAGS(t *testing.T) {
 		}
 		t.Run(goflags, func(t *testing.T) {
 			t.Setenv("GOFLAGS", goflags)
-			result, err := New(root, nil).GoTest(t.Context(), "")
+			result, err := New(root, nil, toolpathtest.Trusted()).GoTest(t.Context(), "")
 			if err != nil || !result.Failed || !strings.HasPrefix(result.Summary, "--- FAIL: TestF") || len(result.Coverage) == 0 {
 				t.Fatalf("GoTest = %+v, %v; want TestF to run and fail, with coverage, under GOFLAGS=%s", result, err, goflags)
 			}

@@ -6,11 +6,12 @@ import (
 	"testing"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
 )
 
 func pythonAnalyzer(t *testing.T, files map[string]string) *Analyzer {
 	t.Helper()
-	a := Python(repoWith(t, files), pythonCommand(t))
+	a := Python(repoWith(t, files), toolpathtest.Trusted())
 	t.Cleanup(a.Close)
 	return a
 }
@@ -142,7 +143,7 @@ func TestPythonIgnoresPlantedModules(t *testing.T) {
 	// stop it; the test fails only if both are removed.
 	planted := repoWith(t, map[string]string{"json.py": "raise SystemExit('planted module ran')\n"})
 	t.Setenv("PYTHONPATH", planted)
-	a := Python(repoWith(t, nil), pythonCommand(t))
+	a := Python(repoWith(t, nil), toolpathtest.Trusted())
 	t.Cleanup(a.Close)
 	run(t, a, "x.py", "import json\n")
 }

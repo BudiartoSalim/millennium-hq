@@ -29,6 +29,21 @@ func TestRequiredTools(t *testing.T) {
 	}
 }
 
+// Every tool is trusted, so never taken from where agents write, but mypy,
+// which the project installs.
+func TestRequiredToolsKinds(t *testing.T) {
+	cfg := Config{Languages: Languages(), PythonTypeCheck: PythonTypeCheckMypy, ShellLint: ShellLintShellcheck}
+	for _, tool := range RequiredTools(cfg) {
+		want := TrustedTool
+		if tool.Names[0] == "mypy" {
+			want = ProjectTool
+		}
+		if tool.Kind != want {
+			t.Errorf("%s: kind %d, want %d", tool.Describe(), tool.Kind, want)
+		}
+	}
+}
+
 // toolNames renders each requirement as its alternatives joined by "|" and
 // checks that every requirement says why it is needed.
 func toolNames(t *testing.T, reqs []ToolRequirement) []string {

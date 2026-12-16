@@ -27,8 +27,8 @@ func (v gitVersion) String() string { return fmt.Sprintf("%d.%d", v.major, v.min
 // working-tree diffs safely, or nil when it can. It never fails Open: any
 // git can tell whether a repository is opted in, and only an opted-in
 // repository needs the diffs.
-func gitSupport(ctx context.Context, dir string) error {
-	out, err := gitCall{dir: dir}.output(ctx, maxLineOutput, "version")
+func gitSupport(ctx context.Context, in gitCall) error {
+	out, err := in.output(ctx, maxLineOutput, "version")
 	if err != nil {
 		return fmt.Errorf("ask git for its version: %w", err)
 	}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
 )
 
 // AC-1: when go test fails because the module cache cannot be written, the
@@ -35,7 +36,7 @@ func TestGoTestSummaryNamesAnUnwritableModuleCache(t *testing.T) {
 		"a/a.go":      "package a\n\nimport _ \"example.com/dep\"\n",
 		"a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) {}\n",
 	})
-	result, err := New(root, nil).GoTest(t.Context(), "")
+	result, err := New(root, nil, toolpathtest.Trusted()).GoTest(t.Context(), "")
 	if err != nil || !result.Failed {
 		t.Fatalf("GoTest = %+v, %v; want a failed suite", result, err)
 	}

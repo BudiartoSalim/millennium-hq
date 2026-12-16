@@ -125,6 +125,9 @@ type walker struct {
 	files    fileSystem
 	dangling danglingLink
 	links    int
+	// enter, unless nil, is called with each directory the walk goes
+	// through, and its error ends the walk (see Resolver.Trail).
+	enter func(dir string) error
 }
 
 // reached is where a walk ends: the path, with every link in it followed,
@@ -135,7 +138,7 @@ type reached struct {
 	kind entryKind
 }
 
-// resolve walks abs, an absolute clean path, from its volume's root.
+// resolve walks abs, an absolute path, from its volume's root.
 func (w *walker) resolve(abs string) (reached, error) {
 	volume := filepath.VolumeName(abs)
 	return w.walk(volume+string(filepath.Separator), splitPath(abs[len(volume):]))
@@ -145,11 +148,17 @@ func (w *walker) resolve(abs string) (reached, error) {
 // whose links are followed already.
 func (w *walker) walk(dir string, parts []string) (reached, error) {
 	at := reached{path: dir, kind: entryDir}
+	if err := w.visit(at); err != nil {
+		return reached{}, err
+	}
 	for i, part := range parts {
 		if at.kind == entryFile {
 			return reached{}, fmt.Errorf("inspect %s: %w", filepath.Join(at.path, part), errBelowFile)
 		}
 		next, err := w.step(at.path, part)
+		if err == nil {
+			err = w.visit(next)
+		}
 		if err != nil {
 			return reached{}, err
 		}
@@ -159,6 +168,14 @@ func (w *walker) walk(dir string, parts []string) (reached, error) {
 		at = next
 	}
 	return at, nil
+}
+
+// visit calls enter for a directory the walk reached.
+func (w *walker) visit(at reached) error {
+	if w.enter == nil || at.kind != entryDir {
+		return nil
+	}
+	return w.enter(at.path)
 }
 
 // step is where one name leads from dir. dir has its links followed, so
@@ -294,20 +311,50 @@ func splitPath(p string) []string {
 // long.
 type osFiles struct {
 	kinds map[string]entryKind
+	// dirs is what is known of each directory read (see directory).
+	dirs map[string]fs.FileInfo
 }
 
-func newOSFiles() *osFiles { return &osFiles{kinds: map[string]entryKind{}} }
+func newOSFiles() *osFiles {
+	return &osFiles{kinds: map[string]entryKind{}, dirs: map[string]fs.FileInfo{}}
+}
 
 func (f *osFiles) kind(p string) (entryKind, error) {
 	if kind, ok := f.kinds[p]; ok {
 		return kind, nil
 	}
-	kind, err := lstatKind(p)
+	info, err := os.Lstat(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		f.kinds[p] = entryMissing
+		return entryMissing, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	kind, err := entryOf(info)
 	if err != nil {
 		return 0, err
 	}
 	f.kinds[p] = kind
+	if kind == entryDir {
+		f.dirs[p] = info
+	}
 	return kind, nil
+}
+
+// directory tells which directory p is, for os.SameFile. It is read again
+// only when kind did not read it as one: for a volume's root, and for a
+// folder Windows mounts a volume at, which stands for the volume's root.
+func (f *osFiles) directory(p string) (fs.FileInfo, error) {
+	if info, ok := f.dirs[p]; ok {
+		return info, nil
+	}
+	info, err := os.Stat(p)
+	if err != nil {
+		return nil, err
+	}
+	f.dirs[p] = info
+	return info, nil
 }
 
 func (f *osFiles) readlink(p string) (string, error) { return os.Readlink(p) }
@@ -341,18 +388,6 @@ func perProcess(p string) bool {
 	return ok && pid != "" && strings.Trim(pid, "0123456789") == ""
 }
 
-// lstatKind is the kind of the entry at p, not followed.
-func lstatKind(p string) (entryKind, error) {
-	info, err := os.Lstat(p)
-	if errors.Is(err, fs.ErrNotExist) {
-		return entryMissing, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	return entryOf(info)
-}
-
 // Resolver resolves paths for one hook decision, reading each entry of the
 // file system once however many paths pass through it.
 type Resolver struct {
@@ -375,6 +410,28 @@ func NewResolver() *Resolver { return &Resolver{files: newOSFiles()} }
 // method that reports true; any other error means that what the path
 // reaches is unknown.
 func (r *Resolver) Resolve(abs string) (string, error) { return resolvePath(r.files, abs) }
+
+// Trail follows abs, an absolute path, as the OS opens it, and calls enter
+// with each directory it goes through and what tells which one it is, from
+// the volume's root on: those abs names, and those on the way of each
+// link's target. It ends with enter's first error. Unlike Resolve it takes a `..` after a link from
+// where the link leads, so abs need not be clean. The part of abs that does
+// not exist is not followed; a part or a link that cannot be followed is an
+// error, as for Resolve.
+func (r *Resolver) Trail(abs string, enter func(dir string, info fs.FileInfo) error) error {
+	if !filepath.IsAbs(abs) {
+		return fmt.Errorf("cannot follow %s: it is not an absolute path", abs)
+	}
+	identified := func(dir string) error {
+		info, err := r.files.directory(dir)
+		if err != nil {
+			return fmt.Errorf("inspect %s: %w", dir, err)
+		}
+		return enter(dir, info)
+	}
+	_, err := (&walker{files: r.files, dangling: danglingUnknown, enter: identified}).resolve(abs)
+	return err
+}
 
 // Location is where a write to protected, a protected location such as
 // `.pi/extensions` (slash-separated), in the checkout at root lands. root
