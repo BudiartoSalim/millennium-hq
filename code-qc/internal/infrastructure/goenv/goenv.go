@@ -1,9 +1,11 @@
 // Package goenv reads the go command's settings with `go env`, the one
-// reader the engine has, and probes whether a directory can be written. It
-// reads the engine's environment and never changes it: the go command runs
-// with exactly the variables the user set, so a `go env -w` setting in the
-// GOENV file counts as well. The one exception reads that file's GOFLAGS,
-// which a set GOFLAGS variable hides: that go env runs with GOFLAGS unset.
+// reader the engine has, and probes whether a directory can be written. The
+// go command is a trusted tool (see toolpath): it runs with the PATH of one,
+// since go.mod can name a toolchain go looks for there, and with every other
+// variable, the Go ones included, as the user set it, so a `go env -w`
+// setting in the GOENV file counts as well. The one exception reads that
+// file's GOFLAGS, which a set GOFLAGS variable hides: that go env runs with
+// GOFLAGS unset.
 // Its subpackage fakego lets the tests stand a test binary in for go.
 package goenv
 
@@ -14,12 +16,12 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/boundedio"
+	"millennium-code-qc/internal/infrastructure/toolpath"
 )
 
 // maxOutput bounds what `go env` may print: a few paths and settings.
@@ -28,11 +30,14 @@ const maxOutput = 64 << 10
 // Environment is the go command's environment, as seen from the
 // repository at root.
 type Environment struct {
-	root string
+	tools *toolpath.Tools
+	root  string
 }
 
-// New returns the environment of the go command run in root.
-func New(root string) *Environment { return &Environment{root: root} }
+// New returns the environment of the go command of tools, run in root.
+func New(root string, tools *toolpath.Tools) *Environment {
+	return &Environment{tools: tools, root: root}
+}
 
 // GoSettings is GOCACHE, GOMODCACHE and GOPATH as `go env` reports them in
 // the repository, and GOFLAGS in each place it is set. go env reports only
@@ -43,13 +48,13 @@ func New(root string) *Environment { return &Environment{root: root} }
 func (e *Environment) GoSettings(ctx context.Context) (domain.GoSettings, error) {
 	flags := domain.GoFlags{Environment: os.Getenv("GOFLAGS")}
 	if flags.Environment != "" {
-		file, err := read(ctx, e.root, withGoFlagsUnset(), "GOFLAGS")
+		file, err := read(ctx, e.tools, e.root, goFlagsUnset, "GOFLAGS")
 		if err != nil {
 			return domain.GoSettings{Flags: flags}, fmt.Errorf("asked for the GOENV file's GOFLAGS, with the environment's unset: %w", err)
 		}
 		flags.File = file["GOFLAGS"]
 	}
-	env, err := Read(ctx, e.root, "GOCACHE", "GOMODCACHE", "GOPATH", "GOFLAGS")
+	env, err := Read(ctx, e.tools, e.root, "GOCACHE", "GOMODCACHE", "GOPATH", "GOFLAGS")
 	if err != nil {
 		return domain.GoSettings{Flags: flags}, err
 	}
@@ -62,34 +67,35 @@ func (e *Environment) GoSettings(ctx context.Context) (domain.GoSettings, error)
 	}, nil
 }
 
-// withGoFlagsUnset is the engine's environment with GOFLAGS empty, which
-// the go command reads as unset, falling back to the GOENV file. exec uses
-// the last of duplicate names (on Windows, compared without case), so the
-// empty one added last wins over the engine's.
-func withGoFlagsUnset() []string {
-	return append(os.Environ(), "GOFLAGS=")
-}
+// goFlagsUnset, added to go's environment, leaves GOFLAGS empty, which the
+// go command reads as unset, falling back to the GOENV file. exec uses the
+// last of duplicate names (on Windows, compared without case), so it wins
+// over the engine's.
+var goFlagsUnset = []string{"GOFLAGS="}
 
-// Read runs `go env -json` for names in dir, with the engine's environment,
-// unchanged: cmd.Env is left nil, which exec reads as the process's own.
+// Read runs `go env -json` of tools' go for names in dir, with the
+// environment of a trusted tool: every Go variable as the user set it.
 // -json is always on the command line: GOFLAGS applies go env's own flags
 // too, and -json makes the go command refuse -u and -w, which would change
 // the GOENV file. go env prints every name it is asked for, unset ones as
 // "", unless GOFLAGS holds -changed, which leaves out each one at its
 // default: a name missing from its output is an error, not an empty
 // setting. Output past maxOutput is an error, never a truncated parse.
-func Read(ctx context.Context, dir string, names ...string) (map[string]string, error) {
-	return read(ctx, dir, nil, names...)
+func Read(ctx context.Context, tools *toolpath.Tools, dir string, names ...string) (map[string]string, error) {
+	return read(ctx, tools, dir, nil, names...)
 }
 
-// read is Read with environ as go env's environment, nil for the engine's.
-func read(ctx context.Context, dir string, environ []string, names ...string) (map[string]string, error) {
-	cmd := exec.CommandContext(ctx, "go", append([]string{"env", "-json"}, names...)...)
-	cmd.Dir, cmd.Env = dir, environ
+// read is Read with extra added to go env's environment.
+func read(ctx context.Context, tools *toolpath.Tools, dir string, extra []string, names ...string) (map[string]string, error) {
+	cmd, err := tools.Command(ctx, dir, "go", append([]string{"env", "-json"}, names...)...)
+	if err != nil {
+		return nil, fmt.Errorf("go env could not run: %w", err)
+	}
+	cmd.Env = append(cmd.Env, extra...)
 	stdout := boundedio.New(maxOutput, boundedio.Refuse)
 	stderr := boundedio.New(maxOutput, boundedio.KeepHead)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	err := cmd.Run()
+	err = cmd.Run()
 	out, overflow := stdout.Bytes()
 	if overflow != nil {
 		return nil, fmt.Errorf("go env %w", overflow)

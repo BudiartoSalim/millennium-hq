@@ -7,14 +7,15 @@ import (
 	"testing"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
 )
 
 func typeScriptProject(t *testing.T, files map[string]string) (*Analyzer, string) {
 	t.Helper()
-	node, fixture := typeScriptFixture(t)
+	_, fixture := typeScriptFixture(t)
 	root := repoWith(t, files)
 	linkTypeScript(t, filepath.Join(root, "web"), fixture)
-	a := TypeScript(root, node)
+	a := TypeScript(root, toolpathtest.Trusted())
 	t.Cleanup(a.Close)
 	return a, root
 }
@@ -141,7 +142,7 @@ export function f(el: HTMLElement, input: any) {
 }
 
 func TestTypeScriptFailsClosed(t *testing.T) {
-	node, _ := typeScriptFixture(t)
+	typeScriptFixture(t)
 	tests := []struct {
 		name  string
 		files map[string]string
@@ -156,7 +157,7 @@ func TestTypeScriptFailsClosed(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			a := TypeScript(repoWith(t, tt.files), node)
+			a := TypeScript(repoWith(t, tt.files), toolpathtest.Trusted())
 			t.Cleanup(a.Close)
 			if _, err := a.Analyze(t.Context(), "web/a.ts", []byte("export {}\n")); err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("err = %v, want it to mention %q", err, tt.want)

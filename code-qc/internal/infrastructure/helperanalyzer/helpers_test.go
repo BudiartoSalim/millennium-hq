@@ -62,15 +62,6 @@ func constructKinds(facts domain.FileFacts) []string {
 	return kinds
 }
 
-func pythonCommand(t *testing.T) []string {
-	t.Helper()
-	path, err := exec.LookPath("python3")
-	if err != nil {
-		t.Fatalf("python3 is required for these tests: %v", err)
-	}
-	return []string{path}
-}
-
 // typeScriptFixture returns a directory holding node_modules/typescript (a
 // classic-API TypeScript, 6 or older), from MILLENNIUM_TYPESCRIPT. The
 // package is not a dependency of this repository; scripts/verify.sh refuses

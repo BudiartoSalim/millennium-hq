@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
 )
 
 // runtimeProject is a TypeScript project whose tsconfig sets options.
@@ -209,7 +210,7 @@ module.exports = ts;
 // The runtime walk never asks the compiler for child token nodes (PERF-2):
 // it walks forEachChild and rescans the tokens between children.
 func TestTypeScriptRuntimeWalkMakesNoChildTokenNodes(t *testing.T) {
-	node, fixture := typeScriptFixture(t)
+	_, fixture := typeScriptFixture(t)
 	t.Setenv("MILLENNIUM_TYPESCRIPT", fixture)
 	root := repoWith(t, map[string]string{
 		"web/package.json":                         `{"name":"web"}`,
@@ -217,7 +218,7 @@ func TestTypeScriptRuntimeWalkMakesNoChildTokenNodes(t *testing.T) {
 		"web/node_modules/typescript/package.json": `{"name":"typescript","main":"index.js"}`,
 		"web/node_modules/typescript/index.js":     poisonedTypeScript,
 	})
-	a := TypeScript(root, node)
+	a := TypeScript(root, toolpathtest.Trusted())
 	t.Cleanup(a.Close)
 	src := "import { a, type B } from './a';\n@dec\nexport class C {\n  @dec x: B = a;\n}\nexport enum E { A }\n"
 	facts, err := a.AnalyzeRuntime(t.Context(), "web/src/m.ts", []byte(src))
@@ -254,14 +255,14 @@ module.exports = Object.assign({}, ts, {
 // The token walk scans no empty gap, so it scans each token a bounded
 // number of times however deep the tree nests (R2-PERF-3).
 func TestTypeScriptRuntimeWalkScansEachTokenABoundedNumberOfTimes(t *testing.T) {
-	node, fixture := typeScriptFixture(t)
+	_, fixture := typeScriptFixture(t)
 	t.Setenv("MILLENNIUM_TYPESCRIPT", fixture)
 	root := repoWith(t, map[string]string{
 		"web/package.json":                         `{"name":"web"}`,
 		"web/node_modules/typescript/package.json": `{"name":"typescript","main":"index.js"}`,
 		"web/node_modules/typescript/index.js":     rescanningTypeScript,
 	})
-	a := TypeScript(root, node)
+	a := TypeScript(root, toolpathtest.Trusted())
 	t.Cleanup(a.Close)
 	src := "const a = 'b';\nexport const x = 'leftmost'" + strings.Repeat(" + a", 20) + ";\nexport const y = f(g(h(1).p).q)[0].r;\n"
 	facts, err := a.AnalyzeRuntime(t.Context(), "web/src/m.ts", []byte(src))

@@ -1,0 +1,201 @@
+package gitrepo
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// elsewhere is a directory in no repository, resolved, with the engine's
+// own working directory moved there and no project directory set, so a test
+// decides alone what the session's folders are.
+func elsewhere(t *testing.T) string {
+	t.Helper()
+	dir := resolvedTempDir(t)
+	t.Chdir(dir)
+	t.Setenv(projectDirVariable, "")
+	return dir
+}
+
+// sessionPaths are the folders agents can write around dir, each once.
+func sessionPaths(t *testing.T, dir string) []string {
+	t.Helper()
+	folders, err := sessionFolders(newOSFiles(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	seen := map[string]bool{}
+	for _, p := range folders.paths {
+		if !seen[p] {
+			seen[p] = true
+			paths = append(paths, p)
+		}
+	}
+	return paths
+}
+
+// Without running a program, the engine knows every working tree of the
+// repository around the event's cwd, wherever in it that is: the main
+// checkout, worktrees below it and elsewhere, ones whose directory is gone
+// included (SR-1).
+func TestSessionFoldersAreEveryWorktreeAroundTheCwd(t *testing.T) {
+	outside := elsewhere(t)
+	main, linked, gone := worktreeRepo(t)
+	far := filepath.Join(resolvedTempDir(t), "far")
+	gitT(t, main, "worktree", "add", "-q", "-b", "far", far)
+	mkdir(t, filepath.Join(main, "sub", "deeper"))
+	want := []string{main, linked, gone, far}
+	for name, cwd := range map[string]string{
+		"the main checkout":           main,
+		"a directory below it":        filepath.Join(main, "sub", "deeper"),
+		"the git directory":           filepath.Join(main, ".git", "hooks"),
+		"a worktree below it":         linked,
+		"a linked worktree elsewhere": far,
+		"a worktree that was removed": filepath.Join(gone, "sub"),
+	} {
+		t.Run(name, func(t *testing.T) { assertSameSet(t, sessionPaths(t, cwd), want) })
+	}
+	through := filepath.Join(outside, "through")
+	symlinkOrSkip(t, filepath.Join(main, "sub"), through)
+	assertSameSet(t, sessionPaths(t, filepath.Join(through, "deeper")), want)
+}
+
+// The engine's own working directory and CLAUDE_PROJECT_DIR tell where the
+// agent writes when the event's cwd does not; the project directory counts
+// itself, in a repository or not, and only when it is absolute (SR-1).
+func TestSessionFoldersWithTheCwdOutsideTheRepository(t *testing.T) {
+	outside := elsewhere(t)
+	main, linked, gone := worktreeRepo(t)
+	sub, plain := filepath.Join(main, "sub"), resolvedTempDir(t)
+	mkdir(t, sub)
+	assertSameSet(t, sessionPaths(t, outside), nil)
+
+	t.Setenv(projectDirVariable, sub)
+	assertSameSet(t, sessionPaths(t, outside), []string{sub, main, linked, gone})
+	t.Setenv(projectDirVariable, plain)
+	assertSameSet(t, sessionPaths(t, outside), []string{plain})
+	t.Setenv(projectDirVariable, "relative")
+	assertSameSet(t, sessionPaths(t, outside), nil)
+
+	t.Chdir(sub)
+	assertSameSet(t, sessionPaths(t, outside), []string{main, linked, gone})
+}
+
+// A `.git` file an agent points at another repository hides nothing: the
+// worktree it lies in counts all the same, and so does the repository the
+// session started in. Nor does one that leads nowhere.
+func TestSessionFoldersWithARepointedGitFile(t *testing.T) {
+	elsewhere(t)
+	main, linked, gone := worktreeRepo(t)
+	decoy, decoyLinked, decoyGone := worktreeRepo(t)
+	t.Setenv(projectDirVariable, main)
+	for name, content := range map[string]string{
+		"another repository": "gitdir: " + filepath.Join(decoy, ".git") + "\n",
+		"nowhere":            "gitdir: ../nowhere\n",
+		"not a git file":     "x",
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeFile(t, filepath.Join(linked, ".git"), content)
+			want := []string{main, linked, gone}
+			if name == "another repository" {
+				want = append(want, decoy, decoyLinked, decoyGone)
+			}
+			assertSameSet(t, sessionPaths(t, linked), want)
+		})
+	}
+}
+
+// With the git directory kept elsewhere, git names no main checkout for it:
+// the checkout counts as the folder around the cwd, its worktrees as
+// records.
+func TestSessionFoldersWithASeparateGitDirectory(t *testing.T) {
+	elsewhere(t)
+	main, _, linked, gone := worktreeRepoIn(t, separateGitDir)
+	assertSameSet(t, sessionPaths(t, main), []string{main, linked, gone})
+	assertSameSet(t, sessionPaths(t, linked), []string{linked, gone})
+}
+
+// Git writes relative paths into a linked worktree's `.git` file and record
+// with worktree.useRelativePaths (git 2.48); they are read from where they
+// lie.
+func TestSessionFoldersWithRelativeGitFiles(t *testing.T) {
+	elsewhere(t)
+	main, common, linked, gone := worktreeRepoIn(t, dotGit)
+	writeFile(t, filepath.Join(linked, ".git"), "gitdir: ../../../.git/worktrees/agent\n")
+	writeFile(t, recordFile(common, "agent", "gitdir"), "../../../.claude/worktrees/agent/.git\n")
+	assertSameSet(t, sessionPaths(t, linked), []string{main, linked, gone})
+}
+
+// A worktree record that cannot be read is skipped, not the others; the
+// guard's own listing still refuses it (SR-1).
+func TestSessionFoldersSkipAnUnreadableRecord(t *testing.T) {
+	elsewhere(t)
+	main, common, linked, gone := worktreeRepoIn(t, dotGit)
+	writeFile(t, recordFile(common, "gone", "gitdir"), "/x\x00/y/.git\n")
+	assertSameSet(t, sessionPaths(t, main), []string{main, linked})
+	writeFile(t, recordFile(common, "gone", "gitdir"), filepath.Join(gone, ".git")+"\n")
+	if err := os.RemoveAll(filepath.Join(common, "worktrees")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(common, "worktrees"), "not a directory")
+	assertSameSet(t, sessionPaths(t, main), []string{main})
+}
+
+// Git's answer adds what the files did not tell, such as a repository that
+// GIT_DIR and GIT_WORK_TREE name, before any other tool is looked up
+// (SR-1).
+func TestOpenAddsTheRepositoryGitFinds(t *testing.T) {
+	outside := elsewhere(t)
+	main, linked, _ := worktreeRepo(t)
+	t.Setenv("GIT_DIR", filepath.Join(main, ".git"))
+	t.Setenv("GIT_WORK_TREE", main)
+	tools := open(t, outside).Tools()
+	for _, dir := range []string{main, linked, filepath.Join(main, ".venv", "bin")} {
+		if err := tools.Check(dir); !errorMatches(err, "where agents can write") {
+			t.Errorf("Check(%s) = %v; want it refused", dir, err)
+		}
+	}
+	if err := tools.Check(outside); err != nil {
+		t.Errorf("Check(%s) = %v", outside, err)
+	}
+}
+
+// Trail names each directory a path goes through, a link's own folder and
+// those of its target included, and ends with enter's error.
+func TestTrailNamesEachDirectoryOnTheWay(t *testing.T) {
+	root := resolvedTempDir(t)
+	a, b := filepath.Join(root, "a"), filepath.Join(root, "b")
+	mkdir(t, a)
+	mkdir(t, filepath.Join(b, "sub"))
+	writeFile(t, filepath.Join(b, "file"), "")
+	symlinkOrSkip(t, filepath.Join("..", "b", "sub"), filepath.Join(a, "link"))
+	entered := map[string]bool{}
+	note := func(dir string, _ fs.FileInfo) error { entered[dir] = true; return nil }
+	if err := NewResolver().Trail(filepath.Join(a, "link")+string(filepath.Separator)+filepath.Join("..", "file"), note); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{filepath.VolumeName(root) + string(filepath.Separator), root, a, b, filepath.Join(b, "sub")} {
+		if !entered[dir] {
+			t.Errorf("Trail did not name %s", dir)
+		}
+	}
+	if entered[filepath.Join(b, "file")] {
+		t.Error("Trail named a file as a directory")
+	}
+	if err := NewResolver().Trail(filepath.Join(root, "missing", "x"), note); err != nil {
+		t.Errorf("a path that does not exist: %v", err)
+	}
+	if err := NewResolver().Trail("relative", note); !errorMatches(err, "not an absolute path") {
+		t.Errorf("a relative path: %v", err)
+	}
+	if err := NewResolver().Trail(a, func(dir string, _ fs.FileInfo) error {
+		if dir == root {
+			return os.ErrPermission
+		}
+		return nil
+	}); err != os.ErrPermission {
+		t.Errorf("enter's error: %v", err)
+	}
+}

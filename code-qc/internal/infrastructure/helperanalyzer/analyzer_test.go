@@ -2,6 +2,7 @@ package helperanalyzer
 
 import (
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -27,7 +28,8 @@ func TestHelperStderrKeepsItsHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(noisyHelper, "1")
-	p, err := start([]string{self})
+	helper := &Analyzer{command: func() (*exec.Cmd, error) { return exec.Command(self), nil }}
+	p, err := helper.start()
 	if err != nil {
 		t.Fatal(err)
 	}

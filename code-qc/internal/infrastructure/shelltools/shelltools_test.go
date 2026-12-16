@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
 )
 
 func requireTools(t *testing.T) {
@@ -25,7 +27,7 @@ func scripts(t *testing.T, files map[string]string) *Tools {
 			t.Fatal(err)
 		}
 	}
-	return New(root)
+	return New(root, toolpathtest.Trusted())
 }
 
 func TestSyntax(t *testing.T) {

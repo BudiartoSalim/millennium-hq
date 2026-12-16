@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
 )
 
 // plantTypeScript puts a typescript package in dir/node_modules that, when
@@ -33,7 +35,7 @@ func plantTypeScript(t *testing.T, modules, marker string) {
 // fails closed, naming the folders it searched, and none of the planted
 // packages runs.
 func TestTypeScriptLoadsOnlyFromInsideTheRepository(t *testing.T) {
-	node, _ := typeScriptFixture(t)
+	typeScriptFixture(t)
 	base := t.TempDir()
 	root := filepath.Join(base, "repo")
 	home := filepath.Join(base, "home")
@@ -55,7 +57,7 @@ func TestTypeScriptLoadsOnlyFromInsideTheRepository(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "web", "package.json"), []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a := TypeScript(root, node)
+	a := TypeScript(root, toolpathtest.Trusted())
 	t.Cleanup(a.Close)
 
 	_, err := a.Analyze(t.Context(), "web/a.ts", []byte("export {}\n"))
@@ -81,12 +83,12 @@ func TestTypeScriptLoadsOnlyFromInsideTheRepository(t *testing.T) {
 // pnpm lays it out, counts as inside: where it stands is judged before the
 // link is followed.
 func TestTypeScriptLoadsThroughALinkedNodeModules(t *testing.T) {
-	node, fixture := typeScriptFixture(t)
+	_, fixture := typeScriptFixture(t)
 	root := repoWith(t, map[string]string{"web/package.json": "{}"})
 	if err := os.Symlink(filepath.Join(fixture, "node_modules"), filepath.Join(root, "node_modules")); err != nil {
 		t.Fatal(err)
 	}
-	a := TypeScript(root, node)
+	a := TypeScript(root, toolpathtest.Trusted())
 	t.Cleanup(a.Close)
 	facts := run(t, a, "web/a.ts", "export function f() { return 1; }\n")
 	if len(facts.Functions) != 1 {

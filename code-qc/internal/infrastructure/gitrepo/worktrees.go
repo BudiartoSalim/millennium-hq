@@ -97,48 +97,39 @@ func readDirBounded(dir string, limit int) ([]fs.DirEntry, error) {
 
 // listWorktrees asks git for the worktrees, for a common directory not
 // named `.git`: git reads its main checkout from where that directory
-// lies and from its config, which the engine does not read.
+// lies and from its config, which the engine does not read. The records are
+// counted first: that refuses a named pipe, which git would wait on.
 func (r *Repository) listWorktrees(ctx context.Context, recordsDir string, records []fs.DirEntry) ([]string, error) {
+	recorded, err := listedRecords(recordsDir, records)
+	if err != nil {
+		return nil, err
+	}
 	out, err := r.git(ctx, maxWorktreeList, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, fmt.Errorf("list the repository's worktrees: %w", err)
 	}
-	return parseWorktrees(out, listedRecords(recordsDir, records)+1)
+	return parseWorktrees(out, recorded+1)
 }
 
 // listedRecords counts the worktree records in dir that git lists: those
 // with a gitdir file git reads at least one byte of, which names the
 // worktree; git skips every other entry, one whose gitdir it cannot read
 // included. Counting those too would leave room in the listing for a
-// record forged by a worktree path with a newline. An entry whose gitdir
-// cannot be looked at is not counted: counting too few refuses the listing,
-// which blocks, and never hides a worktree.
-func listedRecords(dir string, entries []fs.DirEntry) int {
+// record forged by a worktree path with a newline. A gitdir the engine
+// refuses to read, such as a link or a named pipe, is an error, as it is
+// where the engine reads the records itself (see readGitdir).
+func listedRecords(dir string, entries []fs.DirEntry) (int, error) {
 	listed := 0
 	for _, entry := range entries {
-		if hasContent(filepath.Join(dir, entry.Name(), "gitdir")) {
+		content, err := readGitdir(filepath.Join(dir, entry.Name(), "gitdir"))
+		if err != nil {
+			return 0, err
+		}
+		if len(content) > 0 {
 			listed++
 		}
 	}
-	return listed
-}
-
-// hasContent reports whether p is a regular file that a read of one byte
-// gets a byte from. It is opened only once it is known to be a regular
-// file, so a pipe in its place cannot hold the hook. Any failure is
-// "no": the record is then not counted (see listedRecords).
-func hasContent(p string) bool {
-	info, err := os.Stat(p)
-	if err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	f, err := os.Open(p)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	n, _ := f.Read(make([]byte, 1)) // a failed read gets no byte, which is the answer
-	return n > 0
+	return listed, nil
 }
 
 // worktreeLine is what may follow a line of a `git worktree list

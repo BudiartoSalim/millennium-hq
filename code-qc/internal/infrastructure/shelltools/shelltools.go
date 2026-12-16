@@ -1,4 +1,5 @@
-// Package shelltools runs bash's own parser and shellcheck on scripts. Every
+// Package shelltools runs bash's own parser and shellcheck on scripts. Both
+// are trusted tools, never one from the repository (see toolpath). Every
 // run is a plain exec with explicit arguments; shellcheck runs with --norc,
 // so a .shellcheckrc in the repository cannot switch checks off, and with -x
 // and --source-path=SCRIPTDIR so sourced files resolve as in an editor.
@@ -17,6 +18,7 @@ import (
 	"strings"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/toolpath"
 )
 
 // bashLine finds the line number in a bash -n message:
@@ -25,18 +27,23 @@ var bashLine = regexp.MustCompile(`line (\d+): (.*)`)
 
 // Tools runs the shell toolchain for scripts of the repository at root.
 type Tools struct {
-	root string
+	root    string
+	trusted *toolpath.Tools
 }
 
-// New returns the tools for the repository at root.
-func New(root string) *Tools { return &Tools{root: root} }
+// New returns the tools for the repository at root; trusted finds bash and
+// shellcheck.
+func New(root string, trusted *toolpath.Tools) *Tools { return &Tools{root: root, trusted: trusted} }
 
 // Syntax runs `bash -n`, which parses without executing.
 func (t *Tools) Syntax(ctx context.Context, p string) ([]domain.LintIssue, error) {
+	cmd, err := t.trusted.Command(ctx, "", "bash", "-n", t.abs(p))
+	if err != nil {
+		return nil, fmt.Errorf("run bash -n on %s: %w", p, err)
+	}
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "bash", "-n", t.abs(p))
 	cmd.Stderr = &stderr
-	err := cmd.Run()
+	err = cmd.Run()
 	var exitErr *exec.ExitError
 	switch {
 	case err == nil:
@@ -77,11 +84,13 @@ func (t *Tools) Lint(ctx context.Context, p, dialect string) ([]domain.LintIssue
 	if dialect != "" {
 		args = append(args, "--shell="+dialect)
 	}
+	cmd, err := t.trusted.Command(ctx, t.root, "shellcheck", append(args, t.abs(p))...)
+	if err != nil {
+		return nil, fmt.Errorf("run shellcheck on %s: %w", p, err)
+	}
 	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "shellcheck", append(args, t.abs(p))...)
-	cmd.Dir = t.root
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
+	err = cmd.Run()
 	var exitErr *exec.ExitError
 	if err != nil && !(errors.As(err, &exitErr) && exitErr.ExitCode() == 1) {
 		return nil, fmt.Errorf("run shellcheck on %s: %w: %s", p, err, strings.TrimSpace(stderr.String()))

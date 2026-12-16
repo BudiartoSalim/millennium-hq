@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"millennium-code-qc/internal/infrastructure/toolpath"
 )
 
 // The version gates which protections hold, so anything but "git version"
@@ -321,14 +323,19 @@ func assertOnlyTheDiffsBlock(t *testing.T, repo *Repository, want string) {
 func TestEveryCallPassesTheProtectingOptions(t *testing.T) {
 	dir := t.TempDir()
 	gitDir := filepath.Join(dir, ".git")
+	tools := toolpath.New(NewResolver())
 	calls := map[string]gitCall{
-		"Open's":        {dir: dir},
-		"a pinned call": (&Repository{root: dir, gitDir: gitDir, commonDir: gitDir}).pinned(),
+		"Open's":        {tools: tools, dir: dir},
+		"a pinned call": (&Repository{tools: tools, root: dir, gitDir: gitDir, commonDir: gitDir}).pinned(),
 	}
 	want := [][2]string{{"-c", "alias.remote-%.command="}, {"-c", "core.fsmonitor=false"}, {"-c", "safe.bareRepository=explicit"}, {"-C", dir}}
 	for name, call := range calls {
 		for _, args := range [][]string{{"version"}, {"cat-file", "blob", "HEAD:a.go"}, {"diff", "--name-status", "-z", "HEAD", "--"}} {
-			options := optionsBefore(t, call.command(t.Context(), args).Args, args)
+			cmd, err := call.command(t.Context(), args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			options := optionsBefore(t, cmd.Args, args)
 			if missing := slices.DeleteFunc(slices.Clone(want), func(p [2]string) bool { return containsPair(options, p) }); len(missing) != 0 {
 				t.Errorf("%s: git %q: options %q before the subcommand lack %q", name, args, options, missing)
 			}

@@ -65,10 +65,9 @@ func buildDeps(ctx context.Context, dir string) (cli.Deps, error) {
 	}
 	files := configFiles(repo.Root(), localPath, builtinPacks)
 	loadConfig := usecase.NewLoadConfig(files.Committed, repo).WithLocal(files.Local)
-	node := toolpath.Find("node")
-	analyzers, closeAnalyzers := newAnalyzers(repo.Root(), node)
+	analyzers, closeAnalyzers := newAnalyzers(repo.Root(), repo.Tools())
 	private := statestore.PrivateLocations()
-	g := gates(repo, node, analyzers, approvals.New(files.CommittedApprovals, files.LocalApprovals), private.ReportBases)
+	g := gates(repo, analyzers, approvals.New(files.CommittedApprovals, files.LocalApprovals), private.ReportBases)
 	runGates := usecase.NewRunGates(loadConfig, repo, g)
 	writer := projectfiles.New(repo.Root())
 	resolver := gitrepo.NewResolver()
@@ -114,9 +113,9 @@ func configFiles(root, localPath string, builtin []domain.Pack) usecase.ConfigFi
 // newAnalyzers builds one analyzer per language and the function that stops
 // the helper processes. Several gates read the same files; the cache parses
 // each version once.
-func newAnalyzers(root, node string) (map[domain.Language]port.Analyzer, func()) {
-	typeScript := helperanalyzer.TypeScript(root, node)
-	python := helperanalyzer.Python(root, toolpath.Python())
+func newAnalyzers(root string, tools *toolpath.Tools) (map[domain.Language]port.Analyzer, func()) {
+	typeScript := helperanalyzer.TypeScript(root, tools)
+	python := helperanalyzer.Python(root, tools)
 	analyzers := map[domain.Language]port.Analyzer{
 		domain.LanguageGo:         analysiscache.Wrap(goanalyzer.New(root)),
 		domain.LanguageTypeScript: analysiscache.Wrap(typeScript),
@@ -150,17 +149,19 @@ func openRepository(ctx context.Context, dir string) (*gitrepo.Repository, error
 	return repo, err
 }
 
-// gates lists every gate in the order reports show them.
-func gates(repo *gitrepo.Repository, node string, analyzers map[domain.Language]port.Analyzer, approved port.ApprovalSource, reportBases []string) []port.Gate {
-	tools := buildtools.New(repo.Root(), node)
-	goPreflight := gate.NewGoPreflight(goenv.New(repo.Root()))
+// gates lists every gate in the order reports show them. The tools they run
+// are the repository's trusted ones, but for the project's own Python.
+func gates(repo *gitrepo.Repository, analyzers map[domain.Language]port.Analyzer, approved port.ApprovalSource, reportBases []string) []port.Gate {
+	trusted := repo.Tools()
+	tools := buildtools.New(repo.Root(), trusted)
+	goPreflight := gate.NewGoPreflight(goenv.New(repo.Root(), trusted))
 	return []port.Gate{
-		gate.NewToolchain(toolpath.Locator{}),
+		gate.NewToolchain(trusted),
 		gate.NewStructure(analyzers, repo),
-		gate.NewShell(repo, shelltools.New(repo.Root())),
+		gate.NewShell(repo, shelltools.New(repo.Root(), trusted)),
 		gate.NewHygiene(analyzers, repo),
 		gate.NewBuild(tools, repo, goPreflight),
-		gate.NewTests(analyzers, repo, testrunner.New(repo.Root(), toolpath.Python()).WithReportBases(reportBases...), repo, goanalyzer.NewSources(repo.Root()), goPreflight),
+		gate.NewTests(analyzers, repo, testrunner.New(repo.Root(), toolpath.ProjectPython(), trusted).WithReportBases(reportBases...), repo, goanalyzer.NewSources(repo.Root()), goPreflight),
 		gate.NewDeps(repo, manifests.Reader{}, approved, registry.New(registry.Public()), tools, time.Now),
 	}
 }

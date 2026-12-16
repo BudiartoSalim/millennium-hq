@@ -224,10 +224,10 @@ type IntegrityTools interface {
 
 // GoEnvironment says what GOFLAGS the go command would run with, where it
 // keeps its caches and whether it can write there. It reads and probes
-// only; it never sets a variable.
+// only; it never sets a Go variable.
 type GoEnvironment interface {
 	// GoSettings is GOCACHE, GOMODCACHE and GOPATH as `go env` reports them,
-	// run with the engine's environment, unchanged, and GOFLAGS in each
+	// run with every Go variable as the user set it, and GOFLAGS in each
 	// place it is set: the environment, and the GOENV file, which a set
 	// environment hides from go env. With an error, the GOFLAGS read before
 	// it are still set: the environment's is known without go env.
@@ -283,10 +283,11 @@ type AttemptStore interface {
 	Reset(key string) error
 }
 
-// ToolLocator finds executables. Locate returns an error describing why name
-// cannot be run.
+// ToolLocator finds executables. Locate returns an error describing why none
+// of the tool's names can be run. A trusted tool that only a place agents
+// write offers cannot be: the error then says where it is.
 type ToolLocator interface {
-	Locate(name string) error
+	Locate(tool domain.ToolRequirement) error
 }
 
 // GateInput is what every gate receives.

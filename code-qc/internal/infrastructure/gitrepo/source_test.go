@@ -40,7 +40,7 @@ func TestReadWorking(t *testing.T) {
 		t.Fatalf("ReadWorking = %q, %v", data, err)
 	}
 	if err := os.Symlink(filepath.Join(dir, "a.go"), filepath.Join(dir, "link.go")); err == nil {
-		if _, err := repo.ReadWorking("link.go"); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		if _, err := repo.ReadWorking("link.go"); err == nil || !strings.Contains(err.Error(), "link.go must be a regular file, found a symlink") {
 			t.Fatalf("symlink: err = %v", err)
 		}
 	}
