@@ -30,6 +30,10 @@ so a published binary can only be one built from reviewed source.
 
 ## Steps
 
+Run the scripts on Linux or macOS; on Windows, run them in WSL.
+`scripts/verify.sh` and `scripts/release-build.sh` refuse to start anywhere
+else, Git Bash included.
+
 1. On a branch, with the code to release merged:
 
    ```

@@ -1,44 +1,119 @@
 #!/bin/sh
 # Runs millennium-code-qc, the code quality engine, for the plugin's hooks and skills.
 #
-# $MILLENNIUM_CODE_QC, when set, names a binary to run instead: one you built
-# from source or vetted yourself. Otherwise the launcher runs the release
+# $MILLENNIUM_CODE_QC, when set, is the absolute path of a binary to run
+# instead: one you built from source or vetted yourself. Otherwise the launcher runs the release
 # named in ../code-qc.lock for this platform, downloading it on first use and
 # refusing any file whose SHA-256 differs from the lock, every time it runs.
 #
 # The binary is kept beside the plugin (../.code-qc/<version>/), which agents'
 # sandboxes can read but not write; when that is not writable, in the
 # plugin's data directory. Every failure exits 2, which blocks.
+#
+# The launcher runs outside the sandbox before any engine does, so its own
+# tools come only from the system folders in tool_path, never from PATH, which
+# can start with a folder an agent writes: a planted sha256sum would vouch for
+# a planted engine. The shell's PATH is never assigned, only overridden for
+# one tool at a time, so the engine gets the user's exactly, unset included
+# (a shell fills in an unset PATH, so it could not be saved and restored).
 set -eu
 
+tool_path=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/run/current-system/sw/bin:/mingw64/bin:/clangarm64/bin
+
+# The launcher only ever succeeds by becoming the engine, so when it exits
+# itself, something failed, whatever the status: hooks block on 2 alone.
+trap 'exit 2' EXIT
+
 fail() {
-	echo "millennium-code-qc: $*" >&2
+	printf 'millennium-code-qc: %s\n' "$*" >&2 # echo would read a Windows path's \ as an escape
 	exit 2
 }
 
+# find_tool NAME [OTHER]: sets tool to NAME's path in the first system folder
+# that has it, or else to OTHER's. Names that are in none of them block.
+find_tool() {
+	for name in "$@"; do
+		folders=$tool_path:
+		while [ -n "$folders" ]; do
+			tool=${folders%%:*}/$name
+			if [ -f "$tool" ] && [ -x "$tool" ]; then return; fi
+			folders=${folders#*:}
+		done
+	done
+	fail "cannot find $1${2:+ or $2} in $tool_path, the only folders the launcher takes its tools from; install it there"
+}
+
+# run_tool NAME ARG...: runs the system's NAME, which sees only the system
+# folders itself.
+run_tool() {
+	find_tool "$1"
+	shift
+	PATH=$tool_path "$tool" "$@"
+}
+
+# run_engine FILE ARG...: becomes the engine. When FILE cannot be executed,
+# the shell says why and the launcher exits 2: in dash through the exit trap.
+# bash exits 126 or 127 past that trap, unless execfail is on and -e is off.
+run_engine() {
+	if [ -n "${BASH_VERSION:-}" ]; then
+		# shellcheck disable=SC3044 # only bash gets here, and it has shopt
+		PATH=$tool_path shopt -s execfail
+	fi
+	set +e
+	engine=$1
+	shift
+	exec "$engine" "$@"
+	exit 2
+}
+
+# own_engine: sets engine to MILLENNIUM_CODE_QC, which must be absolute: a
+# bare name would be looked up on PATH, and any other relative path in the
+# hook's working directory, both of which agents can write to. C:/ and C:\ are
+# absolute in Git Bash only; cygpath gives their /c/ form.
+own_engine() {
+	engine=$MILLENNIUM_CODE_QC
+	case "$engine" in
+	[A-Za-z]:[/\\]*)
+		case "$(run_tool uname -s)" in
+		MINGW* | MSYS* | CYGWIN*) engine=$(run_tool cygpath -u "$engine") || exit 2 ;;
+		esac
+		;;
+	esac
+	case "$engine" in
+	/*) ;;
+	*) fail "MILLENNIUM_CODE_QC must be an absolute path, not $MILLENNIUM_CODE_QC" ;;
+	esac
+	if [ ! -f "$engine" ] || [ ! -x "$engine" ]; then
+		fail "MILLENNIUM_CODE_QC must be the path of an executable file, and $MILLENNIUM_CODE_QC is not one"
+	fi
+}
+
 if [ -n "${MILLENNIUM_CODE_QC:-}" ]; then
-	exec "$MILLENNIUM_CODE_QC" "$@"
+	own_engine
+	run_engine "$engine" "$@"
 fi
 
-plugin_root=$(cd "$(dirname "$0")/.." && pwd)
+script_dir=$(run_tool dirname "$0") || exit 2
+plugin_root=$(cd "$script_dir/.." && pwd) || fail "cannot enter $script_dir/.."
 lock="$plugin_root/code-qc.lock"
 [ -f "$lock" ] || fail "the engine lock $lock is missing; reinstall the plugin"
 
 platform() {
-	case "$(uname -s)" in
-	Linux) os=linux ;;
-	Darwin) os=darwin ;;
+	machine=$(run_tool uname -sm) || exit 2
+	case "$machine" in
+	Linux\ *) os=linux ;;
+	Darwin\ *) os=darwin ;;
 	MINGW* | MSYS* | CYGWIN*) os=windows ;;
-	*) fail "unsupported operating system $(uname -s); build the engine from source and set MILLENNIUM_CODE_QC" ;;
+	*) fail "unsupported operating system ${machine% *}; build the engine from source and set MILLENNIUM_CODE_QC" ;;
 	esac
-	case "$(uname -m)" in
-	x86_64 | amd64) arch=amd64 ;;
-	arm64 | aarch64) arch=arm64 ;;
-	*) fail "unsupported architecture $(uname -m); build the engine from source and set MILLENNIUM_CODE_QC" ;;
+	case "$machine" in
+	*\ x86_64 | *\ amd64) arch=amd64 ;;
+	*\ arm64 | *\ aarch64) arch=arm64 ;;
+	*) fail "unsupported architecture ${machine##* }; build the engine from source and set MILLENNIUM_CODE_QC" ;;
 	esac
 	echo "$os-$arch"
 }
-target=${MILLENNIUM_PLATFORM:-$(platform)}
+target=${MILLENNIUM_PLATFORM:-$(platform)} || exit 2
 
 version="" url="" expected=""
 while read -r key first second; do
@@ -58,47 +133,49 @@ fi
 asset="millennium-code-qc-$target"
 case "$target" in windows-*) asset="$asset.exe" ;; esac
 
-sha256_of() {
-	if command -v sha256sum >/dev/null 2>&1; then
-		sha256sum "$1" | cut -d' ' -f1
-	elif command -v shasum >/dev/null 2>&1; then
-		shasum -a 256 "$1" | cut -d' ' -f1
-	else
-		fail "neither sha256sum nor shasum is installed, so the engine cannot be verified"
-	fi
+# hash_file FILE: sets actual to its SHA-256. macOS before 15 has shasum only.
+hash_file() {
+	find_tool sha256sum shasum
+	case "$tool" in
+	*/shasum) actual=$(PATH=$tool_path "$tool" -a 256 "$1") ;;
+	*) actual=$(PATH=$tool_path "$tool" "$1") ;;
+	esac || fail "$tool cannot hash $1, so the engine cannot be verified"
+	actual=${actual%% *}
 }
 
 # A cached binary is verified on every run, so a changed file never runs.
 for dir in "$plugin_root/.code-qc/$version" "${CLAUDE_PLUGIN_DATA:+$CLAUDE_PLUGIN_DATA/code-qc/$version}"; do
 	if [ -n "$dir" ] && [ -f "$dir/$asset" ]; then
-		[ "$(sha256_of "$dir/$asset")" = "$expected" ] || fail "$dir/$asset does not match the engine lock; delete it to download the release again"
-		exec "$dir/$asset" "$@"
+		hash_file "$dir/$asset"
+		[ "$actual" = "$expected" ] || fail "$dir/$asset does not match the engine lock; delete it to download the release again"
+		run_engine "$dir/$asset" "$@"
 	fi
 done
 
 download() {
-	if command -v curl >/dev/null 2>&1; then
-		curl -fsSL --proto '=https,file' --max-time 300 --max-filesize 209715200 -o "$2" "$1"
-	elif command -v wget >/dev/null 2>&1; then
+	find_tool curl wget
+	case "$tool" in
+	*/curl) PATH=$tool_path "$tool" -fsSL --proto '=https,file' --max-time 300 --max-filesize 209715200 -o "$2" "$1" ;;
+	*)
 		case "$1" in https://*) ;; *) fail "wget downloads https only: $1" ;; esac
-		wget -q --timeout=300 -O "$2" "$1"
-	else
-		fail "neither curl nor wget is installed, so the engine cannot be downloaded"
-	fi
+		PATH=$tool_path "$tool" -q --timeout=300 -O "$2" "$1"
+		;;
+	esac
 }
 
+find_tool mkdir # here, so that the redirection below cannot hide that it is missing
 dir="$plugin_root/.code-qc/$version"
-if ! mkdir -p "$dir" 2>/dev/null || [ ! -w "$dir" ]; then
+if ! run_tool mkdir -p "$dir" 2>/dev/null || [ ! -w "$dir" ]; then
 	[ -n "${CLAUDE_PLUGIN_DATA:-}" ] || fail "cannot write $dir to store the engine"
 	dir="$CLAUDE_PLUGIN_DATA/code-qc/$version"
-	mkdir -p "$dir" || fail "cannot write $dir to store the engine"
+	run_tool mkdir -p "$dir" || fail "cannot write $dir to store the engine"
 fi
 partial="$dir/$asset.download.$$"
-trap 'rm -f "$partial"' EXIT
+trap 'run_tool rm -f "$partial"; exit 2' EXIT
 download "$url/$asset" "$partial" || fail "downloading $url/$asset failed"
-actual=$(sha256_of "$partial")
+hash_file "$partial"
 [ "$actual" = "$expected" ] || fail "the downloaded engine's SHA-256 is $actual, but the engine lock says $expected; refusing to run it"
-chmod +x "$partial"
-mv -f "$partial" "$dir/$asset"
-trap - EXIT
-exec "$dir/$asset" "$@"
+run_tool chmod +x "$partial" || fail "cannot make $partial executable"
+run_tool mv -f "$partial" "$dir/$asset" || fail "cannot store the engine as $dir/$asset"
+trap 'exit 2' EXIT
+run_engine "$dir/$asset" "$@"
