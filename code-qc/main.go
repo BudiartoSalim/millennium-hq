@@ -155,18 +155,21 @@ func openRepository(ctx context.Context, dir string) (*gitrepo.Repository, error
 }
 
 // gates lists every gate in the order reports show them. The tools they run
-// are the repository's trusted ones, but for the project's own Python.
+// are the repository's trusted ones, but for the project's own Python. go
+// vet and go test share the Go toolchains, picked once per module.
 func gates(repo *gitrepo.Repository, analyzers map[domain.Language]port.Analyzer, compilers *tsrelease.Compilers, approved port.ApprovalSource, reportBases []string) []port.Gate {
 	trusted := repo.Tools()
-	tools := buildtools.New(repo.Root(), trusted, compilers)
-	goPreflight := gate.NewGoPreflight(goenv.New(repo.Root(), trusted))
+	goEnv := goenv.New(repo.Root(), trusted)
+	toolchains := goenv.NewToolchains(goEnv)
+	tools := buildtools.New(repo.Root(), trusted, compilers).WithGoToolchains(toolchains)
+	goPreflight := gate.NewGoPreflight(goEnv)
 	return []port.Gate{
 		gate.NewToolchain(trusted),
 		gate.NewStructure(analyzers, repo),
 		gate.NewShell(repo, shelltools.New(repo.Root(), trusted)),
 		gate.NewHygiene(analyzers, repo),
 		gate.NewBuild(tools, repo, goPreflight),
-		gate.NewTests(analyzers, repo, testrunner.New(repo.Root(), toolpath.ProjectPython(), trusted).WithReportBases(reportBases...), repo, goanalyzer.NewSources(repo.Root()), goPreflight),
+		gate.NewTests(analyzers, repo, testrunner.New(repo.Root(), toolpath.ProjectPython()).WithReportBases(reportBases...).WithGoToolchains(toolchains), repo, goanalyzer.NewSources(repo.Root()), goPreflight),
 		gate.NewDeps(repo, manifests.Reader{}, approved, registry.New(registry.Public()), tools, time.Now),
 	}
 }

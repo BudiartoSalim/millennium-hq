@@ -7,6 +7,7 @@
 package fakego
 
 import (
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"millennium-code-qc/internal/domain"
 )
 
 // envOut names the file the fake writes the environment it got to.
@@ -36,17 +39,32 @@ func RecordEnvironment() (int, bool) {
 	if err := os.WriteFile(out, []byte(strings.Join(os.Environ(), "\x00")), 0o600); err != nil {
 		return 3, true
 	}
+	if err := os.WriteFile(out+".argv0", []byte(os.Args[0]), 0o600); err != nil {
+		return 3, true
+	}
 	return 0, true
 }
 
 // InstallRecording installs the fake, which records the environment it
-// gets, and returns the file it writes it to (see Recorded).
-func InstallRecording(t testing.TB) string {
+// gets and how it was started, and returns its toolchain (see Install) and
+// the file it writes the environment to (see Recorded and RecordedArgv0).
+func InstallRecording(t testing.TB) (domain.GoToolchain, string) {
 	t.Helper()
-	Install(t)
+	toolchain := Install(t)
 	out := filepath.Join(t.TempDir(), "env")
 	t.Setenv(envOut, out)
-	return out
+	return toolchain, out
+}
+
+// RecordedArgv0 is the name the fake was started by, as it recorded it in
+// out: the path its caller gave exec.
+func RecordedArgv0(t testing.TB, out string) string {
+	t.Helper()
+	data, err := os.ReadFile(out + ".argv0")
+	if err != nil {
+		t.Fatalf("the fake go did not run: %v", err)
+	}
+	return string(data)
 }
 
 // Recorded is the environment the fake recorded in out, sorted, without
@@ -73,22 +91,55 @@ func WithoutPWD(env []string) []string {
 	return kept
 }
 
-// Install puts a copy of the running test binary first on PATH as go.
-func Install(t testing.TB) {
+// Install puts a copy of the running test binary first on PATH as go, as
+// the bin/go of a Go toolchain of its own (see Toolchain), and returns that
+// toolchain.
+func Install(t testing.TB) domain.GoToolchain {
+	t.Helper()
+	toolchain := Toolchain(t)
+	bin := filepath.Dir(toolchain.Command)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return toolchain
+}
+
+// Toolchain copies the running test binary to the bin/go of a Go
+// toolchain of its own, off PATH, and returns that toolchain, as a Pinned
+// gives it.
+func Toolchain(t testing.TB) domain.GoToolchain {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
+	root := t.TempDir()
 	name := "go"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	if err := copyFile(self, filepath.Join(dir, name)); err != nil {
+	bin := filepath.Join(root, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := copyFile(self, filepath.Join(bin, name)); err != nil {
+		t.Fatal(err)
+	}
+	return domain.GoToolchain{Root: root, Version: "go1.26.0", Command: filepath.Join(bin, name)}
+}
+
+// Pinned gives one toolchain for every folder, as goenv.Toolchains gives
+// the one it picked, and records the folders it was asked for.
+type Pinned struct {
+	Toolchain domain.GoToolchain
+	// Err, when set, is what it gives instead.
+	Err error
+	// Asked are the folders it was asked for, in order.
+	Asked []string
+}
+
+// Pin is p's toolchain, whatever dir is.
+func (p *Pinned) Pin(_ context.Context, dir string) (domain.GoToolchain, error) {
+	p.Asked = append(p.Asked, dir)
+	return p.Toolchain, p.Err
 }
 
 // copyFile copies the executable src to the new file dst.

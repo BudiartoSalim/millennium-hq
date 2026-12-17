@@ -1,15 +1,16 @@
 // Package goenv reads the go command's settings with `go env`, the one
-// reader the engine has, and probes whether a directory can be written. The
-// go command is a trusted tool (see toolpath): it runs with the PATH of one,
-// since go.mod can name a toolchain go looks for there, and with every other
-// variable, the Go ones included, as the user set it, so a `go env -w`
-// setting in the GOENV file counts as well. The one exception reads that
-// file's GOFLAGS, which a set GOFLAGS variable hides: that go env runs with
-// GOFLAGS unset.
+// reader the engine has, probes whether a directory can be written, and
+// picks and pins the Go toolchain of each folder go vet and go test run in
+// (see Toolchains). The go command is a trusted tool (see toolpath): it
+// runs with the PATH of one, and with every other variable, the Go ones
+// included, as the user set it, so a `go env -w` setting in the GOENV file
+// counts as well, but GOTOOLCHAIN: every go env runs with
+// GOTOOLCHAIN=local, so go.mod's toolchain line starts no other go and
+// downloads none. The one exception reads that file's GOFLAGS, which a set
+// GOFLAGS variable hides: that go env runs with GOFLAGS unset.
 // GoEnvFile reads the GOENV file's settings that choose programs beside
-// their defaults, with GOTOOLCHAIN=local, so go.mod's toolchain line
-// starts no other go, and with a C compiler that cannot exist, so go env
-// starts none.
+// their defaults, with a C compiler that cannot exist, so go env starts
+// none.
 // Its subpackage fakego lets the tests stand a test binary in for go.
 package goenv
 
@@ -20,6 +21,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -160,7 +162,8 @@ func namesUnset(names []string) []string {
 var goFlagsUnset = []string{"GOFLAGS="}
 
 // Read runs `go env -json` of tools' go for names in dir, with the
-// environment of a trusted tool: every Go variable as the user set it.
+// environment of a trusted tool: every Go variable as the user set it, but
+// GOTOOLCHAIN=local, so it runs that go and no toolchain go.mod asks for.
 // -json is always on the command line: GOFLAGS applies go env's own flags
 // too, and -json makes the go command refuse -u and -w, which would change
 // the GOENV file. go env prints every name it is asked for, unset ones as
@@ -171,23 +174,17 @@ func Read(ctx context.Context, tools *toolpath.Tools, dir string, names ...strin
 	return read(ctx, tools, dir, nil, names...)
 }
 
-// read is Read with extra added to go env's environment.
+// read is Read with extra added to go env's environment, after
+// GOTOOLCHAIN=local, so extra may set it otherwise.
 func read(ctx context.Context, tools *toolpath.Tools, dir string, extra []string, names ...string) (map[string]string, error) {
 	cmd, err := tools.Command(ctx, dir, "go", append([]string{"env", "-json"}, names...)...)
 	if err != nil {
 		return nil, fmt.Errorf("go env could not run: %w", err)
 	}
-	cmd.Env = append(cmd.Env, extra...)
-	stdout := boundedio.New(maxOutput, boundedio.Refuse)
-	stderr := boundedio.New(maxOutput, boundedio.KeepHead)
-	cmd.Stdout, cmd.Stderr = stdout, stderr
-	err = cmd.Run()
-	out, overflow := stdout.Bytes()
-	if overflow != nil {
-		return nil, fmt.Errorf("go env %w", overflow)
-	}
+	cmd.Env = append(append(cmd.Env, "GOTOOLCHAIN=local"), extra...)
+	out, err := runEnv(cmd)
 	if err != nil {
-		return nil, fmt.Errorf("go env could not run: %w %s", err, strings.TrimSpace(stderr.String()))
+		return nil, err
 	}
 	env := map[string]string{}
 	if err := json.Unmarshal(out, &env); err != nil {
@@ -199,6 +196,24 @@ func read(ctx context.Context, tools *toolpath.Tools, dir string, extra []string
 		}
 	}
 	return env, nil
+}
+
+// runEnv runs the go env cmd and returns what it printed on stdout, at
+// most maxOutput bytes: more is an error, never a truncated parse. An exit
+// status other than 0 is an error holding what it printed on stderr.
+func runEnv(cmd *exec.Cmd) ([]byte, error) {
+	stdout := boundedio.New(maxOutput, boundedio.Refuse)
+	stderr := boundedio.New(maxOutput, boundedio.KeepHead)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	err := cmd.Run()
+	out, overflow := stdout.Bytes()
+	if overflow != nil {
+		return nil, fmt.Errorf("go env %w", overflow)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("go env could not run: %w %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return out, nil
 }
 
 // ProbeWritable decides whether dir can be written by writing it: it

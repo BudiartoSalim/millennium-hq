@@ -163,17 +163,28 @@ var fakeOutputs = map[string]string{
 // TestMain lets the test binary stand in for the go command (see fakego).
 func TestMain(m *testing.M) {
 	if fakego.Running() {
-		if code, ok := fakego.RecordEnvironment(); ok {
-			os.Exit(code)
-		}
-		out, ok := fakeOutputs[os.Getenv(fakeGoEnv)]
-		if !ok {
-			os.Exit(3)
-		}
-		_, _ = os.Stdout.WriteString(out)
-		os.Exit(0)
+		os.Exit(playGo())
 	}
 	os.Exit(m.Run())
+}
+
+// playGo is the fake go command: it records the environment it got when
+// asked to, then answers go env from fakeAnswers or plays one of
+// fakeOutputs, and returns its exit status.
+func playGo() int {
+	code, recorded := fakego.RecordEnvironment()
+	if answers := os.Getenv(fakeAnswers); answers != "" {
+		return answer(answers, os.Args[1:])
+	}
+	if recorded {
+		return code
+	}
+	out, ok := fakeOutputs[os.Getenv(fakeGoEnv)]
+	if !ok {
+		return 3
+	}
+	_, _ = os.Stdout.WriteString(out)
+	return 0
 }
 
 // go env's output is bounded: past the bound it is an error, never a parse
@@ -195,31 +206,42 @@ func TestReadRefusesOutputPastTheLimit(t *testing.T) {
 }
 
 // go env runs with the engine's environment, unchanged where agents write no
-// folder on PATH (see toolpath, and buildtools for one they do).
-func TestReadGetsTheEnginesEnvironmentUnchanged(t *testing.T) {
-	out := fakego.InstallRecording(t)
+// folder on PATH (see toolpath, and buildtools for one they do), but for
+// GOTOOLCHAIN=local, whatever the user set: go.mod's toolchain line starts
+// no other go and downloads none.
+func TestReadGetsTheEnginesEnvironmentWithGOTOOLCHAINLocal(t *testing.T) {
+	_, out := fakego.InstallRecording(t)
 	t.Setenv("GOFLAGS", "-tags=user")
 	t.Setenv("GOENV", filepath.Join(t.TempDir(), "goenv"))
+	t.Setenv("GOTOOLCHAIN", "go1.99.0+auto")
 	_, _ = Read(t.Context(), toolpathtest.Trusted(), t.TempDir(), "GOCACHE") // the fake prints nothing
-	if got, want := fakego.Recorded(t, out), fakego.WithoutPWD(os.Environ()); !slices.Equal(got, want) {
-		t.Fatalf("go env got the environment\n%q\nwant the engine's\n%q", got, want)
+	if got, want := fakego.Recorded(t, out), environWith("GOTOOLCHAIN=local"); !slices.Equal(got, want) {
+		t.Fatalf("go env got the environment\n%q\nwant the engine's with GOTOOLCHAIN=local\n%q", got, want)
 	}
 }
 
-// The GOENV file's GOFLAGS is read by a go env run with the engine's
-// environment but GOFLAGS, empty: the engine's own value is the last.
-func TestTheGOENVFilesGOFLAGSIsReadWithGOFLAGSUnset(t *testing.T) {
-	out := fakego.InstallRecording(t)
-	t.Setenv("GOFLAGS", "-tags=user")
-	t.Setenv("GOENV", filepath.Join(t.TempDir(), "goenv"))
-	_, _ = New(t.TempDir(), toolpathtest.Trusted()).GoSettings(t.Context()) // the fake prints nothing
-	want := []string{"GOFLAGS="}
+// environWith is the engine's environment, sorted and without PWD, with
+// set in place of the variables they name.
+func environWith(set ...string) []string {
+	want := slices.Clone(set)
 	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "GOFLAGS=") {
+		name, _, _ := strings.Cut(kv, "=")
+		if !slices.ContainsFunc(set, func(s string) bool { return strings.HasPrefix(s, name+"=") }) {
 			want = append(want, kv)
 		}
 	}
-	if got, want := fakego.Recorded(t, out), fakego.WithoutPWD(want); !slices.Equal(got, want) {
+	return fakego.WithoutPWD(want)
+}
+
+// The GOENV file's GOFLAGS is read by a go env run with the engine's
+// environment but GOFLAGS, empty, and GOTOOLCHAIN=local: the engine's own
+// values are the last.
+func TestTheGOENVFilesGOFLAGSIsReadWithGOFLAGSUnset(t *testing.T) {
+	_, out := fakego.InstallRecording(t)
+	t.Setenv("GOFLAGS", "-tags=user")
+	t.Setenv("GOENV", filepath.Join(t.TempDir(), "goenv"))
+	_, _ = New(t.TempDir(), toolpathtest.Trusted()).GoSettings(t.Context()) // the fake prints nothing
+	if got, want := fakego.Recorded(t, out), environWith("GOFLAGS=", "GOTOOLCHAIN=local"); !slices.Equal(got, want) {
 		t.Fatalf("go env got the environment\n%q\nwant the engine's with GOFLAGS empty\n%q", got, want)
 	}
 }

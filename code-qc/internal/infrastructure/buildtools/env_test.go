@@ -2,6 +2,7 @@ package buildtools
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -78,30 +79,62 @@ func playGo() int {
 	return code
 }
 
-// The engine never sets, overrides or appends a Go variable: with GOCACHE,
-// GOFLAGS and GOENV set by the user, go vet and go env get an environment
-// equal to the engine's, but for the PATH folders agents can write (SR-3).
-func TestGoToolsGetEveryVariableButPathUnchanged(t *testing.T) {
-	root := repoWith(t, map[string]string{"go.mod": "module m\n\ngo 1.25\n"})
+// go vet runs the go command of the toolchain pinned in the module, by its
+// absolute path, with the environment of a trusted tool, the engine's but
+// for the PATH folders agents can write, and GOTOOLCHAIN=local and that
+// toolchain's GOROOT added; go env runs the trusted go with
+// GOTOOLCHAIN=local added. Every other variable the user set, GOCACHE,
+// GOFLAGS and GOENV included, reaches both unchanged (SR-3, SR-11e).
+func TestGoToolsGetEveryVariableButPathAndToolchain(t *testing.T) {
+	root := repoWith(t, map[string]string{"svc/go.mod": "module m\n\ngo 1.25\n"})
 	for _, tt := range []struct {
-		name string
-		run  func(tools *Tools) error
+		name   string
+		pinned bool
+		run    func(tools *Tools) error
 	}{
-		{"go vet", func(tools *Tools) error { _, err := tools.GoVet(t.Context(), ""); return err }},
-		{"go env", func(tools *Tools) error { _, err := tools.GoEnv(t.Context(), ""); return err }},
+		{"go vet", true, func(tools *Tools) error { _, err := tools.GoVet(t.Context(), "svc"); return err }},
+		{"go env", false, func(tools *Tools) error { _, err := tools.GoEnv(t.Context(), "svc"); return err }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			out := fakego.InstallRecording(t)
+			trusted, out := fakego.InstallRecording(t)
+			toolchain := fakego.Toolchain(t)
 			t.Setenv("GOCACHE", filepath.Join(t.TempDir(), "cache"))
 			t.Setenv("GOFLAGS", "-tags=user")
 			t.Setenv("GOENV", filepath.Join(t.TempDir(), "goenv"))
+			t.Setenv("GOTOOLCHAIN", "go1.99.0+auto")
 			bin := filepath.Join(root, "node_modules", ".bin")
 			toolpathtest.FirstOnPath(t, bin)
-			_ = tt.run(newTools(t, root, toolpathtest.Trusted(root))) // the fake prints nothing a tool would
-			if got, want := fakego.Recorded(t, out), userEnviron(t, bin); !slices.Equal(got, want) {
-				t.Fatalf("%s got the environment\n%q\nwant the engine's without %s on PATH\n%q", tt.name, got, bin, want)
+			pinned := &fakego.Pinned{Toolchain: toolchain}
+			_ = tt.run(newTools(t, root, toolpathtest.Trusted(root)).WithGoToolchains(pinned)) // the fake prints nothing a tool would
+			added := []string{"GOTOOLCHAIN=local"}
+			wantArgv0, wantAsked := trusted.Command, []string(nil)
+			if tt.pinned {
+				added, wantArgv0, wantAsked = append(added, "GOROOT="+toolchain.Root), toolchain.Command, []string{filepath.Join(root, "svc")}
+			}
+			if got := fakego.RecordedArgv0(t, out); got != wantArgv0 || !slices.Equal(pinned.Asked, wantAsked) {
+				t.Errorf("%s ran %q, asked for the toolchains of %q; want %q and %q", tt.name, got, pinned.Asked, wantArgv0, wantAsked)
+			}
+			if got, want := fakego.Recorded(t, out), userEnviron(t, bin, added...); !slices.Equal(got, want) {
+				t.Fatalf("%s got the environment\n%q\nwant the engine's without %s on PATH, with %q\n%q", tt.name, got, bin, added, want)
 			}
 		})
+	}
+}
+
+// go vet does not run without a pinned toolchain: when the pick refused
+// the module, its error is go vet's, and no go runs.
+func TestGoVetDoesNotRunWithoutAPinnedToolchain(t *testing.T) {
+	root := repoWith(t, map[string]string{"go.mod": "module m\n\ngo 1.25\n"})
+	toolchain, out := fakego.InstallRecording(t)
+	refused := errors.New("no verified go1.99.0")
+	if _, err := newTools(t, root, toolpathtest.Trusted()).WithGoToolchains(&fakego.Pinned{Toolchain: toolchain, Err: refused}).GoVet(t.Context(), ""); !errors.Is(err, refused) {
+		t.Errorf("GoVet: %v; want the pick's error", err)
+	}
+	if _, err := New(root, toolpathtest.Trusted(), nil).GoVet(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "no Go toolchain was pinned") {
+		t.Errorf("GoVet without toolchains: %v; want it refused", err)
+	}
+	if _, err := os.Stat(out); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a go ran: %v", err)
 	}
 }
 

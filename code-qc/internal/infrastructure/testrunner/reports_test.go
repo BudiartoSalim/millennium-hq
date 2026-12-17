@@ -10,7 +10,6 @@ import (
 
 	"millennium-code-qc/internal/application/port"
 	"millennium-code-qc/internal/infrastructure/goenv/fakego"
-	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
 )
 
 const (
@@ -92,11 +91,11 @@ func reportPathOf(args []string) string {
 // the error, how long it took and the base.
 func fakeSuite(t *testing.T, suite, report string) (port.TestResult, error, time.Duration, string) {
 	t.Helper()
-	fakego.Install(t)
+	toolchain := fakego.Install(t)
 	t.Setenv(fakeReport, report)
 	root := repoWith(t, map[string]string{"go.mod": "module m\n\ngo 1.25\n"})
 	base := t.TempDir()
-	runner := New(root, []string{"go"}, toolpathtest.Trusted()).WithReportBases(base)
+	runner := New(root, []string{"go"}).WithReportBases(base).WithGoToolchains(&fakego.Pinned{Toolchain: toolchain})
 	start := time.Now()
 	var result port.TestResult
 	var err error
@@ -182,7 +181,7 @@ func TestReportDirectoryIsRemovedOnEveryPath(t *testing.T) {
 		"lib_test.go": "package m\n\nimport \"testing\"\n\nfunc TestF(t *testing.T) { t.Fatal(\"fails\") }\n",
 	})
 	base := t.TempDir()
-	result, err := New(failing, nil, toolpathtest.Trusted()).WithReportBases(base).GoTest(t.Context(), "")
+	result, err := goRunner(t, failing).WithReportBases(base).GoTest(t.Context(), "")
 	if err != nil || !result.Failed {
 		t.Fatalf("GoTest = %+v, %v; want a failing suite", result, err)
 	}
@@ -198,7 +197,7 @@ func TestReportBases(t *testing.T) {
 		t.Fatal(err)
 	}
 	usable := t.TempDir()
-	runner := New(t.TempDir(), nil, toolpathtest.Trusted()).WithReportBases(file, "relative", filepath.Join(usable, "new"))
+	runner := New(t.TempDir(), nil).WithReportBases(file, "relative", filepath.Join(usable, "new"))
 	dir, err := runner.reportDir()
 	if err != nil || filepath.Dir(dir) != filepath.Join(usable, "new") {
 		t.Fatalf("reportDir = %q, %v; want a directory under %s", dir, err, filepath.Join(usable, "new"))

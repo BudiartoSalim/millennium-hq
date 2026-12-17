@@ -3,6 +3,7 @@ package buildtools
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -43,18 +44,20 @@ func TestPlantedToolsNeverRun(t *testing.T) {
 	}
 }
 
-// go looks for the toolchain go.mod names on PATH: one planted in the
-// repository is not there for it to find (AC-7, SR-3). Real go.
+// go looks for the toolchain go.mod names on PATH when it picks one: one
+// planted in the repository is not there for it to find, so go vet does not
+// run, and says which toolchain was not found; go env, run with
+// GOTOOLCHAIN=local, looks for none (AC-7, SR-3, AC-16). Real go.
 func TestAPlantedToolchainNeverRuns(t *testing.T) {
 	root := repoWith(t, map[string]string{"go.mod": "module m\n\ngo 1.99.9\n", "a.go": "package m\n"})
 	planted := toolpathtest.Plant(t, filepath.Join(root, ".venv", "bin"), "go1.99.9")
 	t.Setenv("GOTOOLCHAIN", "path")
 	tools := newTools(t, root, toolpathtest.Trusted(root))
-	if _, err := tools.GoVet(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "go1.99.9") {
-		t.Errorf("GoVet: err = %v; want go to look for the toolchain and not find it", err)
+	if _, err := tools.GoVet(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "go1.99.9") || !strings.Contains(err.Error(), "go.mod") {
+		t.Errorf("GoVet: err = %v; want no toolchain go1.99.9, which go.mod asks for", err)
 	}
-	if _, err := tools.GoEnv(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "go1.99.9") {
-		t.Errorf("GoEnv: err = %v; want go to look for the toolchain and not find it", err)
+	if env, err := tools.GoEnv(t.Context(), ""); err != nil || env["GOSUMDB"] == "" {
+		t.Errorf("GoEnv = %q, %v; want the trusted go's own answer", env, err)
 	}
 	planted.AssertNotRun(t)
 }
@@ -85,17 +88,21 @@ func TestProjectToolsAreTheUsersOwn(t *testing.T) {
 }
 
 // userEnviron is the engine's environment as a trusted tool gets it when
-// agents write dir, the first folder on PATH: without dir, and nothing else
-// changed.
-func userEnviron(t *testing.T, dir string) []string {
+// agents write dir, the first folder on PATH: without dir, with added in
+// place of the variables they name, and nothing else changed.
+func userEnviron(t *testing.T, dir string, added ...string) []string {
 	t.Helper()
 	rest, ok := strings.CutPrefix(os.Getenv("PATH"), dir+string(os.PathListSeparator))
 	if !ok {
 		t.Fatalf("%s is not first on PATH", dir)
 	}
-	var env []string
+	env := slices.Clone(added)
 	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "PATH=") {
+		name, _, _ := strings.Cut(kv, "=")
+		if slices.ContainsFunc(added, func(a string) bool { return strings.HasPrefix(a, name+"=") }) {
+			continue
+		}
+		if name == "PATH" {
 			kv = "PATH=" + rest
 		}
 		env = append(env, kv)
