@@ -3,6 +3,122 @@
 User-facing changes to millennium and its engine, `millennium-code-qc`.
 Releases of the engine are tagged `code-qc/vX.Y.Z` (see docs/releasing.md).
 
+## Unreleased
+
+Hooks run only trusted code: no program, and no code loaded, from a place
+agents write. The spec is `docs/specs/hook-runs-only-trusted-code.md`; its
+decisions and evidence are in
+`docs/specs/hook-runs-only-trusted-code.decisions.md`.
+
+### Breaking
+
+- **Trusted tools found only in `.venv` or `node_modules/.bin` block.**
+  `git`, `go`, `gofmt`, `node`, the Python of the analyzer helper, `bash`
+  and `shellcheck` are used only from folders agents cannot write: never
+  from the folder the session started in, the repository's working tree,
+  its main checkout or any worktree, reached by name or through a link, so
+  not from the repository's `.venv/bin` or `node_modules/.bin`, which an
+  active virtualenv, `npm run` and `npx` put first on `PATH`. The next copy
+  on `PATH` runs instead; when there is none, the gate blocks with
+  `tool-missing`, naming where the ignored copy is, and for `git` every
+  hook blocks. A Python found only in the repository's `.venv` blocks:
+  install Python 3.10 or newer outside the repository. Relative and empty
+  `PATH` entries are ignored. Test suites, mypy and `npm` still run with
+  your `PATH`, a virtualenv's included. See docs/checks.md.
+- **Only genuine TypeScript releases run.** The TypeScript checks run only
+  a stable release from 4.0 to 6.0.3 whose files the engine reads or runs
+  are byte for byte those npm published, checked against hashes the engine
+  embeds. A patched or modified compiler (`patch-package`, an edited file),
+  a pre-release, a release older than 4.0 and one newer than the engine are
+  refused with `analysis-failed` and `build`'s `tool-failed`, naming the
+  package and the version it claims; `npm ci` restores a genuine one. The
+  engine runs its own copy of the release, kept in the plugin's data
+  directory (`$CLAUDE_PLUGIN_DATA/typescript`) or the user cache directory
+  (`millennium/typescript`), up to about 19 MB per version. See
+  docs/checks.md.
+- **`tsc` reuses no build-info file.** It runs with a new private
+  `--tsBuildInfoFile` and `--generateTrace null`, so it writes nothing
+  where `tsconfig.json`'s `tsBuildInfoFile` or `generateTrace` point, and
+  every type check is a full one: `incremental` saves no time in the gates.
+- **mypy runs in the full tier only.** It imports the plugins its config
+  names, which are the project's code, so the hooks' fast tier no longer
+  runs it; every fast-tier report says `not run: mypy` (`notRun` in JSON),
+  and a missing mypy blocks only the full tier. Run
+  `millennium-code-qc gate --tier full` for mypy's findings.
+- **GOENV file settings that choose a program block the Go tools** (rule
+  `goenv-file` in `build` and `tests`, which cannot be disabled): `GOROOT`,
+  `CC`, `CXX`, `AR`, `FC`, `GCCGO`, `PKG_CONFIG`, `GOCACHEPROG`, `GOAUTH`,
+  the `CGO_*FLAGS` and the `CGO_*FLAGS_ALLOW` set by `go env -w` to other
+  than their defaults. The finding names each with its value and default,
+  and gives the `go env -u` line that removes them. The same settings in
+  the environment are yours and pass. See docs/checks.md.
+- **Go's toolchain is picked, then pinned.** When `go.mod`, `go.work` or
+  `GOTOOLCHAIN` asks for another Go, the trusted `go` picks it with
+  agent-writable folders off `PATH` and its checksum checked against
+  sum.golang.org, and `go vet` and `go test` run that toolchain's go by
+  absolute path with `GOTOOLCHAIN=local` and its `GOROOT`; a wrapper named
+  `go` on `PATH` no longer sees them. These now block, as `tool-failed`
+  with a message saying what to do: a `GOMODCACHE` inside the repository
+  or not absolute; a GOENV-file `GOTOOLCHAIN` older than the `go` on
+  `PATH`, or not a release name (fix:
+  `GOTOOLCHAIN=local go env -u GOTOOLCHAIN`); a `go` on `PATH` older than
+  1.23, or a development build; a picked toolchain inside the repository,
+  or whose `GOVERSION` is not a release name; and a toolchain no verified
+  copy of which can be had. A lone `file://` `GOPROXY` no longer downloads
+  toolchains unverified, so an air-gapped mirror with `GOSUMDB=off` no
+  longer supplies them: install the `go1.X` outside the repository, or
+  point `GOSUMDB` at a mirror of sum.golang.org. See docs/checks.md.
+- **`MILLENNIUM_CODE_QC` must be an absolute path** of an executable
+  regular file (in Git Bash also `C:/...` or `C:\...`). A bare name or a
+  relative path now exits 2 instead of being looked up on `PATH` or in the
+  hook's working directory. See docs/install.md.
+- **The launcher takes its own tools only from system folders**
+  (`/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`, `/usr/local/bin`,
+  `/run/current-system/sw/bin`, `/mingw64/bin`, `/clangarm64/bin`), never
+  from `PATH`. A `sha256sum`, `curl` or `uname` found only elsewhere (a
+  Homebrew prefix other than `/usr/local`, a user folder) exits 2 naming
+  the tool. See docs/hooks.md.
+- **A worktree record whose `gitdir` is a link is refused** in a
+  repository whose common git directory is not named `.git` (a bare
+  `repo.git` with worktrees, `--separate-git-dir`), as it already was
+  elsewhere: every write blocks until you remove the record, then run
+  `git worktree prune`. A named pipe, a folder or another special file
+  there blocks at once instead of holding git and the hook.
+
+### Engine
+
+- **Not covered**, documented in docs/checks.md: version-manager shims
+  outside the repository that obey repository files (asdf's
+  `.tool-versions` and `path:` versions); what Claude Code itself starts
+  from `PATH`; project tools in the full tier, which run the project's
+  code; folders outside the repository that agents can write, a Go module
+  cache among them; GOENV settings that a Go release newer than the engine
+  adds. A session started
+  in the root of a file system protects only the repository around its
+  working directory; outside any repository, with no git it can trust, a
+  hook passes unless `GIT_DIR` or `GIT_WORK_TREE` is set.
+- **The analyzer helper's Python runs with `-I -S`**, so a virtualenv's
+  `.pth` files and an editable install's `sitecustomize.py` do not run.
+- **node runs the compiler behind a module guard**: it loads only Node's
+  own modules and the copy's files, without `NODE_OPTIONS`, `NODE_PATH`,
+  `NODE_ENV` and `TS_ETW_MODULE_PATH`, and without a compile cache; a plain
+  `--max-old-space-size` from `NODE_OPTIONS` is kept.
+- **Files read for analysis refuse a named pipe at once**, even one put in
+  a file's place after it was looked at, as do the reads of worktree
+  records.
+
+### Release and CI
+
+- **`scripts/typescript-releases.sh`** makes the engine's list of genuine
+  TypeScript releases from the npm registry, checking each release's
+  registry signature against npm's pinned keys and its integrity hash. See
+  docs/releasing.md.
+- **`scripts/verify.sh` and `scripts/release-build.sh` run on Linux and
+  macOS only**; elsewhere, Git Bash included, they refuse to start and say
+  to run them in WSL.
+- The Windows workflow also runs the tests of the trusted tool lookup and
+  of the TypeScript runner.
+
 ## 0.6.0
 
 Eval scoring fixes and a re-score mode, Linux CI, and engine hardening from

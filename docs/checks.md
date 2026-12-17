@@ -7,19 +7,20 @@ This page lists each rule, what it enforces, and how to fix it.
 `tests` and `deps` gates, for Go, TypeScript, Python and shell.
 
 **Tiers.** The **fast** tier is what hooks run on every agent turn; the
-**full** tier is the default for `gate` and `audit`. They differ in two
+**full** tier is the default for `gate` and `audit`. They differ in three
 places: the fast tier checks that changed logic comes with changed tests, and
-the full tier also runs the test suites and measures coverage; and the
+the full tier also runs the test suites and measures coverage; the
 supply-chain checks that need the network (release age, vulnerabilities,
-registry signatures) run in the full tier only.
+registry signatures) run in the full tier only; and so does mypy, which runs
+the project's own code (see [`build`](#build)).
 
 How each language is read:
 
 | Language | Parser | Needs |
 |---|---|---|
 | Go | The Go standard library, inside the engine | Nothing extra |
-| TypeScript | The project's own `typescript` package, through a small helper run with `node` | The project's dependencies installed (`npm ci`) and TypeScript 6 or older: TypeScript 7 no longer ships the compiler API the helper uses, and blocks with a message saying so |
-| Python | Python's `ast` module, through a small helper | Python 3.10 or newer |
+| TypeScript | The engine's own copy of the project's TypeScript compiler, through a small helper run with `node` (see [Genuine TypeScript only](#genuine-typescript-only)) | The project's dependencies installed (`npm ci`), with a genuine stable TypeScript release from 4.0 to 6.0.3: TypeScript 7 no longer ships the compiler API the helper uses, and blocks with a message saying so |
+| Python | Python's `ast` module, through a small helper | Python 3.10 or newer, installed outside the repository |
 | Shell | Line by line, for comments and risky constructs; `bash -n` and shellcheck in the `shell` gate | `bash`, and `shellcheck` unless `"shell": {"lint": "off"}` |
 
 Shell scripts are `.sh` and `.bash` files, and extensionless files whose
@@ -28,20 +29,121 @@ length, nesting and complexity need a full shell grammar, so they do not apply
 to shell yet; the maintainability reviewer covers them.
 
 The helpers ship inside the engine. They read nothing but the file they are
-given and the project's own `typescript`; Python runs isolated (`-I`), so
-modules in the repository or on `PYTHONPATH` cannot run in their place.
+given and the engine's copy of the project's compiler. Python runs isolated
+(`-I`) and without site-packages (`-S`), so modules in the repository or on
+`PYTHONPATH`, a virtualenv's `.pth` files and the `sitecustomize.py` of an
+editable install cannot run in their place.
+
+## The programs the engine runs
+
+Hooks run the engine outside the agents' sandbox, with your rights, and the
+engine starts programs to read and check code. A program an agent, or a
+dependency's install script, put in the repository would run with your
+rights too, and could report a pass it did not earn. So the engine tells
+two kinds of program apart.
+
+**Trusted tools** read or check code, in every tier: `git`, `go` (for
+`go env`, and to pick the Go toolchain that `go vet` and `go test` run from:
+see [Go toolchains](#go-toolchains)), `gofmt`, `node`, the Python that runs the
+analyzer helper, `bash` and `shellcheck`. The engine finds each on `PATH`,
+but uses a copy only when neither its `PATH` folder nor any link on the way
+to the file lies in a folder agents can write: the folder the session
+started in (`CLAUDE_PROJECT_DIR`), the repository's working tree, its main
+checkout and every other worktree, reached by name or through a link. So a
+`git`, `node` or `python3` in the repository's `.venv/bin` or
+`node_modules/.bin`, which an active virtualenv, `npm run` and `npx` put
+first on `PATH`, is passed over, and the next one on `PATH` runs. Folders
+are compared by what they are, not by how they are spelled, so another
+letter case, a link or a Windows short name leads to the same folder.
+Relative and empty `PATH` entries (`bin`, `.`, an empty one) are ignored:
+each names a different folder in every directory a program runs in. Tool
+folders that are git checkouts of their own outside the repository (nvm,
+pyenv, Homebrew) are used as before.
+
+Each trusted tool runs by its absolute path, with a `PATH` of the folders
+that are left, so what it starts through `PATH` is found there too; on
+Windows also with `NoDefaultCurrentDirectoryInExePath=1`, so that it does
+not look in its working directory first. `go test` is the exception: it
+gets your `PATH`, since the tests it runs are the project's, but runs the go
+command of the toolchain the trusted `go` picked, never a `go` or `go1.X`
+from your `PATH`.
+
+The folders agents can write are worked out before the engine runs any
+program, from files alone, the way git finds a repository: for the event's
+working directory, the engine's own and `CLAUDE_PROJECT_DIR`, the nearest
+folder at or above it with a `.git` entry, that repository's main checkout
+and its linked worktrees (read from git's records under `.git/worktrees/`).
+`CLAUDE_PROJECT_DIR` itself always counts. Once git has answered, the
+repository's root and worktrees as git names them are added before any
+other tool is looked up. Claude Code sets `CLAUDE_PROJECT_DIR` for hooks;
+pi does not, so there the working directories alone decide.
+
+When the only copy of a trusted tool lies in such a folder, the gate blocks
+with `tool-missing`, and the message says where the copy is and why it is
+not used:
+
+```
+go is required because languages includes go, but it cannot be run: go is at /work/app/.venv/bin/go, which the engine does not run: its path leads through /work/app, where agents can write, so it may not be the program it claims to be; install go outside the repository, in a folder on PATH
+```
+
+For Python it says to install Python 3.10 or newer outside the repository:
+a Python found only in the repository's `.venv` blocks, even when it is a
+link to a system Python, since the folder it is found through is the
+repository's. A copy found only through a relative `PATH` entry is named
+with the reason `its PATH entry is not an absolute path`. For `git`, which
+the engine needs before any gate, every hook blocks instead, with
+`git, which the engine needs to find the repository, cannot be run:` and
+the same explanation.
+
+**Project tools** run the project's own code on purpose: the test suites,
+mypy, which imports the plugins the project's mypy config names, and `npm`
+(`npm audit signatures`). They run in the full tier only, which you or the
+tech lead start, and they are found on and given your `PATH` as you set it,
+an active virtualenv's included: a full-tier run in the repository's
+virtualenv runs the Python suite with that virtualenv's Python.
+
+What this does not cover:
+
+- **Version-manager shims that obey repository files.** A shim outside the
+  repository, such as asdf's, picks the program to run from a file in the
+  repository (`.tool-versions`), and asdf's `path:` versions run a program
+  from any folder that file names. The engine sees only the shim, which it
+  trusts. Where agents could change that file, keep such shims off the
+  `PATH` hooks run with, or install the tools without them.
+- **What Claude Code itself starts from `PATH`**, such as the shell it runs
+  a hook's command with, before the engine runs.
+- **Project tools are not confined.** The full tier runs the project's
+  tests and mypy's plugins with your rights, as running the tests yourself
+  does. Agents run them in their sandbox; run the full gate where you would
+  run the tests.
+- **Other folders agents can write.** Only the folders above count. A
+  folder outside them that your sandbox settings let agents write (the
+  session's temporary directory, an extra writable directory), or under pi
+  any folder you can write, is trusted: keep such folders off `PATH`.
+- **A Go module cache outside the repository** that agents can write: see
+  [Go toolchains](#go-toolchains).
+- **The root of a file system** never counts as a folder agents can write,
+  since it would leave no tool to trust. A session started in `/`, as in
+  many containers, protects only the repository around the working
+  directory and its worktrees; a repository whose working tree is the root
+  itself, or a Windows `subst` drive used at its root, is not protected.
+- **Outside any repository.** Where no folder at or above the working
+  directory has a `.git` entry and no git can be trusted, a hook passes, as
+  it does in any folder outside a repository; with `GIT_DIR` or
+  `GIT_WORK_TREE` set it blocks instead, since git would find the
+  repository they name.
 
 ## `toolchain`
 
 | Rule | Fires when | Fix |
 |---|---|---|
-| `tool-missing` | A tool the configured checks need cannot be found on `PATH`. | Install it. The message says which tool and why it is needed. |
+| `tool-missing` | A tool the configured checks need cannot be found on `PATH`, or only in a folder agents can write (see [The programs the engine runs](#the-programs-the-engine-runs)). | Install it, outside the repository, in a folder on `PATH`. The message says which tool, why it is needed, and where an ignored copy is. |
 
 Required tools per language: Go needs `go` and `gofmt`; TypeScript needs
 `node`; Python needs `python3`, `python` or `py`; `"python": {"typeCheck":
-"mypy"}` adds `mypy`; shell needs `bash`, plus `shellcheck` unless
-`"shell": {"lint": "off"}`. A missing tool always blocks: a check that cannot run
-never counts as a pass.
+"mypy"}` adds `mypy`, in the full tier only, which alone runs it; shell
+needs `bash`, plus `shellcheck` unless `"shell": {"lint": "off"}`. A missing
+tool always blocks: a check that cannot run never counts as a pass.
 
 ## `structure`
 
@@ -114,24 +216,102 @@ by `audit`. The layers and their rules come from the convention: see
 
 | Rule | Fires when | Fix |
 |---|---|---|
-| `analysis-failed` | A file cannot be read or parsed: a syntax error, a symlink, a file larger than 4 MiB, a Go file without `go.mod` in its folder or any folder above it in the repository, a TypeScript project whose dependencies are not installed or whose TypeScript is 7 or newer, Python older than 3.10. | Fix the cause the message names. Exclude generated or vendored files in the config. |
+| `analysis-failed` | A file cannot be read or parsed: a syntax error, a symlink, a named pipe or other special file (refused at once, even one put in the file's place while it is read), a file larger than 4 MiB, a Go file without `go.mod` in its folder or any folder above it in the repository, a TypeScript project whose dependencies are not installed, whose TypeScript is not a genuine listed release (see [Genuine TypeScript only](#genuine-typescript-only)) or is 7 or newer, Python older than 3.10. | Fix the cause the message names. Exclude generated or vendored files in the config. |
 | `component-ambiguous` | Two components match a file equally. | Make one component's pattern more specific. |
 | `analysis-unavailable` | A component lists a language whose code checks this engine version does not have. | None: the code cannot pass until an analyzer for it ships. |
 | `convention-unavailable` | A component's convention has no pack (only possible when the config was not loaded through the engine), or its pack governs the component's language but has no layer paths for it. | Add the language's paths to the pack, or remove the language from the pack's `languages`. |
 
-TypeScript is read with the project's own `typescript` package, which the
-engine loads only from a `node_modules` folder inside the repository: it
-looks for `node_modules/typescript` in the folder of the file's nearest
-`package.json` and in each folder above it up to the repository root, and
-nowhere else. A `node_modules` folder above the repository, `NODE_PATH` and
-Node's global folders (`~/.node_modules`, `~/.node_libraries`,
-`<prefix>/lib/node`) are never searched: the engine runs from hooks, and a
-`typescript` anyone could put there would run with your rights. A
+TypeScript is read with the engine's copy of the project's compiler (see
+[Genuine TypeScript only](#genuine-typescript-only)). When it cannot be
+used, `analysis-failed` says `the typescript package cannot be loaded for
+<file>` and why.
+
+## Genuine TypeScript only
+
+The TypeScript checks (the analyzer behind `structure`, `hygiene` and
+`tests`, and `tsc` in `build`) use the project's TypeScript compiler, but
+never run the package in `node_modules`, which an agent or a dependency's
+install script could have changed. The engine embeds a list of every
+stable TypeScript release from 4.0 to 6.0.3, as npm published them, with
+the size and SHA-256 of each file of a release it reads or runs:
+`lib/typescript.js` (the compiler API), `lib/tsc.js`, `lib/_tsc.js` where
+the release has it, and the `lib/lib*.d.ts` declarations. For each project
+it:
+
+1. finds the project's `node_modules/typescript` (below);
+2. reads the version its `package.json` claims, as data: no code of the
+   package runs to find it, and nothing else in `package.json` matters;
+3. refuses a version that is not on the list: a pre-release (`-beta`,
+   `-rc`, `-dev`), a release older than 4.0, a patched compiler that
+   states its own version, or a release newer than the engine;
+4. reads each listed file without following a link or waiting on a named
+   pipe, and refuses the package unless every one is byte for byte the
+   release's; other files in the package are never read, so they may
+   differ;
+5. runs its own copy of exactly those files, checked again before each run
+   (see [The engine's copy](#the-engines-copy)).
+
+It looks for `node_modules/typescript` in the folder of the file's (or the
+TypeScript project's) nearest `package.json` and in each folder above it up
+to the repository root, and nowhere else. A `node_modules` folder above the
+repository, `NODE_PATH` and Node's global folders (`~/.node_modules`,
+`~/.node_libraries`, `<prefix>/lib/node`) are never searched. A
 `node_modules` inside the repository that links elsewhere (pnpm's layout)
-counts, since where it stands is judged before the link is followed. When
-none is found, `analysis-failed` says `the typescript package cannot be
-loaded for <file>`, lists each folder it searched, and asks you to install
-the project's dependencies (`npm ci`) inside the repository.
+counts, since where it stands is judged before the link is followed; npm's
+and yarn's `node_modules` layouts work as well.
+
+What blocks, and what to do (the analyzer's findings are `analysis-failed`,
+`tsc`'s are `build`'s `tool-failed`; `<package>` is the package folder
+relative to the repository's root, and a claimed version is quoted, with
+every byte that is not printable ASCII escaped, and cut after 40
+characters):
+
+| Message says | Why | Fix |
+|---|---|---|
+| `<package> claims TypeScript "<version>", which is not a release millennium runs: it runs only the stable releases from 4.0 to 6.0.3, as published, never a pre-release, a patched compiler or a release newer than the engine` | The version is not on the list. | Install a listed release and run `npm ci`. A release newer than 6.0.3 needs a newer engine. |
+| `<package> claims TypeScript "<version>", but its lib/tsc.js is not that release's: its content differs` (or `its size differs`, `it is missing`, `it is a symlink, not a regular file`) | A file the engine runs or reads is not the release's: a patched compiler (`patch-package`, an edited file), a partial install, a link. | Reinstall the project's dependencies (`npm ci`), which restores the genuine release byte for byte. A patched TypeScript cannot be approved. |
+| `typescript "<version>" in <package> has no classic compiler API (TypeScript 7 replaced it)` | TypeScript 7 or later. | Use TypeScript 6 or older for the checks. |
+| `it is in none of "<folder>", ..., and millennium looks for it only inside the repository` | No `node_modules/typescript` was found. | Install the project's dependencies (`npm ci`) inside the repository. |
+| `the engine could not keep its copy of TypeScript <version>` | No place for the copy could be used (see below). | Fix what the message names after it, such as a full disk or a plugin data directory inside the repository. |
+| `millennium runs no script but its own, and <file> is not the one the engine wrote` | The file node was given changed after the engine wrote it. | Run the check again. |
+
+### The engine's copy
+
+The engine keeps its copy of a release in the first of these where it is,
+or can be made, whole:
+
+1. `$CLAUDE_PLUGIN_DATA/typescript/<version>`, the plugin's data
+   directory, which sandboxed agents cannot write;
+2. `millennium/typescript/<version>` in the user cache directory
+   (`~/.cache` on Linux, `~/Library/Caches` on macOS, `%LocalAppData%` on
+   Windows);
+3. a fresh temporary folder readable by you only, removed when the run
+   ends.
+
+A place that is not absolute, or lies in or is reached through a folder
+agents can write, is skipped. A copy holds the listed files under `lib/`
+and nothing else (19 MB for 6.0.3). It is built beside its place and
+renamed into it, and hashed again before every run, where an entry that is
+not listed fails it too; a copy that fails is made anew once from the
+project's package, read and checked again, and then replaced by a temporary
+one. Copies of versions you no longer use stay until you delete them; the
+engine makes a deleted one again. The scripts node runs for the engine
+(the analyzer helper and the runner of `tsc`) are kept beside the copies,
+in `typescript/scripts/<sha256>.js`, or in a fresh temporary folder
+readable by you only, and node runs a script only when its bytes match the
+hash the engine gives it.
+
+`node` is a trusted tool (see
+[The programs the engine runs](#the-programs-the-engine-runs)), and runs
+the copy with a module guard: whatever the environment says, it loads no
+module but Node's own and the copy's files, so the modules a compiler asks
+for on its own (`source-map-support`, `@microsoft/typescript-etw`) are not
+loaded from the repository. It runs without `NODE_OPTIONS`, `NODE_PATH`,
+`NODE_ENV` and `TS_ETW_MODULE_PATH`, and with
+`NODE_DISABLE_COMPILE_CACHE=1`, so no compile cache feeds it code it did
+not read from the copy. A plain `--max-old-space-size=<n>` in
+`NODE_OPTIONS` is passed on as an argument (the last one), so a large
+project keeps the heap it needs.
 
 ## `shell`
 
@@ -199,18 +379,50 @@ Runs each language's own tools on the modules and projects a change touches.
 |---|---|---|
 | `gofmt` | A changed Go file is not gofmt-formatted. | Run `gofmt -w` on it. |
 | `vet` | `go vet ./...` reports a problem, or a compile error, anywhere in a touched module. | Fix it. Compile errors outside the changed files still block: the change may be what broke them. |
-| `type-error` | The project's own `tsc --noEmit` reports an error in a touched TypeScript project, or mypy (when `"python": {"typeCheck": "mypy"}`) reports one in the changed Python files. | Fix the type error. |
+| `type-error` | `tsc --noEmit`, run from the engine's copy of the project's compiler, reports an error in a touched TypeScript project, or mypy (when `"python": {"typeCheck": "mypy"}`, in the full tier only) reports one in the changed Python files. | Fix the type error. |
 | `tsconfig-weakened` | The effective tsconfig, with `extends` resolved by `tsc --showConfig`, does not set `"strict": true`, or switches an option of the strict family (`strictNullChecks`, `noImplicitAny`, ...) back off. | Restore strict mode. |
 | `tsconfig-missing` | A TypeScript file has no `tsconfig.json` at or above it inside its component. | Add one. |
 | `go-module-outside-component` | A changed Go file has no `go.mod` that is a regular file at or above it inside its component, but one above the component in the repository (component `svc/pkg`, `go.mod` in `svc`). The gates build and test only modules inside a component, so neither `go vet` nor `go test` would run on it. A `go.mod` that is not a regular file, such as a link, does not count, and the other gates report it too. One finding per file. A Go file with no `go.mod` anywhere is `structure`'s `analysis-failed` instead. | Make the component's path the module's folder or one above it (`svc`), or give the component its own `go.mod` as a regular file. |
-| `tool-failed` | A tool could not run or failed without output the engine can read. | The message carries the tool's own output. |
+| `tool-failed` | A tool could not run or failed without output the engine can read; for `go vet`, also when no Go toolchain may run (`go vet: <why>`, see [Go toolchains](#go-toolchains)). | The message carries the tool's own output, or says what to change. |
 | `go-cache` | The go command cannot write the build cache it would use, so no Go tool ran (see [Go caches](#go-caches)). | Run the line the message gives, then run the gate again. |
 | `goflags` | `GOFLAGS` holds a flag off the allowlist, so no Go tool ran (see [GOFLAGS](#goflags)). | Run the line the message gives: it keeps the allowed flags and drops the rest. |
+| `goenv-file` | The GOENV file (`go env -w`) sets a setting that chooses a program the go command runs, or its flags, to something other than its default, so no Go tool ran (see [Go settings that choose programs](#go-settings-that-choose-programs)). | Run the `go env -u` line the message gives, or set the value in the environment if you chose it. |
 
-TypeScript is checked with the project's own compiler from its `node_modules`,
-or a parent's in a workspace that hoists it (the code checks load its
-`typescript` package only from inside the repository: see
-[`structure`](#problems-that-block-because-a-check-cannot-run)). `go vet` runs as
+TypeScript is checked with the engine's copy of the project's compiler, a
+genuine listed release from the project's `node_modules`, or a parent's in
+a workspace that hoists it (see
+[Genuine TypeScript only](#genuine-typescript-only)). `tsc` runs as
+`tsc --noEmit --pretty false -p . --incremental --tsBuildInfoFile <file>
+--generateTrace null`, where `<file>` is a new file in a private
+temporary folder of the engine's, removed after the run, and
+`--generateTrace` is left out on TypeScript 4.0, which does not know it.
+Options on the command line win over `tsconfig.json`, so `tsc` writes no
+file at a place `tsconfig.json` names (its `tsBuildInfoFile` or
+`generateTrace`), and reads no build-info file
+(`.tsbuildinfo`) from the repository: one forged to say that a project has
+no errors hides none. Every type check is a full one, so `incremental` in
+`tsconfig.json` saves no time in the gates. An error in a declaration of
+the compiler's library (`lib.dom.d.ts`) is reported under the project's
+`node_modules/typescript/lib/`, never under the engine's copy.
+`tsc --showConfig -p .`, which `tsconfig-weakened` reads, runs from the same
+copy.
+
+mypy runs in the full tier only: it imports the plugins the project's mypy
+config names, which are the project's own code, so the hooks, which run the
+fast tier outside the agents' sandbox, never start it. With
+`"python": {"typeCheck": "mypy"}`, every report of the fast tier, a pass
+included, says that mypy was not run and where it is, so a fast-tier pass
+is never read as type-checked:
+
+```
+  not run: mypy (python.typeCheck is "mypy") runs the project's own code, so only the full gate runs it: millennium-code-qc gate --tier full
+```
+
+The JSON report lists it in `notRun` (see [the CLI](cli.md#json-reports)).
+mypy is a project tool, found on your `PATH`, an active virtualenv's
+included; a missing mypy blocks (`tool-missing`) in the full tier only.
+
+`go vet` runs as
 `go vet -mod=readonly -json=false -n=false -fix=false ./...`. A flag on the
 command line wins over `GOFLAGS`, so whatever your `GOFLAGS` says, `go vet`
 cannot change `go.mod`, and it prints its issues as lines the engine reads
@@ -225,7 +437,9 @@ default, blocks it with `registry-failed`: remove `-changed`.
 ### Go caches
 
 Before the first Go tool of a run (`gofmt` and `go vet` here, `go test` in
-the `tests` gate), the engine checks `GOFLAGS` (see [GOFLAGS](#goflags)),
+the `tests` gate), the engine checks `GOFLAGS` (see [GOFLAGS](#goflags))
+and the GOENV file's settings that choose programs (see
+[Go settings that choose programs](#go-settings-that-choose-programs)),
 asks the go command where its build cache is,
 with `go env GOCACHE`, so a `go env -w` setting counts, and tries to write
 there: it creates and removes a file of a random name in that directory, or
@@ -243,18 +457,26 @@ read-only; run the line in the shell the agents use (see
 [Installation: Go caches in the sandbox](install.md#keep-the-sandbox-on)).
 A cache under the session's `TMPDIR` is shared with every agent of that
 session. When `go env` itself fails, the gate blocks with `tool-failed`
-and go env's error, and when that error says a directory cannot be written
-(a toolchain go.mod asks for is downloaded into the module cache), it gives
-the same line. When a Go tool fails and its output names the module cache,
+and go env's error, and when that error says a directory cannot be written,
+it gives the same line. When a Go tool fails and its output names the module cache,
 `GOPATH` or the build cache as unwritable (permission denied, a read-only
 file system, an operation not permitted, access denied), as when a module
-or a toolchain must be downloaded, the finding names that cache and gives
+must be downloaded, the finding names that cache and gives
 the same line. For `go test`, the lines that say why a package's setup
 failed (`a/a.go:3:8: mkdir …/pkg/mod/cache: permission denied` before
 `FAIL … [setup failed]`) stay in the finding, at most five per package.
 
-The engine never sets, overrides or appends a Go variable: every Go tool
-runs with exactly the environment you gave the engine.
+The engine sets no other Go variable for the Go tools it runs than
+`GOTOOLCHAIN` and `GOROOT`: `go vet` and `go test` run the go command of
+the toolchain picked for their folder with `GOTOOLCHAIN=local` and its
+`GOROOT`, and every `go env` runs with `GOTOOLCHAIN=local` (see
+[Go toolchains](#go-toolchains)). `gofmt`, `go vet` and `go env` get the
+environment you gave the engine with `PATH` cut to the folders agents
+cannot write (see
+[The programs the engine runs](#the-programs-the-engine-runs)), and
+`go test` gets your `PATH`. The `go env` calls that read the GOENV file's
+settings, and the one that picks a toolchain, set variables of their own,
+to read them and to start or download nothing unchecked (below).
 
 ### GOFLAGS
 
@@ -298,6 +520,148 @@ can make it change the GOENV file. A `GOFLAGS` that makes `go env` fail is
 still named when it is the environment's, with go env's error added;
 otherwise go env's error is the `tool-failed` finding. The `deps` gate
 still reports `-mod=mod` and `-insecure` as `integrity-weakened`.
+
+### Go settings that choose programs
+
+`go env -w` writes settings to the GOENV file (`go env GOENV`, such as
+`~/.config/go/env` on Linux), which outlives the session that wrote it and
+applies to every go command, the engine's and yours. Some settings choose a
+program the go command runs, or the flags it gives one: `GOROOT` (whose
+tools go runs), `CC`, `CXX`, `AR`, `FC`, `GCCGO`, `PKG_CONFIG`,
+`GOCACHEPROG`, `GOAUTH`, `CGO_CFLAGS`, `CGO_CPPFLAGS`, `CGO_CXXFLAGS`,
+`CGO_FFLAGS` and `CGO_LDFLAGS`, and the `CGO_CFLAGS_ALLOW`,
+`CGO_CPPFLAGS_ALLOW`, `CGO_CXXFLAGS_ALLOW`, `CGO_FFLAGS_ALLOW` and
+`CGO_LDFLAGS_ALLOW` patterns. Set in the file, `go vet` and `go test` would
+run that program with your rights, and anything that could run `go env -w`
+as you, an agent under pi for one, could have set it.
+
+So before `go vet` or `go test` runs, the engine blocks with `goenv-file`
+when the GOENV file sets any of them to something other than its default.
+The message names each, with the file's value and the default, both
+escaped, says that no Go tool ran, and ends with one line that removes them
+all from the file:
+
+```
+go env -u CC GOCACHEPROG
+```
+
+When `GOROOT` is among them, the line starts with the default `GOROOT`,
+since the go command does not run at all while the file names a `GOROOT`
+that does not exist (a default that single quotes cannot hold is asked of
+go instead, `GOROOT="$(GOENV=off go env GOROOT)"`):
+
+```
+GOROOT='/usr/local/go' go env -u GOROOT CC
+```
+
+If you chose these settings, set them in the environment instead: a value
+the environment sets is yours, and the engine does not check it.
+
+The engine finds this out with two `go env -json` calls, run with
+`GOTOOLCHAIN=local` and each of the settings unset in the environment: one
+with `GOENV=off`, which gives the defaults, and one with the file, so a
+value that differs comes from the file. They start no program but go:
+`go env` works out the cgo settings by running the C compiler, so these
+calls name a C compiler that cannot exist (a path below the go command's
+own file), and the engine asks for `PKG_CONFIG` and the `CGO_*FLAGS` only
+once the other settings are at their defaults and the build cache can be
+written. No compiler starts, and on macOS no dialog offers to install the
+command line tools. Of the checks before the Go tools, the first that
+fails is reported, in this order: `GOFLAGS` (`goflags`), the settings that
+name programs
+(`goenv-file`), go env's own failure (`tool-failed`), the build cache
+(`go-cache`), then `PKG_CONFIG` and the `CGO_*FLAGS` (`goenv-file`). Like
+the others they run once per run, only when a Go tool is about to run, and
+cannot be disabled.
+
+Not covered: a value set in the environment, which is yours;
+`$GOROOT/go.env`, the defaults file of the Go installation, which only
+whoever can change the installation can write; and a setting that chooses
+a program which a Go release newer than the engine adds: the list is the
+one Go 1.26 knows, and grows with the engine.
+
+### Go toolchains
+
+A `go.mod` or `go.work` can ask for a newer Go than the one installed
+(`go 1.25`, `toolchain go1.25.3`), and so can `GOTOOLCHAIN`. The go command
+then switches toolchains: it runs a `go1.X` it finds on `PATH`, or
+downloads `golang.org/toolchain` into the module cache and runs it from
+there. Either could be a file agents wrote (a `go1.X` in the repository's
+`.venv/bin`, a module cache inside the repository), and a GOENV file can
+switch the download's checksum check off. So the engine picks the toolchain
+with the trusted `go`, then pins it.
+
+Once per run, at the first `go vet` or `go test`, after the checks of
+[Go caches](#go-caches), it checks with the trusted `go` (run with
+`GOTOOLCHAIN=local`):
+
+- that the trusted `go` is a Go release, go1.23 or newer: the pick relies
+  on how Go 1.23 and later select and verify toolchains, and a development
+  build has no release name to compare;
+- that `GOMODCACHE`, where a toolchain would be downloaded, is an absolute
+  path, and neither lies in nor is reached through a folder agents can
+  write: the go command runs a toolchain it finds there by its checksum
+  file alone;
+- that the GOENV file's `GOTOOLCHAIN` picks no toolchain older than the
+  trusted `go`: an older genuine release can lack the fixes of bugs that let
+  a repository's code run while go builds it. The same value in the
+  environment is your choice and passes.
+
+Then, for each folder `go vet` or `go test` runs in, once per run, it asks
+the trusted `go` there `go env -json GOROOT GOVERSION`, which switches as
+the go command would, with:
+
+- the `PATH` of a trusted tool, so no `go1.X` from a folder agents can
+  write is found;
+- `GOTOOLCHAIN` as you set it;
+- the checksum check forced on: `GOSUMDB` is `sum.golang.org` unless its
+  value already names it (by name, as `sum.golang.google.cn`, or by its
+  key); an empty `GOPROXY` is `off`, and a single `file://` `GOPROXY` gets
+  `,off` appended, with which the go command checks a toolchain from it;
+- `GIT_HTTP_USER_AGENT`, `GOTOOLCHAIN_INTERNAL_SWITCH_VERSION` and
+  `GOTOOLCHAIN_INTERNAL_SWITCH_COUNT` removed, which could switch the check
+  off or make the go command take itself for a toolchain it switched to.
+
+The answer must be exactly those two values, an absolute, clean `GOROOT`
+and a release name, and `<GOROOT>/bin/go` (`bin\go.exe` on Windows) must
+pass the test of any trusted tool. `go vet` then runs that go command by
+absolute path, with `GOTOOLCHAIN=local`, `GOROOT=<GOROOT>` and the `PATH`
+of a trusted tool; `go test` runs it the same way with your `PATH`. Every
+other `go env` runs the trusted `go` with `GOTOOLCHAIN=local`, so it starts
+and downloads no toolchain. The guard runs no go. A project that relies on
+switching keeps working: the toolchain is downloaded once, checked against
+sum.golang.org, or taken from a genuine `go1.X` installed outside the
+repository. This costs one go process per Go folder and two per run, about
+10 ms per Stop hook on one module.
+
+Every finding is `tool-failed`: `go vet: <message>` in `build`,
+`tests of <dir>: <message>` in `tests`. Values are quoted, with every byte
+that is not printable ASCII escaped.
+
+| Message says | Why | Fix |
+|---|---|---|
+| `the go command on PATH is go1.22.5, older than go1.23, the oldest the engine picks Go toolchains with` | The trusted `go` is too old. | Install Go 1.23 or newer outside the repository, in a folder on `PATH`. |
+| `the go command on PATH reports GOVERSION "devel ...", which is not a Go release name` | A development build. | Install a Go release, go1.23 or newer. |
+| `the module cache, GOMODCACHE, is "<path>" (<where>), and it lies in, or is reached through, a folder agents can write` (or `it is not an absolute path`) | `<where>` is `set in the environment`, `set in the GOENV file (go env -w)`, or `GOPATH's pkg/mod` with `GOPATH` set in the environment, in the GOENV file or at its default, `$HOME/go`. | The message ends with the fix for that place: set `GOMODCACHE` or `GOPATH` to a folder outside the repository, or `go env -u` it. |
+| `the GOENV file (go env -w) sets GOTOOLCHAIN to "go1.21.0", which picks go1.21.0, older than the go command on PATH (go1.26.10)` (or `which names a toolchain that is not a Go release`) | The file asks for an older toolchain, or one the engine cannot compare. | `GOTOOLCHAIN=local go env -u GOTOOLCHAIN`: a bare `go env -u GOTOOLCHAIN` would itself switch to the toolchain the file names, and with `GOTOOLCHAIN=local` it works offline. If you chose it, set `GOTOOLCHAIN` in the environment instead. |
+| `Go toolchain go1.99.0, which go.mod, at "<file>", asks for, cannot be had verified for "<folder>"` (or `go.work`, or `GOTOOLCHAIN, set in the environment` or `in the GOENV file`) | No verified copy: offline, a proxy that cannot serve it, or no access to sum.golang.org. The go command's own words follow. | Go online once, so the go command downloads and checks it; or install it outside the repository, in a folder on `PATH`: `go install golang.org/dl/go1.99.0@latest && go1.99.0 download`; or point `GOSUMDB` at a mirror of sum.golang.org: `GOSUMDB="sum.golang.org https://<mirror>"`. |
+| `the Go toolchain the go command picked for "<folder>", "go1.X", has its GOROOT at "<path>", and the engine does not run its go command` | The picked toolchain lies in, or is reached through, a folder agents can write. | Install that toolchain outside the repository (`go install golang.org/dl/go1.X@latest && go1.X download`), or change what picks it. |
+| `the Go toolchain the go command picked for "<folder>" reports GOROOT "<path>", which is not an absolute path` (`holds a control character`, `is not a clean path`), or `reports GOVERSION "<v>", which is not a Go release name` | The pick's answer cannot be trusted. | Check `GOROOT`, go.mod's `go` and `toolchain` lines, go.work's and `GOTOOLCHAIN`. |
+| `go env, asked which Go toolchain to run in "<folder>": ...` | The pick failed for another reason, or printed something else than the two values. | Fix what go env says. |
+
+Not covered:
+
+- **A module cache outside the repository that agents can write.** The
+  engine refuses a `GOMODCACHE` in the folders agents can write (see
+  [The programs the engine runs](#the-programs-the-engine-runs)), not one
+  elsewhere that a sandbox lets agents write, nor, under pi, your own: a
+  toolchain planted there beside a genuine checksum file would run. Keep
+  the module cache the hooks use where agents cannot write; Claude Code's
+  sandbox keeps the default, under your home, read-only to them.
+- **Air-gapped mirrors.** A `file://` `GOPROXY` with `GOSUMDB=off` no longer
+  supplies toolchains, since nothing checks them: install the `go1.X` you
+  need outside the repository, in a folder on `PATH`, or point `GOSUMDB` at
+  a mirror of sum.golang.org.
 
 ## `tests`
 
@@ -352,14 +716,15 @@ whenever the analysis of a version fails.
 | `tests-unconfigured` | full | A TypeScript component has no test recipe, so its tests cannot be run. | Add `"test"` to the component (see [Configuration](configuration.md#test-recipes)). |
 | `go-cache` | full | The go command cannot write the build cache it would use, so no Go suite ran (see [Go caches](#go-caches)); one finding for all of them. A component's own recipe is the user's command and is not checked. | Run the line the message gives, then run the gate again. |
 | `goflags` | full | `GOFLAGS` holds a flag off the allowlist, so no Go suite ran (see [GOFLAGS](#goflags)); one finding for all of them. | Run the line the message gives. |
-| `tool-failed` | full | A suite could not run at all; or its coverage profile or test report is not a regular file of at most 256 MiB (see [Test reports](#test-reports)); or the coverage report gives a line that changed logic does not have (see below); or a `.go` file beside changed Go logic cannot be read for its line directives (not a regular file, such as a FIFO or a dangling symlink, or larger than 64 MiB), so what it lends is unknown. That blocks the changed logic of that directory only. | The message says why. For an unreadable `.go` file: remove it, split it, or give it a name `go build` ignores (one starting with `_`). |
+| `goenv-file` | full | The GOENV file sets a setting that chooses a program the go command runs, so no Go suite ran (see [Go settings that choose programs](#go-settings-that-choose-programs)); one finding for all of them. | Run the `go env -u` line the message gives. |
+| `tool-failed` | full | A suite could not run at all, a Go suite also when no Go toolchain may run (`tests of <dir>: <why>`, see [Go toolchains](#go-toolchains)); or its coverage profile or test report is not a regular file of at most 256 MiB (see [Test reports](#test-reports)); or the coverage report gives a line that changed logic does not have (see below); or a `.go` file beside changed Go logic cannot be read for its line directives (not a regular file, such as a FIFO or a dangling symlink, or larger than 64 MiB), so what it lends is unknown. That blocks the changed logic of that directory only. | The message says why. For an unreadable `.go` file: remove it, split it, or give it a name `go build` ignores (one starting with `_`). |
 
 How each language's suite runs:
 
 | Language | Runner | Coverage |
 |---|---|---|
-| Go | `go test -mod=readonly -json=false -n=false -c=false -list= -count=1 -coverpkg=./... ./...` per touched module whose `go.mod` lies inside its component (code whose module lies above its component runs no suite: `build` blocks it with `go-module-outside-component`), once the build cache is known to be writable (see [Go caches](#go-caches)). These flags win over `GOFLAGS`, so whatever it says, the tests run and print their results as lines the engine reads (not JSON, and not just the commands, a built binary or a list of tests); the rest of your `GOFLAGS` (build tags, for one), which must be on the [allowlist](#goflags), applies. | the coverage profile |
-| Python | `unittest` discovery from the component root (`tests/` when present), through a helper | `sys.monitoring` on Python 3.12+, coverage.py below |
+| Go | `go test -mod=readonly -json=false -n=false -c=false -list= -count=1 -coverpkg=./... ./...` per touched module whose `go.mod` lies inside its component (code whose module lies above its component runs no suite: `build` blocks it with `go-module-outside-component`), once the build cache is known to be writable (see [Go caches](#go-caches)), with the go command of the toolchain picked for the module (see [Go toolchains](#go-toolchains)). These flags win over `GOFLAGS`, so whatever it says, the tests run and print their results as lines the engine reads (not JSON, and not just the commands, a built binary or a list of tests); the rest of your `GOFLAGS` (build tags, for one), which must be on the [allowlist](#goflags), applies. | the coverage profile |
+| Python | `unittest` discovery from the component root (`tests/` when present), through a helper, with the Python first on your `PATH`, an active virtualenv's included | `sys.monitoring` on Python 3.12+, coverage.py below |
 | TypeScript, or any component with a `test` recipe | the recipe's command | the lcov report it writes |
 
 When a suite fails, its files' coverage is not reported on top: the failure
@@ -536,6 +901,7 @@ What blocks, and what to do:
 
 | Message says | Why | Fix |
 |---|---|---|
+| `git, which the engine needs to find the repository, cannot be run` | No `git` on `PATH`, or only one in a folder agents can write, such as the repository's `.venv/bin` (see [The programs the engine runs](#the-programs-the-engine-runs)). Every hook blocks, in any repository with a `.git` entry at or above the working directory. | Install git outside the repository, in a folder on `PATH`. |
 | `this repository is opted in, but cannot be checked here: git X is too old` | Git older than 2.31 cannot take the config that switches filters off. Only an opted-in repository is refused. | Update git (see [Install](install.md#what-every-setup-needs)). |
 | `cannot read git's version`, `ask git for its version` | `git version` printed something the engine does not recognise, or failed. Only an opted-in repository is refused. | Check which `git` is first on `PATH`. |
 | `git's config sets "filter.x", which names no filter driver` | A filter setting without a driver name (`[filter] clean = ...`) cannot be told apart from a config the engine misread. Git ignores it. | Remove it from the config. |

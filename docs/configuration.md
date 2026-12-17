@@ -89,7 +89,7 @@ apply to any file.
 | `disable` | no | `[]` | Rules switched off, each with a reason (below). |
 | `testing` | no | `tests-required` | Changed production code needs tests. |
 | `dependencyPolicy` | no | `strict` | Every new dependency needs a vetting record. |
-| `python.typeCheck` | no | `off` | `mypy` turns on Python type checking; a missing mypy then blocks. |
+| `python.typeCheck` | no | `off` | `mypy` turns on Python type checking, in the full tier only: mypy imports the plugins its config names, which are the project's code, so the hooks' fast tier never runs it, and its reports say `not run: mypy` (see [Checks: `build`](checks.md#build)). A missing mypy then blocks the full tier. |
 | `shell.lint` | no | `shellcheck` | `shellcheck` lints shell scripts and is then required; `off` for a project that cannot install it. |
 | `paths.acceptanceTests` | no | `tests/acceptance` | Where qa-tester's black-box tests live; the software-engineer agent cannot change them. |
 | `run.start`, `run.healthUrl` | no | | How qa-tester starts the software. `healthUrl` must be on `localhost` or a loopback address, so a config can never point tests at a shared deployment. |
@@ -462,6 +462,15 @@ such as one in your home directory, and run again.
 The coverage profiles and test reports of a run go in a directory of their
 own under the plugin's data directory, the user cache directory or the
 temporary directory (see [Checks: test reports](checks.md#test-reports)).
+
+The engine's copies of the TypeScript releases your projects use, and the
+scripts it runs with node, go in `$CLAUDE_PLUGIN_DATA/typescript`, else in
+`millennium/typescript` in the user cache directory, else in a temporary
+folder removed when the run ends; a place inside the repository or another
+folder agents can write is never used. A copy takes up to about 19 MB
+per version; deleting the folder is safe, since the engine makes what it needs
+again (see [Checks: the engine's copy](checks.md#the-engines-copy)).
+`MILLENNIUM_STATE_DIR` does not move them.
 
 ## Removing the config
 

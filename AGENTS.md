@@ -13,6 +13,8 @@ In this repository, agents may change .millennium/ when the user asks. The propo
 ```
 code-qc/                      millennium-code-qc, the code quality engine; Go standard library only
   main.go                     composition root ONLY
+  cmd/typescript-releases/    makes the list of genuine TypeScript releases from the npm registry
+                              (scripts/typescript-releases.sh runs it; docs/releasing.md)
   internal/domain/            config, components, patterns, packs and layer
                               rules, limits, facts, verdict
   internal/application/
@@ -20,15 +22,23 @@ code-qc/                      millennium-code-qc, the code quality engine; Go st
     gate/                     the checks (toolchain, structure, shell, hygiene, build, tests, deps); each reports findings
     usecase/                  load config, run gates, audit, explain, guard, stop, scope, apply, discover
   internal/infrastructure/    analysiscache, approvals, boundedio (bounded output buffers),
-                              buildtools, configfile, gitrepo, goanalyzer,
-                              goenv (the one go env reader: GOFLAGS in each place, where go's
-                              caches are and whether they are writable; goenv/fakego stands a
-                              test binary in for go, for tests only),
+                              buildtools, configfile, gitrepo (with agentfolders: the folders
+                              agents can write, worked out from files before git runs), goanalyzer,
+                              goenv (the one go env reader: GOFLAGS in each place, the GOENV
+                              file's settings that choose programs, where go's caches are and
+                              whether they are writable, and the pick and pin of each folder's
+                              Go toolchain; goenv/fakego stands a test binary in for go, for
+                              tests only),
                               helperanalyzer (TypeScript and Python helpers, embedded), manifests,
                               packs (convention packs: the built-in ones embedded, the project's
                               read from .millennium/conventions), projectfiles, registry,
                               shellanalyzer, shelltools (bash -n, shellcheck), statestore,
-                              strictfile (bounded, strict reads of rule files), testrunner, toolpath
+                              strictfile (bounded, strict reads of rule files), testrunner,
+                              toolpath (finds and starts the trusted tools, never one in a folder
+                              agents can write; toolpathtest for tests),
+                              tsrelease (genuine TypeScript only: the embedded list of releases,
+                              releases.json, the engine's private copy, node's module guard and
+                              the scripts node runs; tsrelease/maker makes the list)
   internal/interface/cli/     argument parsing, rendering, exit codes
 pi/                           the pi extension: pi events -> the engine's hook protocol, and the
                               millennium_agent tool; TypeScript, Node standard library only
@@ -54,11 +64,15 @@ plugin/                       what users install
 schema/                      JSON Schemas of a project's .millennium/config.json and of a
                               convention pack's pack.json
 .millennium/config.json       this repository's own config: the engine audits itself
-scripts/verify.sh             the full local check
+scripts/verify.sh             the full local check (Linux and macOS; on Windows, in WSL)
 scripts/check-modes.sh        fails unless plugin/scripts/ is executable in git (verify.sh and
                               release-build.sh run it; scripts/test-check-modes.sh tests it)
 scripts/release-build.sh      reproducible release builds and the engine lock
 scripts/test-launcher.sh      the launcher's tests (verify.sh runs them)
+scripts/test-platform-refusal.sh  tests that verify.sh and release-build.sh refuse to start
+                              anywhere but Linux and macOS (verify.sh runs it)
+scripts/typescript-releases.sh  makes code-qc's list of genuine TypeScript releases; its offline
+                              test fixtures are in scripts/fixtures/typescript-releases/
 CHANGELOG.md                  user-facing changes, newest first
 docs/                         user documentation; docs/design.md is the design
 ```
@@ -165,7 +179,11 @@ Inside Claude Code's sandbox the home directory is read-only, so first:
 
 ```
 export GOCACHE="$TMPDIR/go-cache" GOMODCACHE="$TMPDIR/go-mod" GOPATH="$TMPDIR/go" GOTOOLCHAIN=local
+export npm_config_cache="$TMPDIR/npm-cache"   # setup-fixtures.sh runs npm ci
 ```
+
+`verify.sh` and `release-build.sh` run on Linux and macOS only; on Windows,
+run them in WSL.
 
 ## Platform notes
 

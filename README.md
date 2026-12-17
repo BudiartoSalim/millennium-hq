@@ -58,11 +58,11 @@ lines a change touched; `audit` checks the whole codebase. Seven gates:
 | `structure` | Function limits (by default 50 lines, nesting depth 3, cognitive complexity 15) and the layer import rules of your conventions. |
 | `shell` | `bash -n` and shellcheck on changed scripts. |
 | `hygiene` | No secrets or credentials, no risky constructs (`eval`, shell execution, TLS verification off, unsafe deserialisation, raw HTML, TypeScript `any`), no suppression without a reason, no TODO without an issue link. |
-| `build` | gofmt and `go vet`, the project's own `tsc` with strict mode not weakened, and mypy if you enable it. |
+| `build` | gofmt and `go vet`, `tsc` from a genuine release of the project's TypeScript with strict mode not weakened, and mypy in the full tier if you enable it. |
 | `tests` | Changed logic comes with changed tests, the suites pass, and every changed line runs in a test. |
 | `deps` | Every new package version is approved, versions and GitHub Actions and container images are pinned, npm install scripts are off, releases are at least 7 days old, OSV advisories, npm registry signatures. |
 
-The **fast tier** (no test runs, no network) runs every time an agent
+The **fast tier** (no test runs, no mypy, no network) runs every time an agent
 finishes. The **full tier** is the tech lead's final gate and what you run
 yourself.
 
@@ -346,8 +346,8 @@ to `.millennium/`.
 **Does it need the network?**
 It needs github.com once, to download the engine. The full tier's
 supply-chain checks also query the npm registry, the Go module proxy, PyPI
-and OSV. To work offline, set `MILLENNIUM_CODE_QC` to an engine binary
-you built or vetted.
+and OSV. To work offline, set `MILLENNIUM_CODE_QC` to the absolute path of
+an engine binary you built or vetted.
 
 **Does it work on Windows?**
 Yes, through Git Bash. That path has had less testing than Linux and
@@ -362,7 +362,13 @@ macOS.
   pnpm, yarn, uv, poetry and Pipfile lockfiles get the pinning checks but
   not the approvals.
 - **TypeScript 7** removed the compiler API the TypeScript checks use, so
-  they need TypeScript 6 or older.
+  they need TypeScript 6 or older: a genuine stable release from 4.0 to
+  6.0.3, since the hooks run no patched or unlisted compiler.
+- **Tools are trusted by where they lie.** Hooks never run a `git`,
+  `node`, Python or other checker from the repository or its worktrees,
+  but they trust tools elsewhere, version-manager shims that obey
+  repository files (asdf) included. See
+  [Checks](docs/checks.md#the-programs-the-engine-runs).
 - **Function limits do not apply to shell scripts yet**; the
   maintainability reviewer covers them.
 - **Shell commands are matched best-effort.** Claude Code's OS sandbox is
