@@ -17,6 +17,9 @@ Spec: [hook-runs-only-trusted-code.md](hook-runs-only-trusted-code.md).
 | U-9 | A Go module cache outside the repository that sandboxed agents may write is a documented limit, with a follow-up (T-17, 2026-12-17). |
 | U-10 | GOENV settings that choose programs and that newer Go adds are a documented limit (T-24, 2026-12-17). |
 | U-11 | `typescript@4.0.8` is approved as a test-only fixture for the acceptance tests (the oldest listed release), installed by hand outside the repository with install scripts off and recorded in `docs/design.md` (2026-12-17). |
+| U-12 | The 20 ms guard budget holds on drvfs too: the work every hook does before git is optimized with no state kept between runs; if 20 ms cannot be reached that way, back to the user with numbers. Stability first: no work repeated on every run may write to disk, to spare the SSD (2026-12-17). |
+| U-13 | Node's compile cache may be kept in the engine's private place beside the TypeScript copy, instead of being off (amends SR-5; 2026-12-17). |
+| U-14 | The guard allowing a write to the project's millennium config when the tool call's cwd is outside every repository (pre-existing, found by QA) is a follow-up, not part of this change (2026-12-17). |
 
 ## Evidence
 
@@ -117,3 +120,30 @@ that links or includes reach outside the repository; a pipe named in
 | Hash approval through `config apply` | The user approves every upgrade; the closed list makes it unnecessary. |
 | A guard rule or sandbox write-deny on `node_modules`; lockfile integrity | See the backlog: a speed bump, no installs for agents, and an agent-writable lock. |
 | Node's permission flags | E-5. |
+
+## Decision log
+
+Review panel on `0e6359e..6ae13c2` (round 1).
+
+| id | from | severity | finding | disposition | reason | test |
+|---|---|---|---|---|---|---|
+| MR-1 | maintainability-reviewer | medium | run-wide toolchain checks sit in the goenv adapter and repeat once per module | fix | SR-11a amended: they run in the Go preflight, reported once per gate | F1 |
+| MR-2 | maintainability-reviewer | low | the required Go toolchain pinner is set by an optional `With` builder | fix | a missing pinner should not compile | F1 |
+| MR-3 | maintainability-reviewer | low | four copies of "drop environment variables by name", differing on Windows case | fix | the Windows case handling is security-relevant; one helper in toolpath | F2, F4 |
+| MR-4 | maintainability-reviewer | low | several quoting helpers; GOENV-file values unbounded in block messages | fix | bounded messages | F1, F4 |
+| SEC-1 | security-reviewer | low | a forged worktree record makes a system folder agent-writable and blocks every hook | fix | count a record only when its folder points back to it, as git does | F2 |
+| QT-1 | qa-tester | low | a go1.X skipped in the repository is not named; "go online" offered under GOTOOLCHAIN=path | fix | AC-16 "says where it is" | F1 |
+| QT-2 | qa-tester | low | a failing settings `go env` repeats its context and 13 names | fix | message quality | F1 |
+| QT-3 | qa-tester | low | no usable place for the TypeScript copy: the message calls a folder a program and gives no fix | fix | "fix what the message names" | F3 |
+| CR-1 | correctness-reviewer | medium | a go with a vendor or experiment suffix in GOVERSION blocks every Go check | fix | SR-11d amended to read versions as Go does | F1 |
+| CR-2 | correctness-reviewer | low | a passing Stop hook never says mypy did not run | fix | AC-11 amended: the session-start context says it | F1 |
+| CR-3 | correctness-reviewer | low | tsc's build-info folder does not check where the temporary directory lies | fix | AC-6 | F1 |
+| CR-4 | correctness-reviewer | low | with a repository virtualenv active, the helper parses with an older system Python | fix | docs: the helper's Python must be as new as the project's syntax | F4 |
+| PERF-1 | performance-reviewer | medium | every hook on drvfs pays about 2.6 ms per worktree before git (guard 30 -> 113 ms here) | fix | U-12 | F2 |
+| PERF-2 | performance-reviewer | medium | Stop cost grows about 120 ms per changed TypeScript project | fix | U-13: compile cache in the private place | F3 |
+| PERF-3 | performance-reviewer | medium | every hook follows every PATH entry; Windows entries on WSL cost ms each | fix | U-12 | F2 |
+| PERF-4 | performance-reviewer | low | the spec's drvfs figure (0.3 s) is low; measured about 0.5 s | fix | Constraints corrected | spec |
+| QA-O1 | qa-tester | observation | the guard allows writing the project's millennium config when cwd is outside every repository | defer | pre-existing; U-14; backlog follow-up | - |
+| QA-O2 | qa-tester | observation | an empty `MILLENNIUM_CODE_QC` is treated as unset | fix | docs: say so | F4 |
+| QA-O3 | qa-tester | observation | GOENV `CC=gcc ` (trailing space) and `GOAUTH=off` block as non-default | reject | AC-12 blocks any value other than the default; the message gives the fix | - |
+| QA-O4 | qa-tester | observation | "sets CC, which choose" grammar | fix | message quality | F1 |

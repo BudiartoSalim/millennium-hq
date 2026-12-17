@@ -94,7 +94,9 @@ takes the small follow-ups F2-1 and VER-1
 - AC-11: With `"typeCheck": "mypy"`, mypy runs in the full tier only. The
   fast tier's report says that mypy was not run and that the full gate runs
   it, so a pass there is never read as type-checked. A missing mypy is
-  reported in the full tier only.
+  reported in the full tier only. A passing Stop hook says nothing, so the
+  context the session-start hook gives the agent says that the hooks do not
+  run mypy and that the full gate does (CR-2).
 
 ### Go settings that choose programs (TM-P2)
 
@@ -157,8 +159,17 @@ takes the small follow-ups F2-1 and VER-1
 
 - Go standard library only; helpers use only Node's and Python's.
 - A Stop hook with TypeScript changes takes at most 300 ms longer than
-  before on a Linux file system, and the guard (`PreToolUse`) at most 20 ms
-  longer. On drvfs, hashing a release costs about 0.3 s more.
+  before on a Linux file system, with up to four changed TypeScript projects
+  (U-13). On drvfs, reading and hashing a release costs about 0.5 s more per
+  Stop with a changed TypeScript package (PERF-4).
+- The guard (`PreToolUse`), and the work every hook does before its first
+  git call, take at most 20 ms longer, on a Linux file system and on drvfs
+  alike, with about 30 worktrees and a WSL `PATH` with its Windows entries
+  (U-12).
+- Stability first (U-12): no work the hooks repeat on every run writes to
+  disk. What the engine keeps (the TypeScript copy, its scripts, node's
+  compile cache) is written only when it is missing or has changed, and no
+  state is kept between runs to save time.
 - The list adds at most 1 MiB to the engine.
 
 ## Runtime
@@ -247,8 +258,10 @@ From the [threat model](hook-runs-only-trusted-code.decisions.md).
   `CLAUDE_PLUGIN_DATA` inside the repository); acceptance (a planted
   `lib/node_modules/@microsoft/typescript-etw` does not run).
 - SR-5: Every `node` the engine starts for the helper or `tsc` runs without
-  `NODE_OPTIONS`, `NODE_PATH`, `NODE_ENV` and `TS_ETW_MODULE_PATH`, and with
-  `NODE_DISABLE_COMPILE_CACHE=1`. A plain `--max-old-space-size=<n>` from
+  `NODE_OPTIONS`, `NODE_PATH`, `NODE_ENV` and `TS_ETW_MODULE_PATH`. Node's
+  compile cache is either off (`NODE_DISABLE_COMPILE_CACHE=1`) or kept only
+  in the engine's private place beside the copy, never where agents write
+  (U-13; its threat-model pass adds SR-12). A plain `--max-old-space-size=<n>` from
   `NODE_OPTIONS` is passed as an argument. Test: unit (the child's
   environment); acceptance (a `--require` marker is not created).
 - SR-6: `tsc` gets `--incremental --tsBuildInfoFile <private file>`, plus
@@ -277,7 +290,10 @@ From the [threat model](hook-runs-only-trusted-code.decisions.md).
   check and the SR-8 settings check run first, with the trusted `go` and
   `GOTOOLCHAIN=local`; the pick runs for that folder only once they pass,
   and is kept per folder for the run. The pick runs only where `go vet` or
-  `go test` will run, never in the guard. Test: unit, real go (a GOENV file
+  `go test` will run, never in the guard. The checks that hold for the whole
+  run (the trusted `go`'s version, GOMODCACHE, the GOENV file's
+  `GOTOOLCHAIN`) run in the gates' Go preflight with the others and are
+  reported once per gate, not once per folder (MR-1). Test: unit, real go (a GOENV file
   setting GOROOT gives the AC-12 finding and no pick runs); unit (two folders
   whose `go.mod` ask for different versions get different pins).
 - SR-11b: Before the pick, the GOMODCACHE the trusted `go` reports
@@ -306,7 +322,10 @@ From the [threat model](hook-runs-only-trusted-code.decisions.md).
   failure); acceptance.
 - SR-11d: The pick runs `go env -json GOROOT GOVERSION`, accepted only with
   exit status 0, bounded output holding exactly those two keys, an absolute
-  clean GOROOT, a release name for GOVERSION, and `<GOROOT>/bin/go` (exactly
+  clean GOROOT, a GOVERSION that is a Go release name, optionally followed
+  by a suffix the way Go reads toolchain names (after `-`, a space or a tab:
+  a vendor or distribution build, `X:` experiments; only the release part is
+  compared, CR-1), and `<GOROOT>/bin/go` (exactly
   `bin\go.exe` on Windows) passing SR-2. Otherwise the engine blocks with a
   finding that quotes and shortens GOROOT and says why. Test: unit, fake go
   (a missing key, extra output, a relative path, a newline, GOROOT in the
