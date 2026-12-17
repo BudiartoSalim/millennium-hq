@@ -13,6 +13,9 @@ Spec: [hook-runs-only-trusted-code.md](hook-runs-only-trusted-code.md).
 | U-5 | A Python found only in the repository's `.venv` blocks (T-12, 2026-12-14). |
 | U-6 | asdf shims that obey repository files (T-15) are a documented limit, with a backlog follow-up (2026-12-16). |
 | U-7 | Go's toolchain switch (T-16): the engine picks the toolchain with the trusted go, with agent-writable folders off `PATH` and checksum checks on, then runs go vet and go test from it with switching off ("pick, then pin", 2026-12-16). Rejected: always `GOTOOLCHAIN=local` (breaks projects that rely on switching), and leaving it to another change. |
+| U-8 | A GOENV file `GOTOOLCHAIN` that picks a toolchain older than the trusted go blocks (T-21, 2026-12-17). |
+| U-9 | A Go module cache outside the repository that sandboxed agents may write is a documented limit, with a follow-up (T-17, 2026-12-17). |
+| U-10 | GOENV settings that choose programs and that newer Go adds are a documented limit (T-24, 2026-12-17). |
 
 ## Evidence
 
@@ -61,6 +64,15 @@ Spec: [hook-runs-only-trusted-code.md](hook-runs-only-trusted-code.md).
   launcher looks its tools up with `command -v`, so through `PATH`. The other
   rows rest on the threat modeler's own runs.
 
+- **E-8, Go's toolchain switch** (threat-modeler, 2026-12-17, go1.26.10 source and
+  probes in throwaway folders). `GOTOOLCHAIN=auto` ran a planted
+  `.venv/bin/go1.99.0`; a GOENV file with `GOPROXY=file://…` and `GOSUMDB=off`
+  ran a planted toolchain; a planted unpacked toolchain in a module cache with
+  its genuine `h1:` hash passed the online check and ran; `GOPROXY` with `,off`
+  appended forced verification. P3 reproduced the GOROOT fix line: a missing
+  GOROOT in the file gives "cannot find GOROOT directory" even with
+  `GOROOT=`, and the default GOROOT on the same line works.
+
 | # | threat | origin | severity | mitigation |
 |---|---|---|---|---|
 | T-1 | a planted `git` runs before any root is known, or from a `cwd` that hides the repository | pre-existing | high | SR-1 |
@@ -77,6 +89,18 @@ Spec: [hook-runs-only-trusted-code.md](hook-runs-only-trusted-code.md).
 | T-13 | a wrong hash enters the list | introduced | medium | SR-10 |
 | T-15 | asdf shims obey repository files | pre-existing | high where used | documented limit (U-6) |
 | T-16 | Go's toolchain switch runs a `go1.X` from the user's `PATH` in `go test`, or downloads one with checksums off as a GOENV file says (found by P3, 2026-12-16) | pre-existing | high | AC-16, SR-11 |
+| T-16a | a single `file://` GOPROXY with GOSUMDB=off, GONOSUMDB or GOPRIVATE lets an unverified toolchain run during the pick | pre-existing | high | SR-11c |
+| T-16b | a custom GOSUMDB key verifies an attacker's own checksums | pre-existing | high | SR-11c |
+| T-16c | `GIT_HTTP_USER_AGENT` naming proxy.golang.org switches the check off | pre-existing | low | SR-11c |
+| T-17 | GOMODCACHE or GOPATH in an agent-writable folder: a planted toolchain with a genuine `.ziphash` runs during the pick | introduced | high | SR-11b; outside the repository U-9 |
+| T-18 | the pick's output is trusted: a GOROOT in the repository, relative, with newlines; `bin/go` a link into the repository | introduced | medium | SR-11d |
+| T-19 | a GOENV file GOROOT reaches a toolchain found on PATH and chooses the `go.env` behind the pick's defaults | introduced | medium | SR-11a, SR-11e |
+| T-20 | the pin with an inherited GOROOT runs another tree's tools | introduced | low | SR-11e |
+| T-21 | a GOENV file GOTOOLCHAIN pins an old genuine release with known cgo code-execution bugs | pre-existing | medium | AC-16, SR-11e (U-8) |
+| T-22 | pick and pin disagree across folders (several modules, go.work) | introduced | medium | SR-11a |
+| T-23 | offline, or no verified copy: every Go gate blocks | pre-existing | medium | SR-11f |
+| T-24 | a newer toolchain obeys GOENV settings AC-12 does not know | introduced | low | documented limit (U-10) |
+| T-25 | Windows: PATHEXT picks `go1.X.bat`; the pin searches PATHEXT instead of `go.exe` | introduced | medium | SR-11d, SR-11e, SR-3 |
 
 Found, pre-existing and outside the goal, to defer: `tsc` and cgo quote files
 that links or includes reach outside the repository; a pipe named in

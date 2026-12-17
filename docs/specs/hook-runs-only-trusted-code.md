@@ -114,6 +114,10 @@ takes the small follow-ups F2-1 and VER-1
   A project that relies on switching to a genuine toolchain still works.
   A chosen toolchain that lies in an agent-writable folder blocks with a
   finding that says where it is.
+  A `GOTOOLCHAIN` in the GOENV file that picks a toolchain older than the
+  trusted `go` blocks, with the `go env -u GOTOOLCHAIN` line; one in the
+  environment is the user's ([U-8](hook-runs-only-trusted-code.decisions.md)).
+  A module cache inside an agent-writable folder blocks before any switch.
 
 ### Follow-ups
 
@@ -142,6 +146,10 @@ takes the small follow-ups F2-1 and VER-1
 - Version-manager shims that obey repository files (asdf's `path:` versions):
   documented as a limit (U-6).
 - Confining project tools in the full tier, which agents run in their sandbox.
+- A Go module cache outside the repository that the sandbox lets agents write:
+  documented as a limit ([U-9](hook-runs-only-trusted-code.decisions.md)).
+- GOENV settings that choose a program and that Go adds after this change:
+  documented as a limit; the list grows with Go ([U-10](hook-runs-only-trusted-code.decisions.md)).
 
 ## Constraints
 
@@ -171,6 +179,18 @@ takes the small follow-ups F2-1 and VER-1
   `node_modules` layout. TypeScript 4.0 does not know `--generateTrace`.
 - Python 3.10 or newer; Debian's ships its own `sitecustomize`, which hides a
   planted one in tests. Go 1.23 or newer; git 2.31 or newer.
+- Go toolchain selection (1.21 and later, read at 1.26.10): `GOTOOLCHAIN` and
+  the module variables come from a non-empty environment value, then the
+  GOENV file, then `$GOROOT/go.env`; an empty environment value does not
+  override the file. `go1.X` is looked up on `PATH` first (on Windows with
+  `PATHEXT`, never in the current directory); otherwise
+  `golang.org/toolchain` is downloaded into GOMODCACHE and its folder becomes
+  GOROOT. Downloads must pass sum.golang.org, except with a single `file://`
+  GOPROXY or a `GIT_HTTP_USER_AGENT` naming proxy.golang.org; GOSUMDB accepts
+  any key; cached trees are trusted by their `.ziphash` alone.
+  `GO111MODULE=off` disables switching. `go test` puts `<GOROOT>/bin` first on
+  the tests' `PATH`. Corporate setups: proxies forwarding `/sumdb/`,
+  `GOSUMDB="sum.golang.org <mirror>"`, air-gapped `file://` mirrors.
 - macOS before 15 has `shasum` but no system `sha256sum`; NixOS keeps system
   tools in `/run/current-system/sw/bin`, Git Bash in `/mingw64/bin` too.
 
@@ -251,14 +271,59 @@ From the [threat model](hook-runs-only-trusted-code.decisions.md).
   them. Test: offline fixtures (wrong hash, wrong signature, unknown key,
   expired key with a later publish date).
 
-- SR-11: Pick, then pin. The first `go` call of a run picks the toolchain:
-  the trusted `go`, the filtered `PATH`, the user's `GOTOOLCHAIN`, and
-  checksum verification forced on for the download. Every later `go` call,
-  `go vet` and `go test` included, runs that toolchain's `go` by absolute
-  path, checked like a trusted tool, with `GOTOOLCHAIN=local`. Test: unit
-  and acceptance (a planted `go1.X` first on the user's `PATH` does not
-  run in `go test`; a GOENV file with checksums off does not lead to an
-  unverified download). Details from the threat-model pass.
+- SR-11a: For each folder where `go vet` or `go test` runs, the GOFLAGS
+  check and the SR-8 settings check run first, with the trusted `go` and
+  `GOTOOLCHAIN=local`; the pick runs for that folder only once they pass,
+  and is kept per folder for the run. The pick runs only where `go vet` or
+  `go test` will run, never in the guard. Test: unit, real go (a GOENV file
+  setting GOROOT gives the AC-12 finding and no pick runs); unit (two folders
+  whose `go.mod` ask for different versions get different pins).
+- SR-11b: Before the pick, the GOMODCACHE the trusted `go` reports
+  (`GOTOOLCHAIN=local`) must be absolute and pass SR-2: no name on the way to
+  it, links included, in an agent-writable folder. Otherwise the engine
+  blocks, naming GOMODCACHE, where it was set (environment or GOENV file,
+  directly or through GOPATH) and the fix. Test: unit, real go, offline
+  (GOMODCACHE in the repository by the environment, by the GOENV file, by
+  GOPATH in the GOENV file, and through a link; each holds a planted
+  `golang.org/toolchain@v0.0.1-go1.99.0.<os>-<arch>/bin/go` and `.ziphash`;
+  the marker is not created and the finding names the folder).
+- SR-11c: The pick runs the trusted `go` with the filtered `PATH` and the
+  folder as its directory, `GOTOOLCHAIN` as the user set it, and: `GOSUMDB`
+  the effective value if its first field is `sum.golang.org`,
+  `sum.golang.google.cn` or sum.golang.org's verifier key, otherwise
+  `sum.golang.org`; `GOPROXY` the effective value, with `,off` appended when
+  it is a single `file://` entry; `GIT_HTTP_USER_AGENT`,
+  `GOTOOLCHAIN_INTERNAL_SWITCH_VERSION` and
+  `GOTOOLCHAIN_INTERNAL_SWITCH_COUNT` removed. Effective values are those the
+  trusted `go` reports; both are always set non-empty. Test: unit, domain (a
+  table: `off`, a custom key, `sum.golang.org https://m`, the google.cn
+  alias, `file:///x`, `file:///x,https://p`, `https://p|file:///x`); unit,
+  real go, offline (a GOENV file with `GOPROXY=file://<repo>/p`,
+  `GOSUMDB=off`, `GOPRIVATE=golang.org` and a planted toolchain outside the
+  repository: the marker is not created, the finding is a verification
+  failure); acceptance.
+- SR-11d: The pick runs `go env -json GOROOT GOVERSION`, accepted only with
+  exit status 0, bounded output holding exactly those two keys, an absolute
+  clean GOROOT, a release name for GOVERSION, and `<GOROOT>/bin/go` (exactly
+  `bin\go.exe` on Windows) passing SR-2. Otherwise the engine blocks with a
+  finding that quotes and shortens GOROOT and says why. Test: unit, fake go
+  (a missing key, extra output, a relative path, a newline, GOROOT in the
+  repository, `bin/go` a link into it); acceptance (a trusted `go1.99.0`
+  that reports a GOROOT inside the repository blocks and names it).
+- SR-11e: Every later `go` call for that folder runs `<GOROOT>/bin/go` by
+  absolute path with `GOTOOLCHAIN=local` and `GOROOT=<GOROOT>`; `go env` and
+  `go vet` get the filtered `PATH`, `go test` the user's. The trusted `go`
+  must be 1.23 or newer. A GOENV file `GOTOOLCHAIN` that picks a version
+  older than the trusted `go` blocks before the pick (AC-16). Test: unit
+  (each call's argv[0] and environment; the downgrade); acceptance (a
+  planted `go1.99.0` in `.venv/bin`, first on the user's `PATH`, does not run
+  in the guard, the Stop hook, `gate --tier fast` or `gate --tier full`).
+- SR-11f: When no verified toolchain can be had, the finding names the
+  version, who asked for it (`go.mod`, `go.work` or `GOTOOLCHAIN`) and the
+  fixes: go online once; install that toolchain outside the repository on
+  `PATH` (`go install golang.org/dl/go1.X@latest && go1.X download`); or
+  point GOSUMDB at a mirror of sum.golang.org. Test: unit, real go,
+  `GOPROXY=off`.
 
 ## Re-checks
 
