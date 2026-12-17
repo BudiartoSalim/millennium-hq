@@ -2,7 +2,7 @@
 // engine, writes no file where tsconfig.json says, and trusts no build-info
 // file of the repository. Each test runs on the newest listed release
 // (MILLENNIUM_TYPESCRIPT) and on the oldest (MILLENNIUM_TYPESCRIPT_OLDEST, a
-// genuine 4.0.x); without either variable its tests fail.
+// genuine 4.0.8); without either variable its tests fail.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

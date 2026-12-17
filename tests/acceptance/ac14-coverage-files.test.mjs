@@ -3,13 +3,14 @@
 // when it is a regular file of bounded size, and removed on every return
 // path. Observed through `gate --tier full` with a `go` first on PATH that
 // logs its arguments, runs the real go, and can then tamper with the profile.
+// go test runs from the GOROOT the pick reports (hook-runs-only-trusted-code.md
+// SR-11e), so that go has the pick report a copy of the installed GOROOT whose
+// bin/go does the same (c.loggingGo).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as c from './lib/common.mjs';
-
-const realGo = c.run('sh', ['-c', 'command -v go']).stdout.trim();
 
 const A_TEST = 'package domain\n\nimport "testing"\n\nfunc TestA(t *testing.T) {\n\tif A() != 1 {\n\t\tt.Fatal("A")\n\t}\n}\n';
 
@@ -28,11 +29,9 @@ function setup({ failing = false } = {}) {
 // action: '' (run go), 'error' (go test fails without output), 'fifo',
 // 'link', 'big' (tamper with the profile after go wrote it).
 function fakeGo(action) {
-  const bin = c.mkTemp('acc-gobin-');
-  const log = path.join(bin, 'go.log');
+  const log = path.join(c.mkTemp('acc-log-'), 'go.log');
   const outside = c.mkTemp('acc-outside-');
-  const script = `#!/bin/sh
-printf '%s\\n' "$*" >> '${log}'
+  const body = (realGo) => `printf '%s\\n' "$*" >> '${log}'
 prof=
 prev=
 for a in "$@"; do
@@ -53,8 +52,7 @@ if [ "$1" = test ] && [ -n "$prof" ]; then
 fi
 exec '${realGo}' "$@"
 `;
-  c.write(path.join(bin, 'go'), script, 0o755);
-  return { bin, log };
+  return { bin: c.loggingGo({ body }).bin, log };
 }
 
 function runGate(repo, action, envExtra = {}) {

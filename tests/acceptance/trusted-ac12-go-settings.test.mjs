@@ -2,7 +2,9 @@
 // (`go env -w`) that chooses a program the go command runs blocks before
 // go vet or go test, and finding it out starts none of those programs. The
 // same variable in the user's environment passes. A logging `go` outside the
-// repository shows which go commands ran.
+// repository, first on PATH, shows which go commands ran: go vet and go test
+// run from the GOROOT the pick reports (SR-11e), so it has the pick report a
+// logging copy of the installed one (c.loggingGo).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -27,13 +29,12 @@ function goenvFile(settings) {
 }
 
 function runGate(settings, { tier = 'fast', env = {} } = {}) {
-  const bin = c.mkTemp('acc-gobin-');
-  const go = tr.loggingTool(bin, 'go');
+  const go = c.loggingGo();
   const file = goenvFile(settings);
   const before = fs.readFileSync(file, 'utf8');
-  const r = c.gate(project(), ['--tier', tier], { env: tr.env({ PATH: tr.pathWith(bin), GOENV: file, ...env }), timeout: 300_000 });
+  const r = c.gate(project(), ['--tier', tier], { env: tr.env({ PATH: tr.pathWith(go.bin), GOENV: file, ...env }), timeout: 300_000 });
   assert.equal(fs.readFileSync(file, 'utf8'), before, 'the run changed the GOENV file');
-  return { ...r, calls: go.field('args'), file };
+  return { ...r, calls: go.calls(), file };
 }
 
 const tools = (calls) => calls.filter((l) => /^(vet|test|build|run|install|list|tool)\b/.test(l));

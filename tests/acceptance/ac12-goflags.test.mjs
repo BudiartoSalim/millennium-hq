@@ -2,14 +2,14 @@
 // GOFLAGS from the environment and from `go env -json GOFLAGS`, keeps an
 // allowlist, and blocks on anything else naming the flag, where it was set
 // and the fix. Observed through `millennium-code-qc gate --tier fast` on a
-// changed Go module, with a logging `go` first on PATH that runs the real one.
+// changed Go module, with a logging `go` first on PATH that runs the real one
+// and has the pick pin a logging copy of the installed GOROOT (c.loggingGo),
+// so a go vet or go test shows in the log whichever go the engine runs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as c from './lib/common.mjs';
-
-const realGo = c.run('sh', ['-c', 'command -v go']).stdout.trim();
 
 function setup(files = {}) {
   const repo = c.makeRepo({ version: 1, languages: ['go'] }, {
@@ -19,18 +19,14 @@ function setup(files = {}) {
     ...files,
   });
   fs.appendFileSync(path.join(repo, 'a.go'), '\n// B returns two.\nfunc B() int { return 2 }\n');
-  const bin = c.mkTemp('acc-gobin-');
-  const log = path.join(bin, 'go.log');
-  c.write(path.join(bin, 'go'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexec '${realGo}' "$@"\n`, 0o755);
-  return { repo, bin, log };
+  return { repo, go: c.loggingGo() };
 }
 
 function gateWith(s, extraEnv, tier = 'fast') {
-  const env = c.isolatedEnv({ PATH: `${s.bin}:${process.env.PATH}`, ...extraEnv });
-  fs.rmSync(s.log, { force: true });
+  const env = c.isolatedEnv({ PATH: `${s.go.bin}:${process.env.PATH}`, ...extraEnv });
+  s.go.reset();
   const r = c.gate(s.repo, ['--tier', tier], { env, timeout: 300_000 });
-  const calls = fs.existsSync(s.log) ? fs.readFileSync(s.log, 'utf8') : '';
-  return { ...r, calls };
+  return { ...r, calls: s.go.calls().join('\n') };
 }
 
 function buildCalls(calls) {
