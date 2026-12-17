@@ -61,7 +61,8 @@ there, and removes it all at the end (`ACCEPTANCE_KEEP=1` keeps it).
     npm init -y && npm install --ignore-scripts --save-exact typescript@4.0.8
     export MILLENNIUM_TYPESCRIPT_OLDEST="$PWD"
     ```
-- Python 3.10 or newer and shellcheck, and no mypy on `PATH`: the mypy tests
+- Python 3.10 or newer (it also builds the AC-16 tests' planted toolchain
+  archive) and shellcheck, and no mypy on `PATH`: the mypy tests
   bring a stand-in, and one of them needs it to be missing.
 - git 2.31 or newer, and the POSIX tools `sh`, `mkfifo` and `truncate`.
   Linux or macOS: the tests make FIFOs, symlinks and mode bits.
@@ -147,6 +148,7 @@ Not covered from outside, and why:
 | `trusted-ac11-mypy.test.mjs` | AC-11, and AC-9 for mypy |
 | `trusted-ac12-go-settings.test.mjs` | AC-12, SR-8 |
 | `trusted-ac13-swapped-pipes.test.mjs` | AC-13 |
+| `trusted-ac16-go-toolchain.test.mjs` | AC-16, SR-11a (no pick in the guard), SR-11b to SR-11f |
 
 Not covered from outside, and why:
 
@@ -159,6 +161,12 @@ Not covered from outside, and why:
   taking a tool out of them needs root. `scripts/test-launcher.sh` covers it.
 - AC-13 is a race. The tests run the swap against the engine many times: a
   hang proves the bug, a pass does not prove its absence.
+- SR-11a's per-folder pins and its order after the AC-12 check, SR-11c's
+  table of GOSUMDB and GOPROXY values (a custom key needs a checksum
+  database), SR-11d's malformed `go env` outputs, and SR-11e on Windows: unit
+  tests in the change. The AC-16 tests never go online: every HTTP proxy
+  variable points at a closed local port, and the toolchains they need are
+  stand-ins outside the repository or plants that only mark their run.
 - SR-1's repointed gitfile, SR-2's letter case, SR-3 on Windows, and the time
   and size limits under Constraints: unit tests and measurements in the
   change.
