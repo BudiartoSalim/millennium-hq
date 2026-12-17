@@ -115,7 +115,9 @@ takes the small follow-ups F2-1 and VER-1
   A chosen toolchain that lies in an agent-writable folder blocks with a
   finding that says where it is.
   A `GOTOOLCHAIN` in the GOENV file that picks a toolchain older than the
-  trusted `go` blocks, with the `go env -u GOTOOLCHAIN` line; one in the
+  trusted `go` blocks, with the fix line `GOTOOLCHAIN=local go env -u
+  GOTOOLCHAIN` (a bare `go env -u GOTOOLCHAIN` would itself switch to the
+  toolchain the file names), which works offline; one in the
   environment is the user's ([U-8](hook-runs-only-trusted-code.decisions.md)).
   A module cache inside an agent-writable folder blocks before any switch.
 
@@ -312,7 +314,8 @@ From the [threat model](hook-runs-only-trusted-code.decisions.md).
   that reports a GOROOT inside the repository blocks and names it).
 - SR-11e: Every later `go` call for that folder runs `<GOROOT>/bin/go` by
   absolute path with `GOTOOLCHAIN=local` and `GOROOT=<GOROOT>`; `go env` and
-  `go vet` get the filtered `PATH`, `go test` the user's. The trusted `go`
+  `go vet` get the filtered `PATH`, `go test` the user's. The pinned `go` is
+  trusted by its path (SR-11d), not by a second version check. The trusted `go`
   must be 1.23 or newer. A GOENV file `GOTOOLCHAIN` that picks a version
   older than the trusted `go` blocks before the pick (AC-16). Test: unit
   (each call's argv[0] and environment; the downgrade); acceptance (a
