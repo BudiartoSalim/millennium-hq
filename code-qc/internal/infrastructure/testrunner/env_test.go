@@ -1,6 +1,8 @@
 package testrunner
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,7 +11,6 @@ import (
 
 	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/goenv/fakego"
-	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
 )
 
 // TestMain lets the test binary stand in for the go command (see fakego):
@@ -25,18 +26,57 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// The engine never sets, overrides or appends a variable: with GOCACHE,
-// GOFLAGS and GOENV set by the user, go test gets an environment equal to
-// the engine's.
-func TestGoTestGetsTheEnginesEnvironmentUnchanged(t *testing.T) {
-	root := repoWith(t, map[string]string{"go.mod": "module m\n\ngo 1.25\n"})
-	out := fakego.InstallRecording(t)
+// go test runs the go command of the toolchain pinned in the module, by
+// its absolute path, with the engine's environment, the user's PATH and Go
+// variables included, and only GOTOOLCHAIN=local and that toolchain's
+// GOROOT added: what the user set reaches it, and it switches to no other
+// toolchain (SR-11e).
+func TestGoTestRunsThePinnedGoWithTheEnginesEnvironment(t *testing.T) {
+	root := repoWith(t, map[string]string{"svc/go.mod": "module m\n\ngo 1.25\n"})
+	toolchain, out := fakego.InstallRecording(t)
 	t.Setenv("GOCACHE", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("GOFLAGS", "-tags=user")
 	t.Setenv("GOENV", filepath.Join(t.TempDir(), "goenv"))
-	_, _ = New(root, nil, toolpathtest.Trusted()).GoTest(t.Context(), "") // the fake writes no coverage profile
-	if got, want := fakego.Recorded(t, out), fakego.WithoutPWD(os.Environ()); !slices.Equal(got, want) {
-		t.Fatalf("go test got the environment\n%q\nwant the engine's\n%q", got, want)
+	t.Setenv("GOTOOLCHAIN", "go1.99.0+auto")
+	t.Setenv("GOROOT", filepath.Join(t.TempDir(), "another-goroot"))
+	pinned := &fakego.Pinned{Toolchain: toolchain}
+	_, _ = New(root, nil).WithGoToolchains(pinned).GoTest(t.Context(), "svc") // the fake writes no coverage profile
+	if want := []string{filepath.Join(root, "svc")}; !slices.Equal(pinned.Asked, want) {
+		t.Fatalf("asked for the toolchain of %q, want %q", pinned.Asked, want)
+	}
+	if got := fakego.RecordedArgv0(t, out); got != toolchain.Command {
+		t.Errorf("go test ran %q, want the pinned toolchain's go, %q", got, toolchain.Command)
+	}
+	if got, want := fakego.Recorded(t, out), pinnedEnviron(toolchain); !slices.Equal(got, want) {
+		t.Fatalf("go test got the environment\n%q\nwant the engine's, pinned\n%q", got, want)
+	}
+}
+
+// pinnedEnviron is the engine's environment, sorted and without PWD, with
+// GOTOOLCHAIN=local and toolchain's GOROOT in place of the engine's.
+func pinnedEnviron(toolchain domain.GoToolchain) []string {
+	want := []string{"GOTOOLCHAIN=local", "GOROOT=" + toolchain.Root}
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GOTOOLCHAIN=") && !strings.HasPrefix(kv, "GOROOT=") {
+			want = append(want, kv)
+		}
+	}
+	return fakego.WithoutPWD(want)
+}
+
+// go test does not run without a pinned toolchain: when the pick refused
+// the folder, its error is go test's, and no go runs.
+func TestGoTestDoesNotRunWithoutAPinnedToolchain(t *testing.T) {
+	root := repoWith(t, map[string]string{"go.mod": "module m\n\ngo 1.25\n"})
+	toolchain, out := fakego.InstallRecording(t)
+	refused := errors.New("no verified go1.99.0")
+	for _, runner := range []*Runner{New(root, nil), New(root, nil).WithGoToolchains(&fakego.Pinned{Toolchain: toolchain, Err: refused})} {
+		if _, err := runner.GoTest(t.Context(), ""); err == nil || runner.toolchains != nil && !errors.Is(err, refused) {
+			t.Errorf("GoTest: %v; want the pick's error, or one without a pick", err)
+		}
+	}
+	if _, err := os.Stat(out); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a go ran: %v", err)
 	}
 }
 
@@ -48,7 +88,7 @@ func TestGoTestHonoursGOFLAGS(t *testing.T) {
 		"lib_test.go": "//go:build user\n\npackage m\n\nimport \"testing\"\n\nfunc TestTagged(t *testing.T) { t.Fatal(\"the user's tag applies\") }\n",
 	})
 	t.Setenv("GOFLAGS", "-tags=user")
-	result, err := New(root, nil, toolpathtest.Trusted()).GoTest(t.Context(), "")
+	result, err := goRunner(t, root).GoTest(t.Context(), "")
 	if err != nil || !result.Failed || !strings.Contains(result.Summary, "TestTagged") {
 		t.Fatalf("GoTest = %+v, %v; want TestTagged, which the user's tag selects, to fail", result, err)
 	}
@@ -66,7 +106,7 @@ func TestGoTestRunsTheTestsWhateverGOFLAGSSays(t *testing.T) {
 	for _, goflags := range []string{"-json", "-n", "-c", "-list=.", "-json -n=true -c=true -list=TestF"} {
 		t.Run(goflags, func(t *testing.T) {
 			t.Setenv("GOFLAGS", goflags)
-			result, err := New(root, nil, toolpathtest.Trusted()).GoTest(t.Context(), "")
+			result, err := goRunner(t, root).GoTest(t.Context(), "")
 			if err != nil || !result.Failed || !strings.HasPrefix(result.Summary, "--- FAIL: TestF") {
 				t.Fatalf("GoTest = %+v, %v; want TestF to run and fail with GOFLAGS=%s, and the summary to start with it", result, err, goflags)
 			}
@@ -137,7 +177,7 @@ func TestGoTestRunsWithEveryAllowedGOFLAGS(t *testing.T) {
 		}
 		t.Run(goflags, func(t *testing.T) {
 			t.Setenv("GOFLAGS", goflags)
-			result, err := New(root, nil, toolpathtest.Trusted()).GoTest(t.Context(), "")
+			result, err := goRunner(t, root).GoTest(t.Context(), "")
 			if err != nil || !result.Failed || !strings.HasPrefix(result.Summary, "--- FAIL: TestF") || len(result.Coverage) == 0 {
 				t.Fatalf("GoTest = %+v, %v; want TestF to run and fail, with coverage, under GOFLAGS=%s", result, err, goflags)
 			}

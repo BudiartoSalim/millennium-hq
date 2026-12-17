@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/goenv"
 	"millennium-code-qc/internal/infrastructure/toolpath"
 	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
 	"millennium-code-qc/internal/infrastructure/tsrelease"
@@ -31,7 +32,8 @@ func repoWith(t *testing.T, files map[string]string) string {
 }
 
 // newTools is the build tools of the repository at root, with the trusted
-// tools and the TypeScript compilers of its own, closed with the test.
+// tools, the TypeScript compilers of its own, closed with the test, and Go
+// toolchains the trusted go picks, as the engine's are.
 func newTools(t *testing.T, root string, trusted *toolpath.Tools) *Tools {
 	t.Helper()
 	compilers := tsrelease.New(root, trusted)
@@ -40,7 +42,7 @@ func newTools(t *testing.T, root string, trusted *toolpath.Tools) *Tools {
 			t.Error(err)
 		}
 	})
-	return New(root, trusted, compilers)
+	return New(root, trusted, compilers).WithGoToolchains(goenv.NewToolchains(goenv.New(root, trusted)))
 }
 
 func TestGofmtAndVet(t *testing.T) {

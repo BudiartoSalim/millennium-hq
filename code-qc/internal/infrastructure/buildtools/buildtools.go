@@ -42,12 +42,21 @@ type Tools struct {
 	root      string
 	trusted   *toolpath.Tools
 	compilers *tsrelease.Compilers
+	// toolchains gives the Go toolchain go vet runs from in each module.
+	toolchains goenv.Pinner
 }
 
 // New returns the tools for the repository at root; trusted finds the
 // trusted ones, and compilers the TypeScript compilers.
 func New(root string, trusted *toolpath.Tools, compilers *tsrelease.Compilers) *Tools {
 	return &Tools{root: root, trusted: trusted, compilers: compilers}
+}
+
+// WithGoToolchains sets where go vet takes each module's Go toolchain from
+// (see goenv.Toolchains); without it, go vet does not run.
+func (t *Tools) WithGoToolchains(toolchains goenv.Pinner) *Tools {
+	t.toolchains = toolchains
+	return t
 }
 
 type output struct {
@@ -60,6 +69,16 @@ type output struct {
 // as the user set it. Options the engine needs go on the command line.
 func (t *Tools) runTrusted(ctx context.Context, dir, name string, args ...string) (output, error) {
 	cmd, err := t.trusted.Command(ctx, t.abs(dir), name, args...)
+	if err != nil {
+		return output{}, err
+	}
+	return run(cmd)
+}
+
+// runPinned runs toolchain's go with args in dir, as a trusted tool, with
+// GOTOOLCHAIN=local and its GOROOT (see goenv.TrustedCommand).
+func (t *Tools) runPinned(ctx context.Context, dir string, toolchain domain.GoToolchain, args ...string) (output, error) {
+	cmd, err := goenv.TrustedCommand(ctx, t.trusted, t.abs(dir), toolchain, args...)
 	if err != nil {
 		return output{}, err
 	}
@@ -122,12 +141,20 @@ var goVetArgs = []string{"vet", "-mod=readonly", "-json=false", "-n=false", "-fi
 // command defines, so it runs again without -fix=false.
 const fixUndefined = "flag provided but not defined: -fix\n"
 
-// GoVet runs go vet on the module in dir. Compile errors come back the same
-// way and are issues too.
+// GoVet runs go vet on the module in dir, with the go command of the
+// toolchain pinned there (see goenv.Toolchains), as a trusted tool.
+// Compile errors come back the same way and are issues too.
 func (t *Tools) GoVet(ctx context.Context, dir string) ([]domain.LintIssue, error) {
-	out, err := t.runTrusted(ctx, dir, "go", goVetArgs...)
+	if t.toolchains == nil {
+		return nil, errors.New("go vet could not run: no Go toolchain was pinned for it (an engine bug)")
+	}
+	toolchain, err := t.toolchains.Pin(ctx, t.abs(dir))
+	if err != nil {
+		return nil, err
+	}
+	out, err := t.runPinned(ctx, dir, toolchain, goVetArgs...)
 	if err == nil && out.exitCode != 0 && strings.HasPrefix(out.stderr, fixUndefined) {
-		out, err = t.runTrusted(ctx, dir, "go", slices.DeleteFunc(slices.Clone(goVetArgs), func(arg string) bool { return arg == "-fix=false" })...)
+		out, err = t.runPinned(ctx, dir, toolchain, slices.DeleteFunc(slices.Clone(goVetArgs), func(arg string) bool { return arg == "-fix=false" })...)
 	}
 	if err != nil {
 		return nil, toolFailure("go vet", out, err)
@@ -301,8 +328,10 @@ func atoi(s string) int {
 var goEnvNames = []string{"GOSUMDB", "GONOSUMDB", "GONOSUMCHECK", "GOINSECURE", "GOFLAGS"}
 
 // GoEnv returns the settings that decide how the go command fetches and
-// verifies modules, for the module in dir, read with goenv.Read: a name
-// missing from go env's output is an error, not an empty setting.
+// verifies modules, for the module in dir, read with goenv.Read: by the
+// trusted go with GOTOOLCHAIN=local, so it starts and downloads no
+// toolchain go.mod asks for, and a name missing from go env's output is an
+// error, not an empty setting.
 func (t *Tools) GoEnv(ctx context.Context, dir string) (map[string]string, error) {
 	return goenv.Read(ctx, t.trusted, t.abs(dir), goEnvNames...)
 }

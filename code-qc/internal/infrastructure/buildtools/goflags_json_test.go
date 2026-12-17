@@ -41,9 +41,9 @@ func TestGoVetWithoutFix(t *testing.T) {
 	root := repoWith(t, map[string]string{"go.mod": "module m\n\ngo 1.22\n"})
 	for _, vet := range []string{"go1.25", "quoting"} {
 		t.Run(vet, func(t *testing.T) {
-			fakego.Install(t)
+			toolchain := fakego.Install(t)
 			t.Setenv(fakeGoVet, vet)
-			issues, err := newTools(t, root, toolpathtest.Trusted()).GoVet(t.Context(), "")
+			issues, err := newTools(t, root, toolpathtest.Trusted()).WithGoToolchains(&fakego.Pinned{Toolchain: toolchain}).GoVet(t.Context(), "")
 			if err != nil || len(issues) != 1 || issues[0].File != "v.go" || issues[0].Line != 5 {
 				t.Fatalf("GoVet = %+v, %v; want the issue of v.go:5", issues, err)
 			}

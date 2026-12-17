@@ -295,7 +295,7 @@ func TestGoEnvFileRunsNoOtherToolchain(t *testing.T) {
 // The defaults are read with GOENV=off, GOTOOLCHAIN=local and each name
 // empty, added last to the engine's environment, so they win over it.
 func TestGoEnvFileReadsTheDefaultsWithoutTheFile(t *testing.T) {
-	out := fakego.InstallRecording(t)
+	_, out := fakego.InstallRecording(t)
 	t.Setenv("CC", "/usr/bin/cc-of-the-user")
 	t.Setenv("GOENV", filepath.Join(t.TempDir(), "goenv"))
 	_, err := New(t.TempDir(), toolpathtest.Trusted()).GoEnvFile(t.Context(), []string{"CC", "GOCACHEPROG"}) // the fake prints nothing
