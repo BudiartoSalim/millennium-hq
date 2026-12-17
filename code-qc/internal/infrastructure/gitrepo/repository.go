@@ -44,6 +44,9 @@ type Repository struct {
 	// gitfile or commondir file rewritten after Open cannot point git at
 	// another repository's config.
 	gitDir, commonDir string
+	// worktrees is what Open read of the common directory's worktree
+	// records, or nil (see OtherWorktrees).
+	worktrees *worktreeListing
 	// unsupported says why the git Open found cannot run the working-tree
 	// diffs safely, or is nil (see Supported).
 	unsupported error
@@ -90,7 +93,7 @@ func Open(ctx context.Context, dir string) (*Repository, error) {
 		return nil, err
 	}
 	folders.paths = []string{repo.root}
-	folders.addWorktrees(repo.commonDir)
+	repo.worktrees = folders.addWorktrees(repo.commonDir)
 	tools.Refuse(folders.paths...)
 	return repo, nil
 }

@@ -26,31 +26,68 @@ const maxWorktreeRecords = 10_000
 // ones whose directory is gone but that git still lists. Git keeps a
 // record of each linked worktree under <git-common-dir>/worktrees; without
 // that directory there is none. With it, the records are read the way git
-// reads them for `git worktree list` (see readWorktrees), with no git
+// reads them for `git worktree list` (see linkedWorktrees), with no git
 // process: starting one costs a tenth of a second or more on some file
-// systems, on every guarded write. Only a common directory not named
-// `.git`, whose main checkout git names otherwise, is listed by git.
+// systems, on every guarded write. They are the records Open read, which
+// it reads before its first git call anyway (see agentFolders), so a hook
+// reads each once. Only a common directory not named `.git`, whose main
+// checkout git names otherwise, is listed by git.
 func (r *Repository) OtherWorktrees(ctx context.Context) ([]string, error) {
-	recordsDir := filepath.Join(r.commonDir, "worktrees")
-	records, exists, err := worktreeRecords(recordsDir)
-	if err != nil || !exists {
-		return nil, err
+	listing := r.worktrees
+	if listing == nil {
+		var err error
+		if listing, err = readListing(newOSFiles(), r.commonDir); err != nil {
+			return nil, err
+		}
 	}
-	main, named, err := mainWorktree(r.commonDir)
-	if err != nil {
-		return nil, err
+	if listing.err != nil || !listing.exists {
+		return nil, listing.err
 	}
 	var roots []string
-	if named {
-		roots, err = readWorktrees(main, recordsDir, records)
+	var err error
+	if listing.named {
+		roots, err = linkedWorktrees(listing.main, listing.readings)
 	} else {
-		roots, err = r.listWorktrees(ctx, recordsDir, records)
+		roots, err = r.listWorktrees(ctx, listing.recordsDir, listing.records)
 	}
 	if err != nil {
 		return nil, err
 	}
 	own := filepath.Clean(r.root)
 	return slices.DeleteFunc(roots, func(root string) bool { return root == own }), nil
+}
+
+// worktreeListing is one reading of a repository's worktree records.
+type worktreeListing struct {
+	// main is the main checkout, when the common directory is named
+	// `.git` (see mainWorktree).
+	main  string
+	named bool
+	// records are the entries of recordsDir, when it exists, and
+	// readings what each holds; err says why they could not be listed.
+	recordsDir string
+	records    []fs.DirEntry
+	exists     bool
+	err        error
+	readings   []recordReading
+}
+
+// readListing reads the worktree records of the repository whose common
+// git directory is common. Its error is that of a common directory that
+// cannot be resolved; one of records that cannot be listed is the
+// listing's err, and one of a record that cannot be read that of its
+// reading.
+func readListing(files fileSystem, common string) (*worktreeListing, error) {
+	main, named, err := mainWorktree(files, common)
+	if err != nil {
+		return nil, err
+	}
+	l := &worktreeListing{main: main, named: named, recordsDir: filepath.Join(common, "worktrees")}
+	l.records, l.exists, l.err = worktreeRecords(l.recordsDir)
+	if l.err == nil {
+		l.readings = readRecords(files, l.recordsDir, l.records)
+	}
+	return l, nil
 }
 
 // worktreeRecords lists the entries of git's worktree records directory,

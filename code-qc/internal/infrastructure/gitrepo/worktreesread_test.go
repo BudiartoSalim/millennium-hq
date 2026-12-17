@@ -366,13 +366,13 @@ func TestMainWorktree(t *testing.T) {
 		{filepath.Join(root, "repo.git"), "", false, ""},
 	}
 	for _, tt := range tests {
-		got, named, err := mainWorktree(tt.common)
+		got, named, err := mainWorktree(newOSFiles(), tt.common)
 		if got != tt.want || named != tt.named || !errorMatches(err, tt.wantErr) {
 			t.Errorf("mainWorktree(%s) = %q, %v, %v; want %q, %v, error %q", tt.common, got, named, err, tt.want, tt.named, tt.wantErr)
 		}
 	}
 	if runtime.GOOS != "windows" {
-		if _, _, err := mainWorktree("/proc/self/x/.git"); !errorMatches(err, "resolve the repository's common git directory") {
+		if _, _, err := mainWorktree(newOSFiles(), "/proc/self/x/.git"); !errorMatches(err, "resolve the repository's common git directory") {
 			t.Errorf("an unresolvable common directory: err = %v", err)
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -308,8 +309,11 @@ func splitPath(p string) []string {
 // osFiles is the real file system. It reads each entry once: a hook
 // decision resolves the protected locations of every worktree, which share
 // most of their paths, and the file system is taken to hold still for that
-// long.
+// long. It is safe for concurrent use, since a hook reads the worktree
+// records, and checks the PATH folders, several at a time (see
+// eachInParallel).
 type osFiles struct {
+	mu    sync.Mutex
 	kinds map[string]entryKind
 	// dirs is what is known of each directory read (see directory).
 	dirs map[string]fs.FileInfo
@@ -320,39 +324,54 @@ func newOSFiles() *osFiles {
 }
 
 func (f *osFiles) kind(p string) (entryKind, error) {
-	if kind, ok := f.kinds[p]; ok {
+	f.mu.Lock()
+	kind, ok := f.kinds[p]
+	f.mu.Unlock()
+	if ok {
 		return kind, nil
 	}
 	info, err := os.Lstat(p)
 	if errors.Is(err, fs.ErrNotExist) {
-		f.kinds[p] = entryMissing
+		f.remember(p, entryMissing, nil)
 		return entryMissing, nil
 	}
 	if err != nil {
 		return 0, err
 	}
-	kind, err := entryOf(info)
-	if err != nil {
+	if kind, err = entryOf(info); err != nil {
 		return 0, err
 	}
+	f.remember(p, kind, info)
+	return kind, nil
+}
+
+// remember notes what kind read of p: its kind, and for a directory what
+// tells which one it is.
+func (f *osFiles) remember(p string, kind entryKind, info fs.FileInfo) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.kinds[p] = kind
 	if kind == entryDir {
 		f.dirs[p] = info
 	}
-	return kind, nil
 }
 
 // directory tells which directory p is, for os.SameFile. It is read again
 // only when kind did not read it as one: for a volume's root, and for a
 // folder Windows mounts a volume at, which stands for the volume's root.
 func (f *osFiles) directory(p string) (fs.FileInfo, error) {
-	if info, ok := f.dirs[p]; ok {
+	f.mu.Lock()
+	info, ok := f.dirs[p]
+	f.mu.Unlock()
+	if ok {
 		return info, nil
 	}
 	info, err := os.Stat(p)
 	if err != nil {
 		return nil, err
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.dirs[p] = info
 	return info, nil
 }
@@ -389,7 +408,8 @@ func perProcess(p string) bool {
 }
 
 // Resolver resolves paths for one hook decision, reading each entry of the
-// file system once however many paths pass through it.
+// file system once however many paths pass through it. It is safe for
+// concurrent use.
 type Resolver struct {
 	files *osFiles
 }

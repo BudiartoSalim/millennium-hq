@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 // agentFolder is a folder agents can write, known by what it is rather
@@ -62,8 +63,9 @@ func installable(name string) string {
 // is new.
 func (t *Tools) Refuse(agentFolders ...string) {
 	known := len(t.folders)
-	for _, path := range agentFolders {
-		if info, err := os.Stat(path); err == nil && t.refusedFolder(info) == nil && !t.isRoot(path) {
+	infos, slash := identities(agentFolders), unixRoot()
+	for i, path := range agentFolders {
+		if info := infos[i]; info != nil && t.refusedFolder(info) == nil && !t.isRoot(path, info, slash) {
 			t.folders = append(t.folders, agentFolder{path: path, info: info})
 		}
 	}
@@ -72,10 +74,45 @@ func (t *Tools) Refuse(agentFolders ...string) {
 	}
 }
 
+// identities are what os.Stat tells of each of paths, nil for one it
+// cannot, looked up several at a time (see eachInParallel): a hook refuses
+// every worktree, and on a Windows drive under WSL each look takes
+// milliseconds.
+func identities(paths []string) []fs.FileInfo {
+	infos := make([]fs.FileInfo, len(paths))
+	eachInParallel(len(paths), func(i int) {
+		if info, err := os.Stat(paths[i]); err == nil {
+			infos[i] = info
+		}
+	})
+	return infos
+}
+
+// unixRoot is what tells / apart, where it is the only root of a file
+// system, or nil: on Windows, where each volume has its own, and when / cannot
+// be looked at.
+func unixRoot() fs.FileInfo {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	info, err := os.Stat("/")
+	if err != nil {
+		return nil
+	}
+	return info
+}
+
 // isRoot reports whether path, its links followed, is the root of a file
 // system: / or that of a Windows volume. A folder another file system is
-// mounted at is not, and neither is a path that cannot be followed.
-func (t *Tools) isRoot(path string) bool {
+// mounted at is not, and neither is a path that cannot be followed. info
+// is what os.Stat tells of path, and slash of / (see unixRoot): a folder
+// that is not / is no root, which spares following path one name at a time,
+// one look on a Windows drive under WSL each. Where slash is nil, and for
+// / by another name, the names are followed.
+func (t *Tools) isRoot(path string, info, slash fs.FileInfo) bool {
+	if slash != nil && !os.SameFile(info, slash) {
+		return false
+	}
 	last := ""
 	err := t.walker.Trail(path, func(dir string, _ fs.FileInfo) error { last = dir; return nil })
 	return err == nil && filepath.Dir(last) == last

@@ -32,8 +32,10 @@ reached through, the folder the session started in, the repository's
 working tree, its main checkout or any other worktree, so a planted `git`
 in the repository's `.venv/bin` or `node_modules/.bin` does not run, even
 first on `PATH`. It works these folders out from files before it runs git
-at all, and starts each tool by its absolute path with a `PATH` of the
-folders that are left. When `git` is found only there, every hook blocks
+at all, reading each worktree record once a hook (the guard's list of
+worktrees comes from the same reading), several at a time, and writing
+nothing; nothing is kept between runs. It starts each tool by its absolute
+path with a `PATH` of the folders that are left. When `git` is found only there, every hook blocks
 with a message saying where it is; for the other tools the gate blocks
 with `tool-missing`. A Go toolchain that `go.mod`, `go.work` or
 `GOTOOLCHAIN` asks for runs only from outside those folders, and is

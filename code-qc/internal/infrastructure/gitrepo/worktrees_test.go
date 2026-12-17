@@ -298,3 +298,22 @@ func errorMatches(err error, want string) bool {
 	}
 	return err != nil && strings.Contains(err.Error(), want)
 }
+
+// The guard lists the worktrees from the records Open read before its first
+// git call, so a hook reads them once (PERF-1): a record broken after Open
+// changes nothing. A repository whose records Open did not read has them
+// read when asked, and a broken one blocks.
+func TestOtherWorktreesReadsTheRecordsOnce(t *testing.T) {
+	main, common, linked, gone := worktreeRepoIn(t, dotGit)
+	repo := open(t, main)
+	writeFile(t, recordFile(common, "agent", "gitdir"), "/x\x00/y/.git\n")
+	got, err := repo.OtherWorktrees(t.Context())
+	if err != nil {
+		t.Fatalf("OtherWorktrees after a record broke: %v", err)
+	}
+	assertSameSet(t, got, []string{linked, gone})
+	unread := &Repository{root: repo.root, gitDir: repo.gitDir, commonDir: repo.commonDir}
+	if _, err := unread.OtherWorktrees(t.Context()); !errorMatches(err, "holds a NUL byte") {
+		t.Fatalf("records Open did not read: err = %v; want the broken record refused", err)
+	}
+}

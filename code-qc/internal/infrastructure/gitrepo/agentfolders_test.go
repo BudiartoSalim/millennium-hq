@@ -1,9 +1,11 @@
 package gitrepo
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -197,5 +199,68 @@ func TestTrailNamesEachDirectoryOnTheWay(t *testing.T) {
 		return nil
 	}); err != os.ErrPermission {
 		t.Errorf("enter's error: %v", err)
+	}
+}
+
+// One Resolver follows paths from several goroutines at once, as toolpath
+// checks PATH folders, as it does them one at a time.
+func TestTrailFromSeveralGoroutines(t *testing.T) {
+	root := resolvedTempDir(t)
+	var paths []string
+	for i := range 3 * maxInFlight {
+		dir := filepath.Join(root, fmt.Sprintf("d%d", i%4), fmt.Sprintf("e%d", i))
+		mkdir(t, dir)
+		paths = append(paths, dir)
+	}
+	symlinkOrSkip(t, filepath.Join(root, "d0"), filepath.Join(root, "link"))
+	paths = append(paths, filepath.Join(root, "link", "e0"))
+	trail := func(r *Resolver, p string) []string {
+		var dirs []string
+		if err := r.Trail(p, func(dir string, _ fs.FileInfo) error { dirs = append(dirs, dir); return nil }); err != nil {
+			t.Errorf("Trail(%s): %v", p, err)
+		}
+		return dirs
+	}
+	shared := NewResolver()
+	got := make([][]string, len(paths))
+	eachInParallel(len(paths), func(i int) { got[i] = trail(shared, paths[i]) })
+	for i, p := range paths {
+		if want := trail(NewResolver(), p); !slices.Equal(got[i], want) {
+			t.Errorf("Trail(%s) at once with others named %q; alone %q", p, got[i], want)
+		}
+	}
+}
+
+// With more worktrees than are read at once, every one of them, the main
+// checkout and CLAUDE_PROJECT_DIR stay folders agents can write, whichever
+// worktree the hook starts in, and a folder outside does not (SR-1, SR-2).
+// An unreadable record drops only itself.
+func TestOpenRefusesEveryWorktreeOfMany(t *testing.T) {
+	outside := elsewhere(t)
+	main, common, linked, _ := worktreeRepoIn(t, dotGit)
+	far := resolvedTempDir(t)
+	worktrees := []string{linked}
+	for i := range 2*maxInFlight + 3 {
+		w := filepath.Join(main, ".claude", "worktrees", fmt.Sprintf("w%d", i))
+		if i%2 == 1 {
+			w = filepath.Join(far, fmt.Sprintf("w%d", i))
+		}
+		gitT(t, main, "worktree", "add", "-q", "--detach", w)
+		worktrees = append(worktrees, w)
+	}
+	writeFile(t, recordFile(common, "w0", "gitdir"), "/x\x00/y/.git\n")
+	project := resolvedTempDir(t)
+	t.Setenv(projectDirVariable, project)
+	refused := append([]string{main, project, linked}, worktrees[2:]...)
+	for _, from := range []string{main, worktrees[len(worktrees)-1]} {
+		tools := open(t, from).Tools()
+		for _, dir := range refused {
+			if err := tools.Check(filepath.Join(dir, "bin")); !errorMatches(err, "where agents can write") {
+				t.Errorf("from %s, Check(%s) = %v; want it refused", from, filepath.Join(dir, "bin"), err)
+			}
+		}
+		if err := tools.Check(outside); err != nil {
+			t.Errorf("from %s, Check(%s) = %v", from, outside, err)
+		}
 	}
 }

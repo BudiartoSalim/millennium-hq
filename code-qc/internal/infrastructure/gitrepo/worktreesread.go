@@ -36,8 +36,8 @@ const gitSpace = " \t\n\r"
 // without `/.git`. named is false when the common directory is not named
 // `.git` (a bare repository, or one placed with --separate-git-dir), whose
 // main checkout git names from its config; the caller then asks git.
-func mainWorktree(commonDir string) (root string, named bool, err error) {
-	real, err := resolvePath(newOSFiles(), commonDir)
+func mainWorktree(files fileSystem, commonDir string) (root string, named bool, err error) {
+	real, err := resolvePath(files, commonDir)
 	if err != nil {
 		return "", false, fmt.Errorf("resolve the repository's common git directory %s: %w", commonDir, err)
 	}
@@ -47,18 +47,35 @@ func mainWorktree(commonDir string) (root string, named bool, err error) {
 	return filepath.Dir(real), true, nil
 }
 
-// readWorktrees is the main checkout and the linked worktree of each of
-// records, an entry of recordsDir, that git lists.
-func readWorktrees(main, recordsDir string, records []fs.DirEntry) ([]string, error) {
-	files := newOSFiles()
+// recordReading is what recordWorktree found in one worktree record.
+type recordReading struct {
+	root   string
+	listed bool
+	err    error
+}
+
+// readRecords reads each of records, entries of recordsDir, as
+// recordWorktree does, several at a time (see eachInParallel), and returns
+// what it found in the order of records.
+func readRecords(files fileSystem, recordsDir string, records []fs.DirEntry) []recordReading {
+	readings := make([]recordReading, len(records))
+	eachInParallel(len(records), func(i int) {
+		r := &readings[i]
+		r.root, r.listed, r.err = recordWorktree(files, filepath.Join(recordsDir, records[i].Name()))
+	})
+	return readings
+}
+
+// linkedWorktrees is main and the linked worktree of each of readings that
+// git lists, or the first reading's error.
+func linkedWorktrees(main string, readings []recordReading) ([]string, error) {
 	roots := []string{main}
-	for _, record := range records {
-		root, listed, err := recordWorktree(files, filepath.Join(recordsDir, record.Name()))
-		if err != nil {
-			return nil, err
+	for _, r := range readings {
+		if r.err != nil {
+			return nil, r.err
 		}
-		if listed {
-			roots = append(roots, root)
+		if r.listed {
+			roots = append(roots, r.root)
 		}
 	}
 	return roots, nil

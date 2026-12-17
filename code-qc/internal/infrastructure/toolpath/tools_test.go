@@ -2,6 +2,8 @@ package toolpath_test
 
 import (
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -411,4 +413,60 @@ func TestCheck(t *testing.T) {
 			t.Errorf("Check(%s) accepted it", refused)
 		}
 	}
+}
+
+// The PATH a trusted tool gets leaves out every folder that leads through
+// a folder agents can write, the repository by another name included, and
+// keeps every other, in order: more of them than are followed at once
+// (SR-2, SR-3).
+func TestCommandPathLeavesOutTheFoldersFindRefuses(t *testing.T) {
+	base := tempDir(t)
+	var repos, entries, want []string
+	place := func(name string, placed placing, kept bool) {
+		dir := filepath.Join(base, fmt.Sprintf("case%d", len(repos)))
+		repo, outside := filepath.Join(dir, "repo"), filepath.Join(dir, "outside")
+		mkdirs(t, repo, outside)
+		repos = append(repos, repo)
+		entry := placed(t, repo, outside)
+		entries = append(entries, entry)
+		if kept {
+			want = append(want, entry)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(refusedPlaces)) {
+		// A tool that is a link is refused, but not the folder it lies in,
+		// which agents cannot write: PATH names folders.
+		place(name, refusedPlaces[name], strings.HasPrefix(name, "a file "))
+		place("outside", acceptedPlaces["a folder outside"], true)
+	}
+	for _, name := range slices.Sorted(maps.Keys(acceptedPlaces)) {
+		place(name, acceptedPlaces[name], true)
+	}
+	place("the repository by another name", func(t *testing.T, repo, outside string) string {
+		link(t, repo, filepath.Join(outside, "alias"))
+		return filepath.Join(outside, "alias", "bin")
+	}, false)
+	entries = append(entries, "", ".", "bin")
+	if len(entries) <= 16 {
+		t.Fatalf("only %d PATH entries", len(entries))
+	}
+	setPath(t, entries...)
+	cmd, err := toolpathtest.Trusted(repos...).Command(t.Context(), "", tool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, wantPath := pathOf(cmd.Environ()), strings.Join(want, string(os.PathListSeparator)); got != wantPath {
+		t.Fatalf("PATH = %q\nwant %q", got, wantPath)
+	}
+}
+
+// pathOf is the value of the last PATH in env.
+func pathOf(env []string) string {
+	path := ""
+	for _, kv := range env {
+		if value, ok := strings.CutPrefix(kv, "PATH="); ok {
+			path = value
+		}
+	}
+	return path
 }

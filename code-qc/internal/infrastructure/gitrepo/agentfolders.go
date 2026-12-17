@@ -27,10 +27,12 @@ const projectDirVariable = "CLAUDE_PROJECT_DIR"
 // agentFolders collects the folders agents can write.
 type agentFolders struct {
 	files *osFiles
-	// around are the folders addAround found already, and commons the
-	// common git directories read already, as real paths.
-	around, commons map[string]bool
-	paths           []string
+	// around are the folders addAround found already, and listings the
+	// worktree records of each common git directory read already, by its
+	// real path.
+	around   map[string]bool
+	listings map[string]*worktreeListing
+	paths    []string
 }
 
 // sessionFolders are the folders agents can write in a session: the
@@ -43,7 +45,7 @@ func sessionFolders(files *osFiles, dir string) (*agentFolders, error) {
 	if err != nil {
 		return nil, fmt.Errorf("find the directory %s names: %w", dir, err)
 	}
-	a := &agentFolders{files: files, around: map[string]bool{}, commons: map[string]bool{}}
+	a := &agentFolders{files: files, around: map[string]bool{}, listings: map[string]*worktreeListing{}}
 	a.addAround(start)
 	if own, err := os.Getwd(); err == nil { // one that is gone holds no tool
 		a.addAround(own)
@@ -80,11 +82,11 @@ func nearestRepository(files *osFiles, dir string) (string, error) {
 		dir = resolved
 	}
 	for {
-		_, err := os.Lstat(filepath.Join(dir, ".git"))
-		if err == nil {
+		kind, err := files.kind(filepath.Join(dir, ".git"))
+		if err == nil && kind != entryMissing {
 			return dir, nil
 		}
-		if unknown == nil && !errors.Is(err, fs.ErrNotExist) {
+		if unknown == nil && err != nil {
 			unknown = err
 		}
 		parent := filepath.Dir(dir)
@@ -112,27 +114,30 @@ func outsideRepositories(files *osFiles, dir string) bool {
 
 // addWorktrees adds the main checkout and every linked worktree of the
 // repository whose common git directory is common, reading each repository
-// once.
-func (a *agentFolders) addWorktrees(common string) {
+// once, and returns what it read: nil when common cannot be resolved. A
+// record that cannot be read adds nothing.
+func (a *agentFolders) addWorktrees(common string) *worktreeListing {
 	real, err := resolvePath(a.files, common)
-	if err != nil || a.commons[real] {
-		return
-	}
-	a.commons[real] = true
-	if main, named, err := mainWorktree(real); err == nil && named {
-		a.paths = append(a.paths, main)
-	}
-	recordsDir := filepath.Join(real, "worktrees")
-	records, _, err := worktreeRecords(recordsDir)
 	if err != nil {
-		return
+		return nil
 	}
-	for _, record := range records {
-		root, listed, err := recordWorktree(a.files, filepath.Join(recordsDir, record.Name()))
-		if err == nil && listed {
-			a.paths = append(a.paths, root)
+	if listing, seen := a.listings[real]; seen {
+		return listing
+	}
+	listing, err := readListing(a.files, real)
+	a.listings[real] = listing
+	if err != nil {
+		return nil
+	}
+	if listing.named {
+		a.paths = append(a.paths, listing.main)
+	}
+	for _, r := range listing.readings {
+		if r.err == nil && r.listed {
+			a.paths = append(a.paths, r.root)
 		}
 	}
+	return listing
 }
 
 // commonDirOf is the common git directory of the working tree at folder,

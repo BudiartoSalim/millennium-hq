@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"millennium-code-qc/internal/domain"
@@ -24,6 +25,7 @@ import (
 
 // Walker follows paths as the OS opens them. gitrepo.Resolver implements
 // it; it is a parameter because gitrepo finds git through this package.
+// Tools calls Trail from several goroutines at once (see environ).
 type Walker interface {
 	// Trail follows abs, an absolute path that need not be clean, one name
 	// at a time and through every link, and calls enter with each directory
@@ -187,26 +189,31 @@ func findOnUserPath(names []string) (name, path string, err error) {
 // left, so PATH is never empty, which would name the current directory.
 func (t *Tools) environ() []string {
 	if t.kept == nil {
-		for _, entry := range pathEntries() {
-			if t.checkEntry(entry, entry) == nil {
-				t.kept = append(t.kept, entry)
-			}
-		}
+		t.kept = t.trustedEntries(pathEntries())
 	}
 	return trustedEnviron(os.Environ(), t.kept, runtime.GOOS)
 }
 
-// trustedEnviron is environ with the PATH entries kept, as goos reads
-// them. Windows reads a variable's name without regard to case, and an
-// entry that holds the separator in quotes.
-func trustedEnviron(environ, kept []string, goos string) []string {
-	isPath := func(name string) bool { return name == "PATH" || goos == "windows" && strings.EqualFold(name, "PATH") }
-	env := make([]string, 0, len(environ)+2)
-	for _, kv := range environ {
-		if name, _, _ := strings.Cut(kv, "="); !isPath(name) {
-			env = append(env, kv)
+// trustedEntries are the entries Check accepts, in their order. They are
+// checked several at a time (see eachInParallel): WSL appends the Windows
+// PATH, often a dozen folders or more on a Windows drive, where following
+// each name takes milliseconds.
+func (t *Tools) trustedEntries(entries []string) []string {
+	refused := make([]error, len(entries))
+	eachInParallel(len(entries), func(i int) { refused[i] = t.checkEntry(entries[i], entries[i]) })
+	var kept []string
+	for i, entry := range entries {
+		if refused[i] == nil {
+			kept = append(kept, entry)
 		}
 	}
+	return kept
+}
+
+// trustedEnviron is environ with the PATH entries kept, as goos reads
+// them: Windows reads an entry that holds the separator in quotes.
+func trustedEnviron(environ, kept []string, goos string) []string {
+	env := WithoutVariables(environ, goos, func(name string) bool { return name == "PATH" })
 	if goos != "windows" {
 		return append(env, "PATH="+strings.Join(kept, ":"))
 	}
@@ -218,6 +225,28 @@ func trustedEnviron(environ, kept []string, goos string) []string {
 		}
 	}
 	return append(env, "PATH="+strings.Join(quoted, ";"), "NoDefaultCurrentDirectoryInExePath=1")
+}
+
+// WithoutVariables is environ, entries `NAME=value` as os.Environ gives
+// them, without those whose name drop reports. drop is given each name as
+// goos reads it: on Windows, which reads names without regard to case,
+// upper-cased, so drop names variables in upper case (`PATH`, not `Path`);
+// elsewhere as it is. environ is not changed.
+func WithoutVariables(environ []string, goos string, drop func(name string) bool) []string {
+	return slices.DeleteFunc(slices.Clone(environ), func(kv string) bool { return drop(variableName(kv, goos)) })
+}
+
+// variableName is the name of the variable kv sets, as goos reads it (see
+// WithoutVariables). On Windows a name may start with `=`, as those of the
+// current directory of each drive do (`=C:=C:\x`).
+func variableName(kv, goos string) string {
+	if goos != "windows" {
+		name, _, _ := strings.Cut(kv, "=")
+		return name
+	}
+	first := min(len(kv), 1)
+	name, _, _ := strings.Cut(kv[first:], "=")
+	return strings.ToUpper(kv[:first] + name)
 }
 
 // pathEntries are the entries of PATH as the user set it.
