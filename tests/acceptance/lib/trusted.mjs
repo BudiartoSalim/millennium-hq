@@ -192,16 +192,21 @@ export function plantVirtualenv(dir, marker) {
 
 // Both must point at a folder that holds node_modules/typescript. Neither has
 // a fallback: without them the tests fail, since a skip would read as a pass.
+// The oldest must be exactly OLDEST_VERSION, the release the user approved as
+// this fixture; any other version fails the tests that use it.
 export const NEWEST = 'MILLENNIUM_TYPESCRIPT';
 export const OLDEST = 'MILLENNIUM_TYPESCRIPT_OLDEST';
+export const OLDEST_VERSION = '4.0.8';
 
 export function genuineTypescript(variable = NEWEST) {
   const base = process.env[variable];
-  const want = variable === OLDEST ? /^4\.0\.\d+$/ : /^\d+\.\d+\.\d+$/;
   if (!base || !path.isAbsolute(base)) throw new Error(`${variable} is not set to the absolute path of a folder holding node_modules/typescript: see "What they need" in tests/acceptance/README.md`);
   const dir = path.join(base, 'node_modules', 'typescript');
   const { version } = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
-  if (!want.test(version)) throw new Error(`${variable} holds TypeScript ${version}, not ${want}`);
+  if (variable === OLDEST && version !== OLDEST_VERSION) {
+    throw new Error(`${variable} holds TypeScript ${JSON.stringify(version)}, but these tests need exactly ${OLDEST_VERSION}: install typescript@${OLDEST_VERSION} as "What they need" in tests/acceptance/README.md says`);
+  }
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`${variable} holds TypeScript ${JSON.stringify(version)}, not a release version`);
   return { dir, version };
 }
 

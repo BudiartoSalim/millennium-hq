@@ -54,8 +54,10 @@ there, and removes it all at the end (`ACCEPTANCE_KEEP=1` keeps it).
   Without it those tests fail: a skip would read as a pass.
   - `MILLENNIUM_TYPESCRIPT`: 6.0.3, the newest listed release. It is the unit
     tests' fixture: `eval "$(bash scripts/setup-fixtures.sh)"`.
-  - `MILLENNIUM_TYPESCRIPT_OLDEST`: any of 4.0.2 to 4.0.8, the oldest listed
-    releases. In an empty folder outside every repository:
+  - `MILLENNIUM_TYPESCRIPT_OLDEST`: exactly 4.0.8, one of the oldest listed
+    releases and the one approved as this fixture. The tests that use it fail,
+    saying so, when the folder holds any other version. In an empty folder
+    outside every repository:
 
     ```
     npm init -y && npm install --ignore-scripts --save-exact typescript@4.0.8

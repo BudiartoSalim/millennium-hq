@@ -120,6 +120,48 @@ export const SHELL_CONFIG = { version: 1, languages: ['shell'], shell: { lint: '
 
 export const GO_MOD = 'module example.com/svc\n\ngo 1.24\n';
 
+// --- a go that shows which go commands ran ---------------------------------
+
+// A go to put first on PATH, which logs each start and runs the installed go.
+// The engine runs go vet and go test not through PATH but as <GOROOT>/bin/go
+// of the toolchain the trusted go picks (`go env -json GOROOT GOVERSION`,
+// hook-runs-only-trusted-code.md SR-11d and SR-11e). So this go answers that
+// one call with GOROOT set to a copy of the installed GOROOT, outside every
+// repository, whose bin/go logs each start too and runs the installed go;
+// every other call it passes on unchanged, so all else go reports stays the
+// installed go's. calls() is the arguments of every start of either, in
+// order: a go command shows up there whichever of the two the engine runs.
+//
+// body(go) gives the shell lines both run after logging, in place of
+// `exec <go> "$@"`, for a test that does more than log (go is the absolute
+// path of the go to run).
+export function loggingGo({ body = (go) => `exec '${go}' "$@"\n` } = {}) {
+  const real = run('sh', ['-c', 'command -v go']).stdout.trim();
+  if (!path.isAbsolute(real)) throw new Error('these tests need go on PATH');
+  const installed = run(real, ['env', 'GOROOT'], { env: isolatedEnv({ GOENV: 'off', GOROOT: undefined, GOFLAGS: undefined }) }).stdout.trim();
+  if (!path.isAbsolute(installed)) throw new Error(`go env GOROOT gave no absolute path: ${installed}`);
+  const log = path.join(mkTemp('acc-log-'), 'go.log');
+  const root = mkTemp('acc-goroot-');
+  for (const e of fs.readdirSync(installed)) if (e !== 'bin') fs.symlinkSync(path.join(installed, e), path.join(root, e));
+  write(path.join(root, 'bin', 'go'), `#!/bin/sh\nprintf 'pinned\\t%s\\n' "$*" >> '${log}'\n${body(path.join(installed, 'bin', 'go'))}`, 0o755);
+  fs.symlinkSync(path.join(installed, 'bin', 'gofmt'), path.join(root, 'bin', 'gofmt'));
+  const bin = mkTemp('acc-gobin-');
+  write(path.join(bin, 'go'), `#!/bin/sh
+printf 'path\\t%s\\n' "$*" >> '${log}'
+if [ "$#" = 4 ] && [ "$1" = env ] && [ "$2" = -json ] && [ -z "\${GOROOT:-}" ]; then
+  case "$3 $4" in
+  'GOROOT GOVERSION'|'GOVERSION GOROOT') GOROOT='${root}' exec '${real}' "$@" ;;
+  esac
+fi
+${body(real)}`, 0o755);
+  const lines = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '').split('\n').filter(Boolean).map((l) => [l.slice(0, l.indexOf('\t')), l.slice(l.indexOf('\t') + 1)]);
+  return {
+    bin,
+    reset: () => fs.rmSync(log, { force: true }),
+    calls: () => lines().map(([, args]) => args),
+  };
+}
+
 // --- engine hook protocol ------------------------------------------------
 
 export function hookEvent(cwd, toolName, toolInput, extra = {}) {
