@@ -5,4 +5,6 @@
 // byte the release's; the engine then runs its own copy of exactly those
 // files, kept where agents cannot write, checked again before each run, and
 // started by a trusted node with an environment that loads nothing else.
+// The scripts node runs for the engine are kept beside the copies, and
+// checked by the engine and again by node before they run.
 package tsrelease

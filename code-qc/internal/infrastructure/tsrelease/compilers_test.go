@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
+	"millennium-code-qc/internal/infrastructure/tsrelease/tsreleasetest"
 )
 
 // inside reports whether path lies in dir.
@@ -271,7 +272,7 @@ func TestFindChecksAPackageOnce(t *testing.T) {
 }
 
 // AC-1, AC-2: a genuine release is found, copied and run from the copy:
-// tsc reports the listed version.
+// tsc reports the listed version. Its command line would fit Windows.
 func TestFindAndRunAGenuineRelease(t *testing.T) {
 	fixture := os.Getenv("MILLENNIUM_TYPESCRIPT")
 	if fixture == "" {
@@ -294,6 +295,7 @@ func TestFindAndRunAGenuineRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tsreleasetest.AssertFitsWindows(t, cmd.Args)
 	out, err := cmd.Output()
 	if err != nil || strings.TrimSpace(string(out)) != "Version "+compiler.Version() {
 		t.Fatalf("tsc --version = %q, %v", out, err)

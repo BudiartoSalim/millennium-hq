@@ -1,6 +1,7 @@
 'use strict';
-// millennium TypeScript analyzer. Run as `node -e <guard and this file> --
-// <repo root>`, after tsrelease's guard, which defines allowModule. Reads one
+// millennium TypeScript analyzer. Run by tsrelease.NodeCommand with the
+// repository's root as its argument, after tsrelease's guard, which defines
+// allowModule; the engine keeps this file where agents cannot write. Reads one
 // JSON request per line on stdin, {"path", "content", "runtime", "compiler"}
 // with a repository-relative path, and answers each with one line,
 // {"facts"} or {"error"}. It parses with the compiler API the request names:

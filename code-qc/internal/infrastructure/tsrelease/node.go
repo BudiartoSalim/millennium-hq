@@ -3,6 +3,7 @@ package tsrelease
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"os"
 	"os/exec"
 	"regexp"
@@ -39,12 +40,19 @@ var heapSize = regexp.MustCompile(`^--max-old-space-size=[0-9]{1,9}$`)
 
 // NodeCommand is the command that runs script, after the guard, with the
 // trusted node of tools in dir, with args after it (process.argv[1] on).
-// script may call allowModule(file) before it loads a file of a copy.
+// script may call allowModule(file) before it loads a file of a copy. Only
+// the guard and the runner are on the command line; the script is in a
+// file placeScript keeps, checked now and by node before it runs.
 func NodeCommand(ctx context.Context, tools *toolpath.Tools, dir, script string, args ...string) (*exec.Cmd, error) {
-	nodeArgs := append(heapArgs(os.Getenv("NODE_OPTIONS")), "-e", guard+"\n"+script, "--")
-	cmd, err := tools.Command(ctx, dir, "node", append(nodeArgs, args...)...)
+	file, err := placeScript(tools, []byte(script))
 	if err != nil {
 		return nil, err
+	}
+	nodeArgs := append(heapArgs(os.Getenv("NODE_OPTIONS")), "-e", guard+"\n"+runner, "--")
+	nodeArgs = append(append(nodeArgs, file.args()...), args...)
+	cmd, err := tools.Command(ctx, dir, "node", nodeArgs...)
+	if err != nil {
+		return nil, errors.Join(err, file.remove())
 	}
 	cmd.Env = nodeEnv(cmd.Env, runtime.GOOS)
 	return cmd, nil

@@ -1,7 +1,8 @@
 // Package tsreleasetest helps test the adapters that run TypeScript: Run
 // keeps the copies of TypeScript that tests make out of the user's own
-// folders. Only test code may import it: it imports testing, which no
-// engine binary may link.
+// folders, and AssertFitsWindows checks the length of a command line. Only
+// test code may import it: it imports testing, which no engine binary may
+// link.
 package tsreleasetest
 
 import (
@@ -25,4 +26,24 @@ func Run(m *testing.M) int {
 		return 1
 	}
 	return m.Run()
+}
+
+// WindowsLimit is the most characters a command line holds on Windows.
+const WindowsLimit = 32767
+
+// AssertFitsWindows fails unless the command line of args, the program
+// first, is far under WindowsLimit wherever it runs: under a quarter of it
+// as Windows would get it at worst, so that the engine's scripts can grow.
+// Quoting at worst doubles every character (a backslash before a quote, an
+// escaped quote) and adds two quotes; a space comes between arguments. A
+// byte counts as a character, which only overestimates.
+func AssertFitsWindows(t testing.TB, args []string) {
+	t.Helper()
+	length := 0
+	for _, arg := range args {
+		length += 2*len(arg) + 3
+	}
+	if length >= WindowsLimit/4 {
+		t.Fatalf("the command line may take %d characters on Windows, which is not far under the %d it holds: %.300q", length, WindowsLimit, args)
+	}
 }
