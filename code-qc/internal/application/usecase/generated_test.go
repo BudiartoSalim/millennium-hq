@@ -63,11 +63,16 @@ func (markerRunner) Command(context.Context, string, domain.TestRecipe) (port.Te
 	return port.TestResult{}, errors.New("no recipe here")
 }
 
-// markerGoEnv has a build cache the go command can write.
+// markerGoEnv has a build cache the go command can write, and a GOENV file
+// that sets nothing.
 type markerGoEnv struct{}
 
 func (markerGoEnv) GoSettings(context.Context) (domain.GoSettings, error) {
 	return domain.GoSettings{Caches: domain.GoCaches{Build: "/cache/go-build"}}, nil
+}
+
+func (markerGoEnv) GoEnvFile(context.Context, []string) ([]domain.GoEnvSetting, error) {
+	return nil, nil
 }
 
 func (markerGoEnv) ProbeWritable(string) error { return nil }

@@ -101,10 +101,17 @@ func buildConfig(t *testing.T, mypy bool) domain.Config {
 	return cfg
 }
 
+// runBuild runs the build gate in the full tier.
 func runBuild(t *testing.T, cfg domain.Config, tools *fakeBuildTools, files ...domain.ChangedFile) []domain.Finding {
 	t.Helper()
+	return runBuildIn(t, domain.TierFull, cfg, tools, files...)
+}
+
+// runBuildIn runs the build gate in tier.
+func runBuildIn(t *testing.T, tier domain.Tier, cfg domain.Config, tools *fakeBuildTools, files ...domain.ChangedFile) []domain.Finding {
+	t.Helper()
 	finder := fakeFinder{"services/game/api": "go.mod", "web": "tsconfig.json"}
-	findings, err := NewBuild(tools, finder, writableGoCache()).Run(t.Context(), port.GateInput{Config: cfg, Changes: domain.ChangeSet{Files: files}})
+	findings, err := NewBuild(tools, finder, writableGoCache()).Run(t.Context(), port.GateInput{Config: cfg, Tier: tier, Changes: domain.ChangeSet{Files: files}})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -148,6 +155,28 @@ func TestBuildMypyAndMissingTSConfig(t *testing.T) {
 	missing := runBuild(t, cfg, &fakeBuildTools{}, modified("lib/a.ts"))
 	if got := rules(missing); !slices.Equal(got, []string{"build/tsconfig-missing"}) {
 		t.Fatalf("a TypeScript file without tsconfig must block, got %q", got)
+	}
+}
+
+// mypy runs the project's code (its plugins), so only the full tier runs
+// it; the fast tier still runs the trusted tools beside it (AC-11).
+func TestBuildRunsMypyInTheFullTierOnly(t *testing.T) {
+	tests := []struct {
+		tier domain.Tier
+		want []string
+	}{
+		{domain.TierFull, []string{"gofmt services/game/api/a.go", "vet services/game/api", "mypy tts tts/x.py"}},
+		{domain.TierFast, []string{"gofmt services/game/api/a.go", "vet services/game/api"}},
+		{"", []string{"gofmt services/game/api/a.go", "vet services/game/api"}},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.tier), func(t *testing.T) {
+			tools := &fakeBuildTools{}
+			runBuildIn(t, tt.tier, buildConfig(t, true), tools, modified("services/game/api/a.go"), modified("tts/x.py"))
+			if !slices.Equal(tools.calls, tt.want) {
+				t.Fatalf("calls = %q, want %q", tools.calls, tt.want)
+			}
+		})
 	}
 }
 

@@ -55,7 +55,7 @@ func TestTestingHelpersForLanguagesWithoutTestFiles(t *testing.T) {
 }
 
 func TestRequiredToolsOfAnUnknownLanguage(t *testing.T) {
-	if tools := RequiredTools(Config{Languages: []Language{"cobol"}}); len(tools) != 0 {
+	if tools := RequiredTools(Config{Languages: []Language{"cobol"}}, TierFull); len(tools) != 0 {
 		t.Fatalf("tools = %+v", tools)
 	}
 }

@@ -30,14 +30,33 @@ func TestToolchainPassesWhenEveryToolIsPresent(t *testing.T) {
 	}
 }
 
-func TestToolchainBlocksOnEachMissingTool(t *testing.T) {
-	missing := map[string]string{
-		"gofmt":   "executable file not found in $PATH",
-		"python3": "python3 is at /repo/.venv/bin/python3, which the engine does not run; install Python 3.10 or newer outside the repository",
-		"mypy":    "executable file not found in $PATH",
+// toolchainMissing are the tools fakeLocator cannot find in the tests
+// below, with why.
+var toolchainMissing = map[string]string{
+	"gofmt":   "executable file not found in $PATH",
+	"python3": "python3 is at /repo/.venv/bin/python3, which the engine does not run; install Python 3.10 or newer outside the repository",
+	"mypy":    "executable file not found in $PATH",
+}
+
+// A missing mypy is reported in the full tier only, which alone runs it;
+// the fast tier still reports the trusted tools (AC-11).
+func TestToolchainReportsAMissingMypyInTheFullTierOnly(t *testing.T) {
+	g := NewToolchain(fakeLocator{missing: toolchainMissing})
+	for _, tier := range []domain.Tier{domain.TierFast, ""} {
+		findings, err := g.Run(t.Context(), port.GateInput{Tier: tier, Config: domain.Config{
+			Languages:       []domain.Language{domain.LanguagePython},
+			PythonTypeCheck: domain.PythonTypeCheckMypy,
+		}})
+		if err != nil || len(findings) != 1 || !strings.HasPrefix(findings[0].Message, "python3, python or py is required") {
+			t.Fatalf("tier %q: findings %+v, %v; want only the missing Python", tier, findings, err)
+		}
 	}
+}
+
+func TestToolchainBlocksOnEachMissingTool(t *testing.T) {
+	missing := toolchainMissing
 	g := NewToolchain(fakeLocator{missing: missing})
-	in := port.GateInput{Config: domain.Config{
+	in := port.GateInput{Tier: domain.TierFull, Config: domain.Config{
 		Languages:       []domain.Language{domain.LanguageGo, domain.LanguagePython},
 		PythonTypeCheck: domain.PythonTypeCheckMypy,
 	}}

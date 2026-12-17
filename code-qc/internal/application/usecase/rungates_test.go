@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -123,6 +124,33 @@ func TestRunGatesDropsExcludedFiles(t *testing.T) {
 	}
 	if report.Proposed || report.ChangedFiles != 1 || len(gate.got.Changes.Files) != 1 || gate.got.Changes.Files[0].Path != "main.go" {
 		t.Fatalf("excluded file reached the gates: %+v", gate.got.Changes)
+	}
+}
+
+// A fast-tier run's report names mypy, which the config asks for, as not
+// run, so its pass is never read as type-checked; the full tier, the
+// default, runs it and names nothing (AC-11).
+func TestRunGatesNamesTheProjectToolsTheTierDoesNotRun(t *testing.T) {
+	cfg, err := domain.NewConfig(domain.ConfigInput{Version: ptr(1), Languages: []string{"python"}, PythonTypeCheck: ptr("mypy")})
+	if err != nil {
+		t.Fatalf("NewConfig: %v", err)
+	}
+	tests := []struct {
+		tier domain.Tier
+		want []domain.ToolNotRun
+	}{
+		{domain.TierFast, []domain.ToolNotRun{{Tool: "mypy", Reason: `python.typeCheck is "mypy"`}}},
+		{domain.TierFull, nil},
+		{"", nil},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.tier), func(t *testing.T) {
+			repo := &fakeRepo{}
+			report, err := NewRunGates(NewLoadConfig(fakeSource{cfg: cfg}, repo), repo, []port.Gate{&fakeGate{name: "g"}}).Execute(t.Context(), RunGatesInput{Tier: tt.tier})
+			if err != nil || !slices.Equal(report.NotRun, tt.want) || !report.Passed() {
+				t.Fatalf("report %+v, %v; want a pass naming %+v as not run", report, err, tt.want)
+			}
+		})
 	}
 }
 

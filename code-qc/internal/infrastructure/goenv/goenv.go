@@ -6,6 +6,10 @@
 // setting in the GOENV file counts as well. The one exception reads that
 // file's GOFLAGS, which a set GOFLAGS variable hides: that go env runs with
 // GOFLAGS unset.
+// GoEnvFile reads the GOENV file's settings that choose programs beside
+// their defaults, with GOTOOLCHAIN=local, so go.mod's toolchain line
+// starts no other go, and with a C compiler that cannot exist, so go env
+// starts none.
 // Its subpackage fakego lets the tests stand a test binary in for go.
 package goenv
 
@@ -17,6 +21,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"millennium-code-qc/internal/domain"
@@ -65,6 +70,87 @@ func (e *Environment) GoSettings(ctx context.Context) (domain.GoSettings, error)
 		Caches: domain.GoCaches{Build: env["GOCACHE"], Modules: env["GOMODCACHE"], Path: env["GOPATH"]},
 		Flags:  flags,
 	}, nil
+}
+
+// GoEnvFile is each of names as the GOENV file sets it and as its default
+// (see port.GoEnvironment). Two go env calls read them, each with
+// GOTOOLCHAIN=local and every name unset: one with GOENV=off, which gives
+// the defaults, and one with the GOENV file, so a value that differs comes
+// from the file. go env works out the cgo settings (domain.GoCgoSettings)
+// by running the C compiler, so unless CC is among names, both calls name
+// one that cannot exist (see noCompiler): go env then runs none, and still
+// reports the settings. CC is asked for apart from the cgo settings.
+func (e *Environment) GoEnvFile(ctx context.Context, names []string) ([]domain.GoEnvSetting, error) {
+	env := namesUnset(names)
+	if !slices.Contains(names, "CC") {
+		cc, err := e.noCompiler()
+		if err != nil {
+			return nil, err
+		}
+		env = append(env, cc)
+	}
+	defaults, err := read(ctx, e.tools, e.root, append(env, "GOENV=off"), names...)
+	if err != nil {
+		return nil, fmt.Errorf("asked for the defaults of %s, with GOENV=off: %w", strings.Join(names, ", "), err)
+	}
+	file, refused, err := e.fileValues(ctx, names, env, defaults["GOROOT"])
+	if err != nil {
+		return nil, fmt.Errorf("asked for the GOENV file's %s: %w", strings.Join(names, ", "), err)
+	}
+	settings := make([]domain.GoEnvSetting, len(names))
+	for i, name := range names {
+		settings[i] = domain.GoEnvSetting{Name: name, File: file[name], Default: defaults[name]}
+		if name == "GOROOT" {
+			settings[i].Refused = refused
+		}
+	}
+	return settings, nil
+}
+
+// fileValues reads names with the GOENV file and env. The go command does
+// not run while the file names a GOROOT that does not exist, so when GOROOT
+// is among names and go env fails, it reads them again with GOROOT set to
+// its default, goroot: if that runs, the file's GOROOT kept go from
+// running, and refused is go's error.
+func (e *Environment) fileValues(ctx context.Context, names, env []string, goroot string) (values map[string]string, refused string, err error) {
+	values, err = read(ctx, e.tools, e.root, env, names...)
+	if err == nil || !slices.Contains(names, "GOROOT") {
+		return values, "", err
+	}
+	values, retryErr := read(ctx, e.tools, e.root, append(env, "GOROOT="+goroot), names...)
+	if retryErr != nil {
+		return nil, "", err
+	}
+	return values, err.Error(), nil
+}
+
+// noCompiler is the CC setting that names a C compiler no file can ever
+// be: a path below the trusted go command's own file. Only whoever can
+// replace that go could change it, and that go is already trusted. It is
+// double-quoted, as the go command splits CC into words at spaces
+// (cmd/internal/quoted); a go path holding a double quote, which no
+// Windows path can, cannot be quoted so, and is an error.
+func (e *Environment) noCompiler() (string, error) {
+	goPath, err := e.tools.Find("go")
+	if err != nil {
+		return "", fmt.Errorf("go env could not run: %w", err)
+	}
+	if strings.Contains(goPath, `"`) {
+		return "", fmt.Errorf("the go command's path %q holds a double quote, so the engine cannot name a C compiler below it for go env to not find", goPath)
+	}
+	return `CC="` + filepath.Join(goPath, "cc") + `"`, nil
+}
+
+// namesUnset is what GoEnvFile adds to go's environment: GOTOOLCHAIN=local
+// and each of names empty, which the go command reads as unset, falling
+// back to the GOENV file. exec uses the last of duplicate names, so these
+// win over the engine's.
+func namesUnset(names []string) []string {
+	env := []string{"GOTOOLCHAIN=local"}
+	for _, name := range names {
+		env = append(env, name+"=")
+	}
+	return slices.Clip(env)
 }
 
 // goFlagsUnset, added to go's environment, leaves GOFLAGS empty, which the
