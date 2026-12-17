@@ -22,6 +22,7 @@ Spec: [hook-runs-only-trusted-code.md](hook-runs-only-trusted-code.md).
 | U-14 | The guard allowing a write to the project's millennium config when the tool call's cwd is outside every repository (pre-existing, found by QA) is a follow-up, not part of this change (2026-12-17). |
 | U-15 | After the threat-model pass showed that a compile-cache entry cannot be checked and a planted one runs code (TM-C1), Node's compile cache stays off; U-13 is withdrawn, and a Stop with several changed TypeScript projects may exceed the 300 ms budget by about 120 ms per further project (2026-12-17). The questions on honouring the user's opt-out and pruning old cache folders (answered: honour it, prune) are moot. |
 | U-16 | No temporary fallback for the TypeScript copy, its scripts or tsc's build-info file: when neither private place can be used, the TypeScript checks block with a finding naming each place, why, and what to set (TM P1: hooks may inherit the sandbox's TMPDIR; amends AC-2; 2026-12-17). |
+| U-17 | The guard budget on drvfs is about 20 ms plus about 0.75 ms per worktree record (F2 measured +21 ms with this repository's 25 records, +35 to 43 ms with 30 in a scratch repository); no cache; the docs state the per-record cost and suggest removing old worktrees (2026-12-17). |
 
 ## Evidence
 

@@ -166,9 +166,11 @@ takes the small follow-ups F2-1 and VER-1
   drvfs, reading and hashing a release costs about 0.5 s more per
   Stop with a changed TypeScript package (PERF-4).
 - The guard (`PreToolUse`), and the work every hook does before its first
-  git call, take at most 20 ms longer, on a Linux file system and on drvfs
-  alike, with about 30 worktrees and a WSL `PATH` with its Windows entries
-  (U-12).
+  git call, take at most 20 ms longer on a Linux file system, with about 30
+  worktrees and a WSL `PATH` with its Windows entries (U-12). On drvfs, at
+  most about 20 ms plus about 0.75 ms per worktree record, the cost of
+  reading each record before git may run; the docs say so and suggest
+  removing old worktrees (U-17).
 - Stability first (U-12): no work the hooks repeat on every run writes to
   disk. What the engine keeps (the TypeScript copy, its scripts, node's
   compile cache) is written only when it is missing or has changed, and no
