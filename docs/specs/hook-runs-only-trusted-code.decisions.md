@@ -16,6 +16,7 @@ Spec: [hook-runs-only-trusted-code.md](hook-runs-only-trusted-code.md).
 | U-8 | A GOENV file `GOTOOLCHAIN` that picks a toolchain older than the trusted go blocks (T-21, 2026-12-17). |
 | U-9 | A Go module cache outside the repository that sandboxed agents may write is a documented limit, with a follow-up (T-17, 2026-12-17). |
 | U-10 | GOENV settings that choose programs and that newer Go adds are a documented limit (T-24, 2026-12-17). |
+| U-11 | `typescript@4.0.8` is approved as a test-only fixture for the acceptance tests (the oldest listed release), installed by hand outside the repository with install scripts off and recorded in `docs/design.md` (2026-12-17). |
 
 ## Evidence
 
