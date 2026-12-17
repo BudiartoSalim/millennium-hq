@@ -17,7 +17,11 @@ left alone.
 
 - **git 2.31 or later** in the repositories you opt in, and **`curl` or
   `wget`** plus **`sha256sum` or `shasum`**: the launcher uses these to
-  download the engine and verify it. In an opted-in repository the engine
+  download the engine and verify it, and takes them only from `/usr/bin`,
+  `/bin`, `/usr/sbin`, `/sbin`, `/usr/local/bin`,
+  `/run/current-system/sw/bin`, `/mingw64/bin` or `/clangarm64/bin`, never
+  from `PATH` (see [Hooks: Finding the engine](hooks.md#finding-the-engine)).
+  In an opted-in repository the engine
   blocks on an older git, since it cannot keep a repository's config from
   running programs (see
   [Reading the repository with git](checks.md#reading-the-repository-with-git));
@@ -33,10 +37,17 @@ left alone.
   in, so the gates do not run there.
   Ubuntu 22.04 ships git 2.34, Debian 12 2.39, Ubuntu 24.04 2.43.
 - **The toolchains of the languages you use**, because the gates run them:
-  Go; `node` and the project's installed dependencies for TypeScript
-  (TypeScript 6 or older); Python 3.10 or newer; `bash` and `shellcheck` for
-  shell scripts (or `"shell": {"lint": "off"}` in the config). A gate whose
-  tool is missing blocks rather than skipping, and says what to install.
+  Go; `node` and the project's installed dependencies for TypeScript (a
+  genuine stable release from 4.0 to 6.0.3); Python 3.10 or newer; `bash`
+  and `shellcheck` for shell scripts (or `"shell": {"lint": "off"}` in the
+  config). A gate whose tool is missing blocks rather than skipping, and
+  says what to install. Install `git` and these tools outside your
+  repositories, in a folder on `PATH`: the engine never runs a copy in the
+  repository, its worktrees or the folder the session started in, such as
+  one in a `.venv/bin` or `node_modules/.bin` (see
+  [Checks: the programs the engine runs](checks.md#the-programs-the-engine-runs)).
+  The test suites, mypy and `npm` are the exception: they run the
+  project's code, in the full tier only, with your `PATH`.
 - **Network access to github.com** the first time, to download the engine
   release (GitHub redirects the download to its own asset host). `curl` and
   `wget` honour `HTTPS_PROXY`. To work offline, see
@@ -141,8 +152,11 @@ at the session's temporary directory, in the shell the agents use:
 export GOCACHE="$TMPDIR/go-cache" GOMODCACHE="$TMPDIR/go-mod" GOPATH="$TMPDIR/go"
 ```
 
-The engine prints this line; it never sets a Go variable itself, so what
-you set, `go env -w` included, is what the go command uses. A cache under
+The engine prints this line; it never sets a cache variable itself, so
+what you set, `go env -w` included, is what the go command uses. (It sets
+only `GOTOOLCHAIN` and `GOROOT`, to run the Go toolchain it picked: see
+[Checks: Go toolchains](checks.md#go-toolchains).) The module cache the
+hooks use must lie outside the repository: hooks block on one inside it. A cache under
 the session's `TMPDIR` is shared with every agent of that session, each
 engineer's worktree included: they reuse each other's builds and
 downloads, and any of them can write what the others then build with.
@@ -383,8 +397,12 @@ pre-commit hook or CI turns it back into enforcement. See
 
 ## Your own engine binary
 
-Set `MILLENNIUM_CODE_QC` to an engine binary's absolute path, and the
-launcher runs that instead of downloading. Use this for an engine you built
+Set `MILLENNIUM_CODE_QC` to the absolute path of an engine binary, and the
+launcher runs that instead of downloading. It must be an executable regular
+file; in Git Bash `/c/...`, `C:/...` and `C:\...` all work. Anything else,
+a bare name or a relative path included, exits 2 with a message saying so:
+the launcher never looks the value up on `PATH` or in the hook's working
+directory, which agents can write. Use this for an engine you built
 (`cd code-qc && go build -o millennium-code-qc .`), one your organisation
 vetted and mirrors, or machines without access to GitHub. It works the same
 in every harness. The variable must be set in the environment the harness

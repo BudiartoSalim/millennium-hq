@@ -113,9 +113,11 @@ scripts get every value through `env`, never through `${{ }}`.
 every push to `main`, on a pinned `windows-2025` runner. The engine has
 Windows-only code that no Linux run reaches: the path walk that follows
 directory junctions and volume mount points, the respelling of 8.3 short
-names, and the call that lists where Windows mounts a volume. The job runs
-`go vet ./...`, the tests of `gitrepo`, `statestore`, `domain` and
-`interface/cli`, and
+names, the call that lists where Windows mounts a volume, and how trusted
+tools and node are started there (`PATH` quoting,
+`NoDefaultCurrentDirectoryInExePath`, the length of node's command line).
+The job runs `go vet ./...`, the tests of `gitrepo`, `statestore`,
+`toolpath`, `tsrelease`, `domain` and `interface/cli`, and
 the end-to-end hook test through a junction
 (`TestHookFollowsJunctionsOnWindows`), and fails unless the junction tests
 and the state folder's Windows test (`TestSharedFolderAlwaysBlocksOnWindows`:

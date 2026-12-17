@@ -141,6 +141,16 @@ millennium's off.
   afterwards. Agents inherit pi's environment, so to keep them out of your
   caches, start pi with `GOCACHE` and `GOMODCACHE` pointing at scratch
   directories, or run pi in a container.
+- **Tools outside the repository.** The engine runs no `git`, `go`,
+  `node`, Python, `bash` or `shellcheck` from the repository or its
+  worktrees (see
+  [Checks: the programs the engine runs](checks.md#the-programs-the-engine-runs)),
+  but with no sandbox an agent can write any folder you can, such as
+  `~/.local/bin`, and a tool it puts there on `PATH` runs from the gates.
+  pi sets no `CLAUDE_PROJECT_DIR`, so the folders agents write are worked
+  out from the working directories alone, and the engine keeps its copies
+  of TypeScript in your user cache directory. The extension's own git
+  calls, which make agents' worktrees, take `git` from pi's `PATH`.
 - **Your own extensions and settings.** An extension you install runs inside
   pi with full access and can change any tool call after the guard has
   checked it. Files outside the repository, such as `~/.pi/agent/`, are not

@@ -23,6 +23,28 @@ data directory, where sandboxed agents cannot write. `MILLENNIUM_STATE_DIR`
 sets another folder (see
 [Where the engine keeps its state](configuration.md#where-the-engine-keeps-its-state)).
 
+## What the hooks run
+
+A hook runs no program, and loads no code, from a place agents write. The
+engine finds `git`, `go`, `gofmt`, `node`, the Python of its analyzer
+helper, `bash` and `shellcheck` on `PATH`, but never uses a copy in, or
+reached through, the folder the session started in, the repository's
+working tree, its main checkout or any other worktree, so a planted `git`
+in the repository's `.venv/bin` or `node_modules/.bin` does not run, even
+first on `PATH`. It works these folders out from files before it runs git
+at all, and starts each tool by its absolute path with a `PATH` of the
+folders that are left. When `git` is found only there, every hook blocks
+with a message saying where it is; for the other tools the gate blocks
+with `tool-missing`. A Go toolchain that `go.mod`, `go.work` or
+`GOTOOLCHAIN` asks for runs only from outside those folders, and is
+downloaded only with its checksum checked against sum.golang.org; the
+guard runs no go at all. TypeScript runs only as a genuine release, from
+the engine's own copy, and mypy, which runs the project's code, only in
+the full tier, which no hook runs. See
+[The programs the engine runs](checks.md#the-programs-the-engine-runs),
+[Go toolchains](checks.md#go-toolchains) and
+[Genuine TypeScript only](checks.md#genuine-typescript-only).
+
 ## A working directory that is gone
 
 Every event names the session's working directory, and the engine handles
@@ -233,7 +255,11 @@ Windows a path rooted without a drive (`/mnt/d/...`, which WSL's git
 writes into the same records as Windows' git). A repository whose common
 git directory is not named `.git` (a bare `repo.git`, or one placed with
 `--separate-git-dir`) is listed by `git worktree list` instead, since git
-names its main checkout otherwise. That list must be read unambiguously:
+names its main checkout otherwise. Its records are read first, as above,
+so a `gitdir` that is a link, a named pipe, a directory or anything but a
+regular file blocks there too, before git could wait on it; each read
+refuses a named pipe at once, even one put in the file's place after it
+was looked at. That list must be read unambiguously:
 one with a worktree whose path holds a newline blocks the call with the
 reason, every write included, until you remove that worktree, and the
 list may name no more worktrees than git keeps records for (entries with
@@ -634,6 +660,22 @@ it, because the protected paths are unknown; reads stay allowed.
     worktree's `.git/worktrees/<name>` or at a `.git` below a checkout's
     root, whose real path is not resolved as a protected location; and
     writers not listed above (`sort -o`, `curl -o`).
+- **Tools are trusted by where they lie.** The engine refuses a tool in
+  the session's folder, the repository or its worktrees, and trusts any
+  other: an asdf-style shim outside the repository that runs the program a
+  repository file (`.tool-versions`, a `path:` version) names, a folder
+  outside the repository that the sandbox lets agents write (the session's
+  temporary directory), and under pi, which has no sandbox, any folder you
+  can write; likewise a Go module cache outside the repository that agents
+  can write, where a planted toolchain would run. What Claude Code itself
+  starts from `PATH`, such as the shell it runs a hook's command with, is
+  outside the engine's reach. A session
+  started in the root of a file system protects only the repository around
+  its working directory and that repository's worktrees. See
+  [The programs the engine runs](checks.md#the-programs-the-engine-runs).
+- **The full tier runs the project's code.** Test suites, mypy's plugins
+  and `npm` run with your rights and your `PATH`, as when you run the tests
+  yourself. No hook runs them: the Stop hooks run the fast tier.
 - **A Stop hook that cannot run does not block.** Claude Code cannot send an
   agent back to repair a hook that will not start. If the engine is missing,
   agents can stop with unchecked work, which is why the tech lead's final
@@ -672,7 +714,13 @@ Every hook runs `plugin/scripts/millennium-code-qc`, the launcher, with `/bin/sh
 (Git Bash's on Windows), so a launcher whose execute bit was lost in
 packaging still runs. It runs, in order:
 
-1. the binary named by `MILLENNIUM_CODE_QC`, if set: one you built or vetted;
+1. the binary named by `MILLENNIUM_CODE_QC`, if set: one you built or
+   vetted. It must be the absolute path of an executable regular file (in
+   Git Bash also `C:/...` or `C:\...`, which the launcher turns into
+   `/c/...` with `cygpath`). A bare name, a relative path, a folder or a
+   file that cannot be executed exits 2 with a message saying so, and is
+   never looked up on `PATH` or in the hook's working directory, both of
+   which agents can write;
 2. the release named in the plugin's `code-qc.lock` for your platform, kept
    in the plugin's `.code-qc/` directory (or the plugin's data directory),
    after checking its SHA-256 against the lock, on every run;
@@ -685,6 +733,18 @@ the kept binary but cannot change it. A binary that no longer matches the
 lock is refused, never replaced silently; delete it to download it again.
 Any failure blocks, with a message saying what to do. See
 [Releasing](releasing.md) for how the lock is made.
+
+The launcher runs outside the sandbox before any engine does, so it takes
+its own tools (`dirname`, `uname`, `sha256sum` or `shasum`, `curl` or
+`wget`, `mkdir`, `chmod`, `mv`, `rm`, and `cygpath` in Git Bash) only from
+these system folders, never from `PATH`, which can start with a folder an
+agent writes, where a planted `sha256sum` could vouch for a planted engine:
+`/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`, `/usr/local/bin`,
+`/run/current-system/sw/bin` (NixOS), `/mingw64/bin` and `/clangarm64/bin`
+(Git for Windows on x64 and arm64). A tool in none of them exits 2 and
+names it: `cannot find sha256sum or shasum in /usr/bin:/bin:..., the only
+folders the launcher takes its tools from; install it there`. The engine
+gets your `PATH` unchanged, unset included.
 
 Agents' shells and your `!` commands run the launcher by its path, so it
 must be executable. Millennium 0.3.0 and earlier shipped it without its
