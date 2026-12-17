@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"millennium-code-qc/internal/infrastructure/tsrelease/tsreleasetest"
 )
 
 // noisyHelper names the variable that makes the test binary play a helper
@@ -12,12 +14,14 @@ import (
 const noisyHelper = "MILLENNIUM_TEST_NOISY_HELPER"
 
 // TestMain lets the test binary stand in for a helper that fails noisily.
+// Otherwise it runs the tests, with the TypeScript copies they make in a
+// folder of their own.
 func TestMain(m *testing.M) {
 	if os.Getenv(noisyHelper) == "1" {
 		_, _ = os.Stderr.WriteString(strings.Repeat("Z", 3*helperStderrLimit))
 		os.Exit(1)
 	}
-	os.Exit(m.Run())
+	os.Exit(tsreleasetest.Run(m))
 }
 
 // A helper's stderr only goes into error messages, so the engine keeps its

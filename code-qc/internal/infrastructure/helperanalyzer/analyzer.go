@@ -1,7 +1,8 @@
 // Package helperanalyzer runs the TypeScript and Python analyzers. Each is a
 // small script embedded in the engine, run with a trusted node or Python,
-// never one from the repository (see toolpath): node with the project's
-// typescript package, Python with only its standard library. One process
+// never one from the repository (see toolpath): node with the compiler API
+// of the engine's own copy of the project's TypeScript, a listed release
+// (see tsrelease), Python with only its standard library. One process
 // serves a whole run over a line-delimited JSON protocol, and its answers
 // are validated like any untrusted input.
 package helperanalyzer
@@ -16,12 +17,15 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/boundedio"
 	"millennium-code-qc/internal/infrastructure/toolpath"
+	"millennium-code-qc/internal/infrastructure/tsrelease"
 )
 
 //go:embed scripts/analyze.js
@@ -42,16 +46,51 @@ type Analyzer struct {
 	language string
 	// command makes the helper's command, or says why it cannot run.
 	command func() (*exec.Cmd, error)
-	proc    *process
-	failure error
+	// compiler is what a request about the file at a repository-relative
+	// path names as its compiler, "" for a helper that needs none.
+	compiler func(path string) (string, error)
+	proc     *process
+	failure  error
 }
 
 // TypeScript returns the TypeScript analyzer for the repository at root, run
-// with the node of tools. Without one, every analysis fails with the reason.
-func TypeScript(root string, tools *toolpath.Tools) *Analyzer {
-	return &Analyzer{language: "typescript", command: func() (*exec.Cmd, error) {
-		return tools.Command(context.Background(), os.TempDir(), "node", "-e", typeScriptScript, "--", root)
-	}}
+// with the node of tools. Without one, every analysis fails with the reason;
+// a file whose project has no TypeScript compilers accepts fails alone.
+func TypeScript(root string, tools *toolpath.Tools, compilers *tsrelease.Compilers) *Analyzer {
+	loaded := &typeScriptAPIs{root: root, compilers: compilers, loaded: map[string]bool{}}
+	return &Analyzer{
+		language: "typescript",
+		command: func() (*exec.Cmd, error) {
+			return tsrelease.NodeCommand(context.Background(), tools, os.TempDir(), typeScriptScript, root)
+		},
+		compiler: loaded.api,
+	}
+}
+
+// typeScriptAPIs are the compiler APIs a TypeScript helper process has
+// loaded, by path.
+type typeScriptAPIs struct {
+	root      string
+	compilers *tsrelease.Compilers
+	loaded    map[string]bool
+}
+
+// api is the compiler API for the file at the repository-relative file:
+// that of the engine's copy of the TypeScript of its project, checked
+// before the helper first loads it.
+func (t *typeScriptAPIs) api(file string) (string, error) {
+	compiler, err := t.compilers.Find(filepath.Join(t.root, filepath.FromSlash(path.Dir(file))))
+	if err != nil {
+		return "", fmt.Errorf("the typescript package cannot be loaded for %s: %w", file, err)
+	}
+	if t.loaded[compiler.API()] {
+		return compiler.API(), nil
+	}
+	if err := compiler.Ready(); err != nil {
+		return "", fmt.Errorf("the typescript package cannot be loaded for %s: %w", file, err)
+	}
+	t.loaded[compiler.API()] = true
+	return compiler.API(), nil
 }
 
 // Python returns the Python analyzer for the repository at root, run with
@@ -61,14 +100,18 @@ func TypeScript(root string, tools *toolpath.Tools) *Analyzer {
 // sitecustomize.py of an editable install, which lies in the repository,
 // would run before the script; -I alone does not.
 func Python(root string, tools *toolpath.Tools) *Analyzer {
-	return &Analyzer{language: "python", command: func() (*exec.Cmd, error) {
-		python, err := tools.Python()
-		if err != nil {
-			return nil, err
-		}
-		args := append(python[1:], "-I", "-S", "-c", pythonScript, root)
-		return tools.Command(context.Background(), os.TempDir(), python[0], args...)
-	}}
+	return &Analyzer{
+		language: "python",
+		command: func() (*exec.Cmd, error) {
+			python, err := tools.Python()
+			if err != nil {
+				return nil, err
+			}
+			args := append(python[1:], "-I", "-S", "-c", pythonScript, root)
+			return tools.Command(context.Background(), os.TempDir(), python[0], args...)
+		},
+		compiler: func(string) (string, error) { return "", nil },
+	}
 }
 
 // depth is what a request asks the helper to establish.
@@ -106,7 +149,11 @@ func (a *Analyzer) analyze(ctx context.Context, path string, content []byte, d d
 		}
 		a.proc = proc
 	}
-	line, err := a.proc.exchange(ctx, request{Path: path, Content: string(content), Runtime: d == runtime})
+	compiler, err := a.compiler(path)
+	if err != nil {
+		return domain.FileFacts{}, err
+	}
+	line, err := a.proc.exchange(ctx, request{Path: path, Content: string(content), Runtime: d == runtime, Compiler: compiler})
 	if err != nil {
 		// A helper that died or hung cannot be trusted with the next file.
 		a.failure = fmt.Errorf("the %s analyzer stopped: %w", a.language, err)
@@ -124,11 +171,13 @@ func (a *Analyzer) Close() {
 	}
 }
 
-// request is one line to the helper. Runtime asks for the runtime code.
+// request is one line to the helper. Runtime asks for the runtime code, and
+// Compiler names the compiler to parse with.
 type request struct {
-	Path    string `json:"path"`
-	Content string `json:"content"`
-	Runtime bool   `json:"runtime"`
+	Path     string `json:"path"`
+	Content  string `json:"content"`
+	Runtime  bool   `json:"runtime"`
+	Compiler string `json:"compiler,omitempty"`
 }
 
 type process struct {

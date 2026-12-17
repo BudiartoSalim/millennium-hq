@@ -1,8 +1,10 @@
 // Package buildtools runs each language's own formatter, compiler and type
 // checker, and turns their output into issues on repository-relative files.
 // go, gofmt and node are trusted tools, never one from the repository (see
-// toolpath); mypy and npm run the project's own code and are the user's.
-// A tool that fails without output it can read is an error, never a pass.
+// toolpath), and tsc is the engine's own copy of the project's TypeScript,
+// a listed release (see tsrelease); mypy and npm run the project's own code
+// and are the user's. A tool that fails without output it can read is an
+// error, never a pass.
 package buildtools
 
 import (
@@ -22,6 +24,7 @@ import (
 	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/goenv"
 	"millennium-code-qc/internal/infrastructure/toolpath"
+	"millennium-code-qc/internal/infrastructure/tsrelease"
 )
 
 var (
@@ -36,13 +39,16 @@ var (
 
 // Tools runs the build tools of the repository at root.
 type Tools struct {
-	root    string
-	trusted *toolpath.Tools
+	root      string
+	trusted   *toolpath.Tools
+	compilers *tsrelease.Compilers
 }
 
 // New returns the tools for the repository at root; trusted finds the
-// trusted ones.
-func New(root string, trusted *toolpath.Tools) *Tools { return &Tools{root: root, trusted: trusted} }
+// trusted ones, and compilers the TypeScript compilers.
+func New(root string, trusted *toolpath.Tools, compilers *tsrelease.Compilers) *Tools {
+	return &Tools{root: root, trusted: trusted, compilers: compilers}
+}
 
 type output struct {
 	stdout, stderr string
@@ -135,18 +141,35 @@ func (t *Tools) GoVet(ctx context.Context, dir string) ([]domain.LintIssue, erro
 	return issues, nil
 }
 
-// TypeCheck runs the project's own tsc.
+// TypeCheck runs tsc --noEmit on the project in dir. tsc writes no file at
+// a place tsconfig.json names and reads no build-info file of the
+// repository: its build-info file is a new one of the engine's, and
+// --generateTrace is off. An error in a declaration of the standard library
+// is reported under the project's node_modules/typescript.
 func (t *Tools) TypeCheck(ctx context.Context, dir string) ([]domain.LintIssue, error) {
-	tsc, err := t.tsc(dir)
+	compiler, err := t.tsc(dir)
 	if err != nil {
 		return nil, err
 	}
-	out, err := t.runTrusted(ctx, dir, "node", tsc, "--noEmit", "--pretty", "false", "-p", ".")
+	private, err := os.MkdirTemp("", "millennium-tsc-")
+	if err != nil {
+		return nil, fmt.Errorf("tsc could not run: a folder for its build-info file: %w", err)
+	}
+	defer os.RemoveAll(private)
+	args := []string{"--noEmit", "--pretty", "false", "-p", ".", "--incremental", "--tsBuildInfoFile", filepath.Join(private, "tsbuildinfo")}
+	if compiler.KnowsTrace() {
+		args = append(args, "--generateTrace", "null")
+	}
+	out, err := t.runTsc(ctx, compiler, dir, args...)
 	if err != nil {
 		return nil, toolFailure("tsc", out, err)
 	}
 	issues := t.parse(dir, out.stdout, tscIssue, func(m []string) domain.LintIssue {
-		return domain.LintIssue{File: m[1], Line: atoi(m[2]), Code: m[3], Message: m[4]}
+		file := m[1]
+		if original, ok := compiler.Original(t.abs(dir), file); ok {
+			file = original
+		}
+		return domain.LintIssue{File: file, Line: atoi(m[2]), Code: m[3], Message: m[4]}
 	})
 	if out.exitCode != 0 && len(issues) == 0 {
 		return nil, toolFailure("tsc", out, nil)
@@ -156,15 +179,24 @@ func (t *Tools) TypeCheck(ctx context.Context, dir string) ([]domain.LintIssue, 
 
 // TSConfig prints the effective configuration with tsc --showConfig.
 func (t *Tools) TSConfig(ctx context.Context, dir string) ([]byte, error) {
-	tsc, err := t.tsc(dir)
+	compiler, err := t.tsc(dir)
 	if err != nil {
 		return nil, err
 	}
-	out, err := t.runTrusted(ctx, dir, "node", tsc, "--showConfig", "-p", ".")
+	out, err := t.runTsc(ctx, compiler, dir, "--showConfig", "-p", ".")
 	if err != nil || out.exitCode != 0 {
 		return nil, toolFailure("tsc --showConfig", out, err)
 	}
 	return []byte(out.stdout), nil
+}
+
+// runTsc runs the compiler's tsc with args in dir.
+func (t *Tools) runTsc(ctx context.Context, compiler *tsrelease.Compiler, dir string, args ...string) (output, error) {
+	cmd, err := compiler.Command(ctx, t.abs(dir), args...)
+	if err != nil {
+		return output{}, err
+	}
+	return run(cmd)
 }
 
 // Mypy type-checks files from dir.
@@ -186,22 +218,18 @@ func (t *Tools) Mypy(ctx context.Context, dir string, files []string) ([]domain.
 	return issues, nil
 }
 
-// tsc finds the project's TypeScript compiler: in the project's own
+// tsc is the project's TypeScript compiler: the one in the project's own
 // node_modules or, for a workspace that hoists it, in a parent's, never
-// outside the repository.
-func (t *Tools) tsc(dir string) (string, error) {
+// outside the repository, when it is a listed release (see tsrelease).
+func (t *Tools) tsc(dir string) (*tsrelease.Compiler, error) {
 	if _, err := t.trusted.Find("node"); err != nil {
-		return "", fmt.Errorf("TypeScript cannot be type-checked: %w", err)
+		return nil, fmt.Errorf("TypeScript cannot be type-checked: %w", err)
 	}
-	for current := dir; ; current = parent(current) {
-		candidate := filepath.Join(t.abs(current), "node_modules", "typescript", "bin", "tsc")
-		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
-			return candidate, nil
-		}
-		if current == "" {
-			return "", fmt.Errorf("no node_modules/typescript for %s; install the project's dependencies (npm ci)", displayDir(dir))
-		}
+	compiler, err := t.compilers.Find(t.abs(dir))
+	if err != nil {
+		return nil, fmt.Errorf("TypeScript cannot be type-checked in %s: %w", displayDir(dir), err)
 	}
+	return compiler, nil
 }
 
 func (t *Tools) parse(dir, text string, pattern *regexp.Regexp, build func([]string) domain.LintIssue) []domain.LintIssue {
@@ -234,16 +262,6 @@ func (t *Tools) rel(abs string) string {
 }
 
 func (t *Tools) abs(p string) string { return filepath.Join(t.root, filepath.FromSlash(p)) }
-
-func parent(dir string) string {
-	if dir == "" || dir == "." {
-		return ""
-	}
-	if p := path.Dir(dir); p != "." {
-		return p
-	}
-	return ""
-}
 
 func displayDir(dir string) string {
 	if dir == "" {

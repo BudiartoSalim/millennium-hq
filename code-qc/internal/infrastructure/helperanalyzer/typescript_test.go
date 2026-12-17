@@ -15,7 +15,7 @@ func typeScriptProject(t *testing.T, files map[string]string) (*Analyzer, string
 	_, fixture := typeScriptFixture(t)
 	root := repoWith(t, files)
 	linkTypeScript(t, filepath.Join(root, "web"), fixture)
-	a := TypeScript(root, toolpathtest.Trusted())
+	a := newTypeScript(t, root, toolpathtest.Trusted())
 	t.Cleanup(a.Close)
 	return a, root
 }
@@ -157,7 +157,7 @@ func TestTypeScriptFailsClosed(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			a := TypeScript(repoWith(t, tt.files), toolpathtest.Trusted())
+			a := newTypeScript(t, repoWith(t, tt.files), toolpathtest.Trusted())
 			t.Cleanup(a.Close)
 			if _, err := a.Analyze(t.Context(), "web/a.ts", []byte("export {}\n")); err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("err = %v, want it to mention %q", err, tt.want)

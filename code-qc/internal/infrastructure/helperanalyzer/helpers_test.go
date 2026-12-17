@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/toolpath"
+	"millennium-code-qc/internal/infrastructure/tsrelease"
 )
 
 func repoWith(t *testing.T, files map[string]string) string {
@@ -92,4 +94,17 @@ func linkTypeScript(t *testing.T, project, fixture string) {
 	if err := os.Symlink(filepath.Join(fixture, "node_modules", "typescript"), filepath.Join(project, "node_modules", "typescript")); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// newTypeScript is the TypeScript analyzer of the repository at root, with
+// the trusted tools and compilers of its own, closed with the test.
+func newTypeScript(t *testing.T, root string, tools *toolpath.Tools) *Analyzer {
+	t.Helper()
+	compilers := tsrelease.New(root, tools)
+	t.Cleanup(func() {
+		if err := compilers.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return TypeScript(root, tools, compilers)
 }

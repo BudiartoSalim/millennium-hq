@@ -88,7 +88,7 @@ func TestPlantedInterpretersNeverRun(t *testing.T) {
 		planted, want string
 	}{
 		{Python(root, toolpathtest.Trusted(root)), python.Path(), "install Python 3.10 or newer outside the repository"},
-		{TypeScript(root, toolpathtest.Trusted(root)), node.Path(), "install node outside the repository"},
+		{newTypeScript(t, root, toolpathtest.Trusted(root)), node.Path(), "install node outside the repository"},
 	} {
 		if _, err := tt.analyzer.Analyze(t.Context(), "a", nil); err == nil || !strings.Contains(err.Error(), tt.planted) || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("err = %v; want it to name %s and say %q", err, tt.planted, tt.want)

@@ -1,0 +1,8 @@
+// Package tsrelease runs only genuine TypeScript. The engine embeds a list
+// of every stable release from 4.0 to 6.0, with the size and SHA-256 of each
+// file of it the engine reads or runs. A project's node_modules/typescript
+// is used only when it claims a listed version and those files are byte for
+// byte the release's; the engine then runs its own copy of exactly those
+// files, kept where agents cannot write, checked again before each run, and
+// started by a trusted node with an environment that loads nothing else.
+package tsrelease

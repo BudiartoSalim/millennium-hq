@@ -1,10 +1,12 @@
 'use strict';
-// millennium TypeScript analyzer. Run as `node -e <this file> -- <repo root>`.
-// Reads one JSON request per line on stdin, {"path", "content"} with a
-// repository-relative path, and answers each with one line, {"facts"} or
-// {"error"}. It parses with the project's own `typescript` package (the
-// classic compiler API, TypeScript 6 or older), loaded only from a
-// node_modules folder inside the repository, and needs nothing else.
+// millennium TypeScript analyzer. Run as `node -e <guard and this file> --
+// <repo root>`, after tsrelease's guard, which defines allowModule. Reads one
+// JSON request per line on stdin, {"path", "content", "runtime", "compiler"}
+// with a repository-relative path, and answers each with one line,
+// {"facts"} or {"error"}. It parses with the compiler API the request names:
+// lib/typescript.js of the engine's own copy of the project's TypeScript (the
+// classic compiler API, TypeScript 6 or older), which the engine has checked
+// to be a listed release, and needs nothing else.
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -23,7 +25,7 @@ function main() {
     let response;
     try {
       const request = JSON.parse(line);
-      response = { facts: analyze(request.path, request.content, request.runtime === true) };
+      response = { facts: analyze(request.path, request.content, request.runtime === true, request.compiler) };
     } catch (err) {
       response = { error: err instanceof Error ? err.message : String(err) };
     }
@@ -36,9 +38,9 @@ function main() {
 // tests gate reads it, so it is computed only when the request asks. Its
 // first half, the emit, comes before the file's own tree: the transpile's
 // peak memory is then not added to the tree's.
-function analyze(relPath, content, withRuntime) {
+function analyze(relPath, content, withRuntime, compiler) {
   const file = path.join(root, relPath);
-  const ts = compilerFor(file, relPath);
+  const ts = compilerFor(compiler);
   const options = optionsFor(ts, file);
   const emitted = withRuntime ? emittedCode(ts, file, options, content) : null;
   // The compiler reads extensions case-insensitively, so Foo.TSX holds JSX.
@@ -62,44 +64,17 @@ function analyze(relPath, content, withRuntime) {
   };
 }
 
-// compilerFor loads `typescript` for the project holding the file (its
-// nearest package.json inside the repository): the project's own, already
-// vetted copy, from a node_modules folder inside the repository.
-function compilerFor(file, relPath) {
-  const projectDir = findUp(path.dirname(file), 'package.json') || root;
-  if (compilers.has(projectDir)) return compilers.get(projectDir);
-  const packageDir = typescriptPackage(projectDir, relPath);
-  let ts;
-  try {
-    // The trailing separator makes require load the folder as a package,
-    // never a file named like it.
-    ts = require(packageDir + path.sep);
-  } catch (err) {
-    throw new Error(`the typescript package cannot be loaded for ${relPath} from ${JSON.stringify(packageDir)}: ${err instanceof Error ? err.message : String(err)}; install the project's dependencies (npm ci)`);
+// compilerFor loads the compiler API at file, an absolute path into the
+// engine's copy, once: the module guard lets it load nothing else.
+function compilerFor(file) {
+  if (typeof file !== 'string' || !path.isAbsolute(file)) {
+    throw new Error(`the request names no compiler: ${JSON.stringify(file)}`);
   }
-  if (typeof ts.createSourceFile !== 'function') {
-    throw new Error(`typescript ${ts.version} in ${projectDir} has no classic compiler API (TypeScript 7 replaced it); millennium's TypeScript analyzer needs TypeScript 6 or older`);
+  if (!compilers.has(file)) {
+    allowModule(file);
+    compilers.set(file, require(file));
   }
-  compilers.set(projectDir, ts);
-  return ts;
-}
-
-// typescriptPackage finds node_modules/typescript in the folders from
-// projectDir up to the repository root, by their names: a node_modules
-// inside the repository that links elsewhere (pnpm's layout) counts, since
-// where it stands is judged before any link is followed. It never searches
-// as `require('typescript')` would: that goes on above the repository, to
-// NODE_PATH and to Node's global folders, where anyone could have put a
-// typescript that would run with the user's rights.
-function typescriptPackage(projectDir, relPath) {
-  const searched = [];
-  for (let dir = projectDir; isWithinRoot(dir); dir = path.dirname(dir)) {
-    const candidate = path.join(dir, 'node_modules', 'typescript');
-    searched.push(candidate);
-    if (fs.existsSync(path.join(candidate, 'package.json'))) return candidate;
-    if (dir === root) break;
-  }
-  throw new Error(`the typescript package cannot be loaded for ${relPath}: it is in none of ${searched.map((p) => JSON.stringify(p)).join(', ')}, and the analyzer loads it only from inside the repository; install the project's dependencies (npm ci)`);
+  return compilers.get(file);
 }
 
 function findUp(dir, name) {
