@@ -1,0 +1,37 @@
+{
+  "name": "typescript",
+  "versions": {
+    "5.7.3": {
+      "name": "typescript",
+      "version": "5.7.3",
+      "dist": {
+        "integrity": "sha512-84MVSjMEHP+FQRPy3pX9sTVV/INIex71s9TL2Gm5FG/WG1SqXeKyZ0k7/blY/4FdOzI12CBy1vGc4og/eus0fw==",
+        "tarball": "https://registry.npmjs.org/typescript/-/typescript-5.7.3.tgz",
+        "signatures": [
+          {
+            "sig": "MEYCIQC1Qe7r498OcQcyUg9MQVdtzsSmr9anOz9aV+MgtaUkrwIhAMPp7gRrqhwWSDynVgNdFJ7nwMsbADObVPxz8xHuqQfO",
+            "keyid": "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA"
+          }
+        ]
+      }
+    },
+    "6.0.3": {
+      "name": "typescript",
+      "version": "6.0.3",
+      "dist": {
+        "integrity": "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==",
+        "tarball": "https://registry.npmjs.org/typescript/-/typescript-6.0.3.tgz",
+        "signatures": [
+          {
+            "sig": "MEYCIQDv8tVB8x5z1EeS+UHLgSqOywErEEFERRmMNef6kTXsPQIhAMO+L+ktR6FwCDSc+z0KD68md8mvKukeVzgjuBhoie9i",
+            "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+          }
+        ]
+      }
+    }
+  },
+  "time": {
+    "5.7.3": "2025-01-08T19:05:34.766Z",
+    "6.0.3": "2026-04-16T23:38:27.905Z"
+  }
+}

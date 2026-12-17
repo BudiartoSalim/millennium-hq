@@ -12,6 +12,7 @@ import (
 	"millennium-code-qc/internal/infrastructure/boundedio"
 	"millennium-code-qc/internal/infrastructure/goenv/fakego"
 	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
+	"millennium-code-qc/internal/infrastructure/tsrelease/tsreleasetest"
 )
 
 const (
@@ -47,11 +48,13 @@ var fakeVets = map[string]fakeVet{
 
 // TestMain lets the test binary stand in for the go command (see
 // fakego): it records the environment it was given, or plays a go vet.
+// Otherwise it runs the tests, with the TypeScript copies they make in a
+// folder of their own.
 func TestMain(m *testing.M) {
 	if fakego.Running() {
 		os.Exit(playGo())
 	}
-	os.Exit(m.Run())
+	os.Exit(tsreleasetest.Run(m))
 }
 
 // playGo is the fake go command, and returns its exit status.
@@ -94,7 +97,7 @@ func TestGoToolsGetEveryVariableButPathUnchanged(t *testing.T) {
 			t.Setenv("GOENV", filepath.Join(t.TempDir(), "goenv"))
 			bin := filepath.Join(root, "node_modules", ".bin")
 			toolpathtest.FirstOnPath(t, bin)
-			_ = tt.run(New(root, toolpathtest.Trusted(root))) // the fake prints nothing a tool would
+			_ = tt.run(newTools(t, root, toolpathtest.Trusted(root))) // the fake prints nothing a tool would
 			if got, want := fakego.Recorded(t, out), userEnviron(t, bin); !slices.Equal(got, want) {
 				t.Fatalf("%s got the environment\n%q\nwant the engine's without %s on PATH\n%q", tt.name, got, bin, want)
 			}
@@ -111,7 +114,7 @@ func TestGoVetHonoursGOFLAGSButNeverChangesGoMod(t *testing.T) {
 		"go.mod":    "module m\n\ngo 1.25\n",
 		"tagged.go": "//go:build user\n\npackage m\n\nimport \"fmt\"\n\nfunc V() { fmt.Printf(\"%d\", \"x\") }\n",
 	})
-	issues, err := New(tagged, toolpathtest.Trusted()).GoVet(t.Context(), "")
+	issues, err := newTools(t, tagged, toolpathtest.Trusted()).GoVet(t.Context(), "")
 	if err != nil || !slices.ContainsFunc(issues, func(i domain.LintIssue) bool { return i.File == "tagged.go" && strings.Contains(i.Message, "Printf") }) {
 		t.Fatalf("issues = %+v, %v; want the Printf problem of the file the user's tag selects", issues, err)
 	}
@@ -123,7 +126,7 @@ func TestGoVetHonoursGOFLAGSButNeverChangesGoMod(t *testing.T) {
 		"dep/dep.go":   "package dep\n\nfunc F() {}\n",
 		"uses/uses.go": "package uses\n\nimport \"example.com/dep\"\n\nfunc G() { dep.F() }\n",
 	})
-	if issues, err := New(unrequired, toolpathtest.Trusted()).GoVet(t.Context(), ""); err != nil || len(issues) == 0 {
+	if issues, err := newTools(t, unrequired, toolpathtest.Trusted()).GoVet(t.Context(), ""); err != nil || len(issues) == 0 {
 		t.Fatalf("GoVet = %+v, %v; want the missing requirement reported", issues, err)
 	}
 	data, err := os.ReadFile(filepath.Join(unrequired, "go.mod"))
@@ -138,7 +141,7 @@ func TestGoEnvRefusesOutputPastTheLimit(t *testing.T) {
 	root := repoWith(t, map[string]string{"go.mod": "module m\n\ngo 1.25\n"})
 	fakego.Install(t)
 	t.Setenv(fakeGoHuge, "1")
-	if env, err := New(root, toolpathtest.Trusted()).GoEnv(t.Context(), ""); err == nil || !errors.Is(err, boundedio.ErrLimit) {
+	if env, err := newTools(t, root, toolpathtest.Trusted()).GoEnv(t.Context(), ""); err == nil || !errors.Is(err, boundedio.ErrLimit) {
 		t.Fatalf("GoEnv = %.80v, %v; want the output limit", env, err)
 	}
 }

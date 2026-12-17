@@ -37,6 +37,7 @@ import (
 	"millennium-code-qc/internal/infrastructure/statestore"
 	"millennium-code-qc/internal/infrastructure/testrunner"
 	"millennium-code-qc/internal/infrastructure/toolpath"
+	"millennium-code-qc/internal/infrastructure/tsrelease"
 	"millennium-code-qc/internal/interface/cli"
 )
 
@@ -65,9 +66,10 @@ func buildDeps(ctx context.Context, dir string) (cli.Deps, error) {
 	}
 	files := configFiles(repo.Root(), localPath, builtinPacks)
 	loadConfig := usecase.NewLoadConfig(files.Committed, repo).WithLocal(files.Local)
-	analyzers, closeAnalyzers := newAnalyzers(repo.Root(), repo.Tools())
+	compilers := tsrelease.New(repo.Root(), repo.Tools())
+	analyzers, closeAnalyzers := newAnalyzers(repo.Root(), repo.Tools(), compilers)
 	private := statestore.PrivateLocations()
-	g := gates(repo, analyzers, approvals.New(files.CommittedApprovals, files.LocalApprovals), private.ReportBases)
+	g := gates(repo, analyzers, compilers, approvals.New(files.CommittedApprovals, files.LocalApprovals), private.ReportBases)
 	runGates := usecase.NewRunGates(loadConfig, repo, g)
 	writer := projectfiles.New(repo.Root())
 	resolver := gitrepo.NewResolver()
@@ -111,10 +113,10 @@ func configFiles(root, localPath string, builtin []domain.Pack) usecase.ConfigFi
 }
 
 // newAnalyzers builds one analyzer per language and the function that stops
-// the helper processes. Several gates read the same files; the cache parses
-// each version once.
-func newAnalyzers(root string, tools *toolpath.Tools) (map[domain.Language]port.Analyzer, func()) {
-	typeScript := helperanalyzer.TypeScript(root, tools)
+// the helper processes, then removes the temporary TypeScript copies.
+// Several gates read the same files; the cache parses each version once.
+func newAnalyzers(root string, tools *toolpath.Tools, compilers *tsrelease.Compilers) (map[domain.Language]port.Analyzer, func()) {
+	typeScript := helperanalyzer.TypeScript(root, tools, compilers)
 	python := helperanalyzer.Python(root, tools)
 	analyzers := map[domain.Language]port.Analyzer{
 		domain.LanguageGo:         analysiscache.Wrap(goanalyzer.New(root)),
@@ -125,6 +127,9 @@ func newAnalyzers(root string, tools *toolpath.Tools) (map[domain.Language]port.
 	return analyzers, func() {
 		typeScript.Close()
 		python.Close()
+		if err := compilers.Close(); err != nil {
+			fmt.Fprintf(os.Stderr, "millennium-code-qc: remove the temporary TypeScript copy: %v\n", err)
+		}
 	}
 }
 
@@ -151,9 +156,9 @@ func openRepository(ctx context.Context, dir string) (*gitrepo.Repository, error
 
 // gates lists every gate in the order reports show them. The tools they run
 // are the repository's trusted ones, but for the project's own Python.
-func gates(repo *gitrepo.Repository, analyzers map[domain.Language]port.Analyzer, approved port.ApprovalSource, reportBases []string) []port.Gate {
+func gates(repo *gitrepo.Repository, analyzers map[domain.Language]port.Analyzer, compilers *tsrelease.Compilers, approved port.ApprovalSource, reportBases []string) []port.Gate {
 	trusted := repo.Tools()
-	tools := buildtools.New(repo.Root(), trusted)
+	tools := buildtools.New(repo.Root(), trusted, compilers)
 	goPreflight := gate.NewGoPreflight(goenv.New(repo.Root(), trusted))
 	return []port.Gate{
 		gate.NewToolchain(trusted),
