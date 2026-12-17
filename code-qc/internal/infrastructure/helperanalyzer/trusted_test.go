@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
+	"millennium-code-qc/internal/infrastructure/tsrelease/tsreleasetest"
 )
 
 // The Python helper runs isolated (-I) and without site-packages (-S), so
@@ -21,6 +22,21 @@ func TestPythonHelperArguments(t *testing.T) {
 	}
 	if want := []string{"-I", "-S", "-c", pythonScript, "/repo"}; !slices.Equal(cmd.Args[len(cmd.Args)-5:], want) {
 		t.Fatalf("the helper's arguments end with %.60q, want -I -S -c, the script and the repository", cmd.Args[1:])
+	}
+}
+
+// The TypeScript helper's script is longer than a Windows command line
+// holds, so it is not on node's: that stays far under the limit (AC-2 on
+// native Windows), and the helper runs (TestTypeScriptImports and the
+// rest).
+func TestTypeScriptHelperCommandFitsWindows(t *testing.T) {
+	cmd, err := newTypeScript(t, "/repo", toolpathtest.Trusted()).command()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tsreleasetest.AssertFitsWindows(t, cmd.Args)
+	if cmd.Args[len(cmd.Args)-1] != "/repo" {
+		t.Fatalf("the helper's last argument is not the repository: %.300q", cmd.Args)
 	}
 }
 

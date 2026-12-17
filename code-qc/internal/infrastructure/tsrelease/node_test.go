@@ -50,18 +50,26 @@ func TestHeapArgs(t *testing.T) {
 	}
 }
 
-// SR-5: the command runs the guard and the script with node, the heap size
-// first, with the environment nodeEnv makes.
+// SR-5: the command runs the guard, then the runner, with node, the heap
+// size first, with the environment nodeEnv makes; the script is in its file
+// in the plugin's data directory, which the runner's arguments name, before
+// the script's own.
 func TestNodeCommand(t *testing.T) {
+	data, _ := privateEnv(t, true, false)
 	t.Setenv("NODE_OPTIONS", "--require=/planted.js --max-old-space-size=2048")
 	t.Setenv("NODE_ENV", "development")
 	cmd, err := NodeCommand(t.Context(), toolpathtest.Trusted(), "/work", "script();", "a", "b")
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := cmd.Args[1:]
-	if len(args) != 6 || args[0] != "--max-old-space-size=2048" || args[1] != "-e" || args[2] != guard+"\nscript();" || !slices.Equal(args[3:], []string{"--", "a", "b"}) {
-		t.Fatalf("args = %.200q", args)
+	const sum = "fa807c3eebbeb205c66345c3f56c9df1911563f41f39fb6853d5416859e53fe6" // sha256sum of "script();"
+	file := filepath.Join(data, "typescript", "scripts", sum+".js")
+	want := []string{"--max-old-space-size=2048", "-e", guard + "\n" + runner, "--", file, sum, "", "a", "b"}
+	if args := cmd.Args[1:]; !slices.Equal(args, want) {
+		t.Fatalf("args = %.400q\nwant %.400q", args, want)
+	}
+	if content, err := os.ReadFile(file); err != nil || string(content) != "script();" {
+		t.Fatalf("the script's file: %q, %v", content, err)
 	}
 	for _, kv := range cmd.Env {
 		if strings.HasPrefix(kv, "NODE_OPTIONS=") || strings.HasPrefix(kv, "NODE_ENV=") {

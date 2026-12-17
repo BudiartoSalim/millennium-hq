@@ -100,7 +100,7 @@ func (c *Compiler) Ready() error {
 // made, whole; else in a fresh temporary folder.
 func (c *Compiler) place(files map[string][]byte) error {
 	var problems []string
-	for _, place := range c.owner.privatePlaces() {
+	for _, place := range privatePlaces(c.owner.tools) {
 		dir := filepath.Join(place, c.release.Version)
 		err := checkCopy(dir, c.release)
 		if err != nil {
