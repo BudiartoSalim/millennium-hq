@@ -20,6 +20,8 @@ Spec: [hook-runs-only-trusted-code.md](hook-runs-only-trusted-code.md).
 | U-12 | The 20 ms guard budget holds on drvfs too: the work every hook does before git is optimized with no state kept between runs; if 20 ms cannot be reached that way, back to the user with numbers. Stability first: no work repeated on every run may write to disk, to spare the SSD (2026-12-17). |
 | U-13 | Node's compile cache may be kept in the engine's private place beside the TypeScript copy, instead of being off (amends SR-5; 2026-12-17). |
 | U-14 | The guard allowing a write to the project's millennium config when the tool call's cwd is outside every repository (pre-existing, found by QA) is a follow-up, not part of this change (2026-12-17). |
+| U-15 | After the threat-model pass showed that a compile-cache entry cannot be checked and a planted one runs code (TM-C1), Node's compile cache stays off; U-13 is withdrawn, and a Stop with several changed TypeScript projects may exceed the 300 ms budget by about 120 ms per further project (2026-12-17). The questions on honouring the user's opt-out and pruning old cache folders (answered: honour it, prune) are moot. |
+| U-16 | No temporary fallback for the TypeScript copy, its scripts or tsc's build-info file: when neither private place can be used, the TypeScript checks block with a finding naming each place, why, and what to set (TM P1: hooks may inherit the sandbox's TMPDIR; amends AC-2; 2026-12-17). |
 
 ## Evidence
 
@@ -147,3 +149,20 @@ Review panel on `0e6359e..6ae13c2` (round 1).
 | QA-O2 | qa-tester | observation | an empty `MILLENNIUM_CODE_QC` is treated as unset | fix | docs: say so | F4 |
 | QA-O3 | qa-tester | observation | GOENV `CC=gcc ` (trailing space) and `GOAUTH=off` block as non-default | reject | AC-12 blocks any value other than the default; the message gives the fix | - |
 | QA-O4 | qa-tester | observation | "sets CC, which choose" grammar | fix | message quality | F1 |
+
+Threat-model pass for fix round 1 (compile cache, worktree records, speed-ups; 2026-12-17):
+
+| threat | origin | mitigation |
+|---|---|---|
+| TM-C1 a forged compile-cache entry runs code (proved on Node 24.22.1: genuine source on disk, forged entry ran) | would be introduced by U-13 | U-15: cache stays off |
+| TM-C2..C5 cache placement, permissions, per-run writes, stale entries | would be introduced by U-13 | U-15 |
+| TM-W1 a forged worktree record or commondir names a system folder and every hook blocks (SEC-1) | introduced | SR-17, SR-18, SR-20 |
+| TM-W2 the back-pointer check lets an agent drop a worktree it can write outside every counted folder | introduced by SR-17 | containment rule in SR-17; only with --add-dir or pi; documented limit |
+| TM-W3 "skip folders the user cannot write" is bypassed by chmod | rejected option | not used |
+| TM-P1 a faster check answers differently from the old one | introduced | SR-19 |
+| TM-P2 decisions kept after a folder is refused | introduced if memoised | SR-19 |
+| P1 the temporary fallback may lie in the sandbox's TMPDIR | introduced by P2 | U-16, SR-12 |
+| P3 a bind mount of a repository subfolder defeats the trail check | pre-existing | documented limit |
+| P4 --add-dir folders and the sandbox TMPDIR are not counted as agent-writable | pre-existing | follow-up |
+
+Round-1 dispositions changed by U-15 and U-16: PERF-2 is accepted (U-15), not fixed; QT-3 becomes the U-16 finding.

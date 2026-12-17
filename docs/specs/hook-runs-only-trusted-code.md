@@ -41,8 +41,10 @@ takes the small follow-ups F2-1 and VER-1
   nothing reads them. `package.json` is read for its version only, so it need
   not match and is not part of the copy. None of the package's code runs.
 - AC-2: What runs is the engine's own copy of exactly those files, in the
-  first usable of `CLAUDE_PLUGIN_DATA`, the user cache directory and a fresh
-  owner-only temporary folder, never in an agent-writable folder. The copy is
+  first usable of `CLAUDE_PLUGIN_DATA` and the user cache directory, never in
+  an agent-writable folder and never in a temporary folder (U-16): when
+  neither can be used, the TypeScript checks block with a finding that names
+  each place, why it could not be used and what to set. The copy is
   checked before each run. The compiler loads no module but its own files and
   Node's built-in ones, whatever the environment says.
 - AC-3: The list holds every stable TypeScript release from 4.0 to 6.0. A
@@ -159,8 +161,9 @@ takes the small follow-ups F2-1 and VER-1
 
 - Go standard library only; helpers use only Node's and Python's.
 - A Stop hook with TypeScript changes takes at most 300 ms longer than
-  before on a Linux file system, with up to four changed TypeScript projects
-  (U-13). On drvfs, reading and hashing a release costs about 0.5 s more per
+  before on a Linux file system, for one changed TypeScript project; each
+  further project adds about 120 ms, which the user accepted (U-15). On
+  drvfs, reading and hashing a release costs about 0.5 s more per
   Stop with a changed TypeScript package (PERF-4).
 - The guard (`PreToolUse`), and the work every hook does before its first
   git call, take at most 20 ms longer, on a Linux file system and on drvfs
@@ -258,10 +261,10 @@ From the [threat model](hook-runs-only-trusted-code.decisions.md).
   `CLAUDE_PLUGIN_DATA` inside the repository); acceptance (a planted
   `lib/node_modules/@microsoft/typescript-etw` does not run).
 - SR-5: Every `node` the engine starts for the helper or `tsc` runs without
-  `NODE_OPTIONS`, `NODE_PATH`, `NODE_ENV` and `TS_ETW_MODULE_PATH`. Node's
-  compile cache is either off (`NODE_DISABLE_COMPILE_CACHE=1`) or kept only
-  in the engine's private place beside the copy, never where agents write
-  (U-13; its threat-model pass adds SR-12). A plain `--max-old-space-size=<n>` from
+  `NODE_OPTIONS`, `NODE_PATH`, `NODE_ENV`, `TS_ETW_MODULE_PATH`,
+  `NODE_COMPILE_CACHE` and `NODE_COMPILE_CACHE_PORTABLE`, and with
+  `NODE_DISABLE_COMPILE_CACHE=1` (U-15: a compile cache cannot be checked,
+  and a planted entry runs code). A plain `--max-old-space-size=<n>` from
   `NODE_OPTIONS` is passed as an argument. Test: unit (the child's
   environment); acceptance (a `--require` marker is not created).
 - SR-6: `tsc` gets `--incremental --tsBuildInfoFile <private file>`, plus
@@ -346,6 +349,44 @@ From the [threat model](hook-runs-only-trusted-code.decisions.md).
   `PATH` (`go install golang.org/dl/go1.X@latest && go1.X download`); or
   point GOSUMDB at a mirror of sum.golang.org. Test: unit, real go,
   `GOPROXY=off`.
+- SR-12: The scripts node runs and tsc's build-info file, like the copy, are
+  kept only in the private places of AC-2, never in a temporary folder
+  (U-16). Test: unit (neither place usable: the finding, and no folder made
+  under the temporary directory).
+
+### Worktree records (SEC-1, threat-model pass of round 1)
+
+- SR-17: A linked-worktree record adds its folder `W` to the agent-writable
+  folders when `W/.git` names that record, compared by identity: `W/.git`
+  is followed if it is a link, read bounded and never waited on if it is a
+  pipe, and may name the record by an absolute path or one relative to `W`.
+  `W` is not added when `W/.git` is missing, is a directory, or names
+  another record; it is added when `W/.git` cannot be read (unreadable,
+  special, oversized, holding NUL). A record whose `W` lies under a folder
+  already counted, every folder in between an existing directory that is no
+  link, need not be read. Test: unit with real files (a forged record naming
+  a temporary folder with no `.git`: a tool there is still found; a genuine
+  record with an absolute, a relative and a linked `.git`: refused; `.git`
+  repointed: dropped; `.git` mode 000: refused; `.git` a FIFO: refused,
+  without waiting; `<main>/.claude` a link elsewhere with a worktree under
+  it: refused); removing the check fails the forged-record test.
+- SR-18: The main checkout named by a common directory is added only when
+  `<main>/.git`, links followed, is that common directory by identity; not
+  when it is missing; added when it cannot be told. Test: unit (a
+  `commondir` naming `<tmp>/sys/.git` where `sys` has no `.git` does not
+  refuse `sys`; the genuine case is refused).
+- SR-19: The faster agent-folder and `PATH` checks give the same answers as
+  the ones they replace (accept or refuse, the kept `PATH` and its order,
+  the path `Find` returns, `IgnoredError.Path`). Identity is device and
+  inode together, every folder on the way compared, links included; no
+  decision rests on the device alone, the last stat, a text prefix or a
+  resolved path alone; every `PATH` entry is checked, and a walk error
+  refuses it. Test: unit, differential.
+- SR-20: A folder whose identity is that of `/` never counts, whatever path
+  names it (`/proc/self/root` included). Test: unit.
+- SR-21: A tool refused because of a folder that came from a worktree
+  record names that record and gives the `git worktree prune` or `remove`
+  fix. Test: unit (the message).
 
 ## Re-checks
 
