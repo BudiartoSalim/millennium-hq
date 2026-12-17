@@ -232,6 +232,13 @@ type GoEnvironment interface {
 	// environment hides from go env. With an error, the GOFLAGS read before
 	// it are still set: the environment's is known without go env.
 	GoSettings(ctx context.Context) (domain.GoSettings, error)
+	// GoEnvFile is each of names as the GOENV file (`go env -w`) sets it and
+	// as its default, in the order of names, read without starting any
+	// program but the go command, and with each name unset in the
+	// environment, so the user's own setting hides neither. It sets GOROOT
+	// to its default to read the rest when the file's GOROOT keeps the go
+	// command from running, and says so in that setting's Refused.
+	GoEnvFile(ctx context.Context, names []string) ([]domain.GoEnvSetting, error)
 	// ProbeWritable creates, with O_EXCL, and removes a file of an
 	// unpredictable name in dir, or in its nearest ancestor that exists,
 	// leaving nothing behind; an error says why it cannot.

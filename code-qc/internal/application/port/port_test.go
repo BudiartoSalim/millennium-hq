@@ -57,7 +57,8 @@ func (f locatorFunc) Locate(tool domain.ToolRequirement) error { return f(tool) 
 
 // The shape of GoEnvironment, as the gates' fakes and goenv.Environment
 // implement it: the GOFLAGS the go command would run with and where it
-// keeps its caches, and a probe of whether a directory can be written. The
+// keeps its caches, the GOENV file's settings beside their defaults, and a
+// probe of whether a directory can be written. The
 // port has no logic of its own to run; this fails to compile when its shape
 // changes.
 var _ GoEnvironment = goEnvironment{}
@@ -66,6 +67,10 @@ type goEnvironment struct{}
 
 func (goEnvironment) GoSettings(context.Context) (domain.GoSettings, error) {
 	return domain.GoSettings{}, nil
+}
+
+func (goEnvironment) GoEnvFile(context.Context, []string) ([]domain.GoEnvSetting, error) {
+	return nil, nil
 }
 
 func (goEnvironment) ProbeWritable(string) error { return nil }

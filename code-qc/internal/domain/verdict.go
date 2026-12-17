@@ -29,6 +29,10 @@ type Report struct {
 	// LeftOut are the nested repositories and gitlinks no gate read, named
 	// on every report so none is left out unseen.
 	LeftOut []LeftOut
+	// NotRun are the project tools the config asks for that the run's
+	// tier did not start (see ToolsNotRun), named on every report so a
+	// pass is never read as theirs.
+	NotRun []ToolNotRun
 }
 
 // Passed reports whether the run lets the change through. A repository that

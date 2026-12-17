@@ -425,6 +425,32 @@ func TestLeftOutIsAlwaysShown(t *testing.T) {
 	}
 }
 
+// AC-11: a report names each project tool its tier did not run, passing or
+// blocked, saying that the full gate runs it; the JSON report lists them,
+// and a report with none says nothing about them.
+func TestNotRunIsAlwaysShown(t *testing.T) {
+	notRun := []domain.ToolNotRun{{Tool: "mypy", Reason: `python.typeCheck is "mypy"`}}
+	want := []string{`  not run: mypy (python.typeCheck is "mypy") runs the project's own code, so only the full gate runs it: millennium-code-qc gate --tier full` + "\n"}
+	blocked := domain.Report{Enabled: true, Results: []domain.GateResult{{Gate: "g", Findings: []domain.Finding{{Gate: "g", Rule: "r", Message: "m"}}}}}
+	for _, report := range []domain.Report{passing, blocked} {
+		report.NotRun = notRun
+		h := &harness{gates: &fakeGates{report: report}}
+		h.run(t, "gate", "--tier", "fast")
+		assertContainsAll(t, h.stderr.String(), want)
+		h = &harness{gates: &fakeGates{report: report}}
+		h.run(t, "gate", "--tier", "fast", "--format", "json")
+		var out jsonReport
+		if err := json.Unmarshal(h.stdout.Bytes(), &out); err != nil || !slices.Equal(out.NotRun, []jsonNotRun{{Tool: "mypy", Reason: `python.typeCheck is "mypy"`}}) {
+			t.Fatalf("json not run = %+v, %v", out.NotRun, err)
+		}
+	}
+	plain := &harness{gates: &fakeGates{report: passing}}
+	plain.run(t, "gate", "--format", "json")
+	if strings.Contains(plain.stdout.String(), "notRun") || strings.Contains(plain.stderr.String(), "not run") {
+		t.Fatalf("a report with every tool run names one as not run: %s", plain.stdout.String())
+	}
+}
+
 // MR-4: every reason the domain lists has a text of its own, none of them
 // the text of a reason this build does not know, which names the reason
 // escaped.

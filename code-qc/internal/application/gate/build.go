@@ -14,10 +14,12 @@ import (
 // Build runs each language's own formatter, compiler and type checker on the
 // modules and projects a change touches: gofmt on the changed Go files and go
 // vet on their modules, tsc on the TypeScript projects (whose tsconfig must
-// keep strict mode on), and mypy when the config asks for it. Compile and
+// keep strict mode on), and mypy when the config asks for it, in the full
+// tier only, since mypy runs the project's code (its plugins). Compile and
 // type errors anywhere in a touched module block, because the change may be
 // what broke them. The Go tools run only once GOFLAGS is known to hold only
-// allowed flags and the build cache to be writable (see GoPreflight).
+// allowed flags, the GOENV file to choose no program and the build cache to
+// be writable (see GoPreflight).
 type Build struct {
 	tools       port.BuildTools
 	finder      port.FileFinder
@@ -41,6 +43,7 @@ func (*Build) Rules() []port.Rule {
 		{Name: "tool-failed", Disableable: false},
 		goCacheRule,
 		goFlagsRule,
+		goEnvFileRule,
 	}
 }
 
@@ -78,12 +81,12 @@ func (g *Build) plan(in port.GateInput) buildPlan {
 		if file.Kind == domain.ChangeDeleted || !ok || err != nil || !owned || !match.Component.Has(lang) {
 			continue
 		}
-		g.addToPlan(&plan, in.Config, lang, match, file.Path)
+		g.addToPlan(&plan, in, lang, match, file.Path)
 	}
 	return plan
 }
 
-func (g *Build) addToPlan(plan *buildPlan, cfg domain.Config, lang domain.Language, match domain.ComponentMatch, file string) {
+func (g *Build) addToPlan(plan *buildPlan, in port.GateInput, lang domain.Language, match domain.ComponentMatch, file string) {
 	dir := path.Dir(file)
 	if dir == "." {
 		dir = ""
@@ -100,7 +103,7 @@ func (g *Build) addToPlan(plan *buildPlan, cfg domain.Config, lang domain.Langua
 		}
 		plan.tsProjects[project] = true
 	case domain.LanguagePython:
-		if cfg.PythonTypeCheck == domain.PythonTypeCheckMypy {
+		if in.Config.PythonTypeCheck == domain.PythonTypeCheckMypy && in.Tier.RunsProjectTools() {
 			plan.mypy[match.Root] = append(plan.mypy[match.Root], file)
 		}
 	}

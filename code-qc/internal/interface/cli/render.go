@@ -60,11 +60,13 @@ func writeText(w io.Writer, r domain.Report, filesLabel string) {
 		writeProposed(w, r.Proposed)
 		writeDisabled(w, r.Disabled)
 		writeLeftOut(w, r.LeftOut)
+		writeNotRun(w, r.NotRun)
 	default:
 		fmt.Fprintf(w, "millennium-code-qc: BLOCKED (findings: %d, %s: %d)\n", r.FindingCount(), filesLabel, r.ChangedFiles)
 		writeProposed(w, r.Proposed)
 		writeDisabled(w, r.Disabled)
 		writeLeftOut(w, r.LeftOut)
+		writeNotRun(w, r.NotRun)
 		fmt.Fprintf(w, "  by rule: %s\n", ruleCounts(r.Findings()))
 		for _, f := range r.Findings() {
 			fmt.Fprintf(w, "  [%s/%s] %s%s\n", f.Gate, f.Rule, location(f), f.Message)
@@ -94,6 +96,15 @@ func writeDisabled(w io.Writer, disabled []domain.DisabledResult) {
 func writeLeftOut(w io.Writer, leftOut []domain.LeftOut) {
 	for _, entry := range leftOut {
 		fmt.Fprintf(w, "  left out: %q, %s\n", entry.Path, leftOutReason(entry.Reason))
+	}
+}
+
+// writeNotRun names every project tool the config asks for that the run's
+// tier did not start, on a pass too, so it is never read as theirs: the
+// fast tier leaves them to the full gate.
+func writeNotRun(w io.Writer, notRun []domain.ToolNotRun) {
+	for _, tool := range notRun {
+		fmt.Fprintf(w, "  not run: %s (%s) runs the project's own code, so only the full gate runs it: millennium-code-qc gate --tier full\n", tool.Tool, tool.Reason)
 	}
 }
 
@@ -205,11 +216,18 @@ type jsonReport struct {
 	Disabled []jsonDisabled `json:"disabled"`
 	Proposed bool           `json:"proposed,omitempty"`
 	LeftOut  []jsonLeftOut  `json:"leftOut,omitempty"`
+	NotRun   []jsonNotRun   `json:"notRun,omitempty"`
 	Error    string         `json:"error,omitempty"`
 }
 
 type jsonLeftOut struct {
 	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+// jsonNotRun is a project tool the run's tier did not start.
+type jsonNotRun struct {
+	Tool   string `json:"tool"`
 	Reason string `json:"reason"`
 }
 
@@ -235,6 +253,9 @@ func toJSON(r domain.Report) jsonReport {
 	}
 	for _, entry := range r.LeftOut {
 		out.LeftOut = append(out.LeftOut, jsonLeftOut{Path: entry.Path, Reason: string(entry.Reason)})
+	}
+	for _, tool := range r.NotRun {
+		out.NotRun = append(out.NotRun, jsonNotRun{Tool: tool.Tool, Reason: tool.Reason})
 	}
 	for _, result := range r.Results {
 		out.Gates = append(out.Gates, result.Gate)

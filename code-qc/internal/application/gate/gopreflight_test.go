@@ -16,19 +16,39 @@ import (
 const fixLine = `export GOCACHE="$TMPDIR/go-cache" GOMODCACHE="$TMPDIR/go-mod" GOPATH="$TMPDIR/go"`
 
 // fakeGoEnv reports the caches and GOFLAGS it holds, with settingsErr,
-// fails the probe with probeErr, and records what it was asked.
+// the GOENV file's settings in file (any other name at its default), with
+// fileErr, fails the probe with probeErr, and records what it was asked.
 type fakeGoEnv struct {
 	caches      domain.GoCaches
 	flags       domain.GoFlags
 	settingsErr error
+	file        map[string]domain.GoEnvSetting
+	fileErr     error
 	probeErr    error
 	asked       int
+	fileAsked   [][]string
 	probed      []string
 }
 
 func (f *fakeGoEnv) GoSettings(context.Context) (domain.GoSettings, error) {
 	f.asked++
 	return domain.GoSettings{Caches: f.caches, Flags: f.flags}, f.settingsErr
+}
+
+func (f *fakeGoEnv) GoEnvFile(_ context.Context, names []string) ([]domain.GoEnvSetting, error) {
+	f.fileAsked = append(f.fileAsked, names)
+	if f.fileErr != nil {
+		return nil, f.fileErr
+	}
+	settings := make([]domain.GoEnvSetting, 0, len(names))
+	for _, name := range names {
+		setting, ok := f.file[name]
+		if !ok {
+			setting = domain.GoEnvSetting{Name: name, File: "default", Default: "default"}
+		}
+		settings = append(settings, setting)
+	}
+	return settings, nil
 }
 
 func (f *fakeGoEnv) ProbeWritable(dir string) error {
@@ -121,8 +141,8 @@ func TestGoCacheIsCheckedOncePerRunAndOnlyForGoTools(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			env := &fakeGoEnv{caches: domain.GoCaches{Build: "/cache"}}
 			runner := runBuildAndTests(t, NewGoPreflight(env), tt.files)
-			if env.asked != tt.want || len(env.probed) != tt.want {
-				t.Fatalf("go env asked %d times, probed %q; want %d each", env.asked, env.probed, tt.want)
+			if env.asked != tt.want || len(env.probed) != tt.want || len(env.fileAsked) != 2*tt.want {
+				t.Fatalf("go env asked %d times, for the GOENV file %q, probed %q; want %d each, the file twice each", env.asked, env.fileAsked, env.probed, tt.want)
 			}
 			if tt.want > 0 && len(runner.calls) != 2 {
 				t.Fatalf("go test ran %q, want each module once after the check passed", runner.calls)
@@ -292,8 +312,8 @@ func TestARefusedGOFLAGSRunsNoGoTool(t *testing.T) {
 			if want := []string{"tsc web"}; !slices.Equal(tools.calls, want) || len(runner.calls) != 0 {
 				t.Fatalf("build tools ran %q, tests %q; want only tsc: no Go tool may run", tools.calls, runner.calls)
 			}
-			if len(env.probed) != 0 {
-				t.Fatalf("probed %q, want nothing: GOFLAGS was refused first", env.probed)
+			if len(env.probed) != 0 || len(env.fileAsked) != 0 {
+				t.Fatalf("probed %q, asked for the GOENV file's %q; want nothing: GOFLAGS was refused first", env.probed, env.fileAsked)
 			}
 			assertGoFlagsFindings(t, findings, tt.want...)
 		})

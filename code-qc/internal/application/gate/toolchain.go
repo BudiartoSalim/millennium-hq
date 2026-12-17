@@ -34,10 +34,11 @@ func (*Toolchain) Rules() []port.Rule {
 // Name identifies the gate in findings.
 func (*Toolchain) Name() string { return "toolchain" }
 
-// Run reports one finding per missing tool.
+// Run reports one finding per missing tool the run's tier needs: a project
+// tool, such as mypy, only in the full tier, which alone runs it.
 func (g *Toolchain) Run(_ context.Context, in port.GateInput) ([]domain.Finding, error) {
 	var findings []domain.Finding
-	for _, req := range domain.RequiredTools(in.Config) {
+	for _, req := range domain.RequiredTools(in.Config, in.Tier) {
 		if err := g.tools.Locate(req); err != nil {
 			findings = append(findings, domain.Finding{
 				Gate:    g.Name(),
