@@ -40,11 +40,16 @@ decisions and evidence are in
   `--tsBuildInfoFile` and `--generateTrace null`, so it writes nothing
   where `tsconfig.json`'s `tsBuildInfoFile` or `generateTrace` point, and
   every type check is a full one: `incremental` saves no time in the gates.
+  The file's folder is made in the temporary directory only when that lies
+  outside the folders agents can write; a `TMPDIR` inside the repository
+  blocks with `tool-failed`, saying to set it elsewhere.
 - **mypy runs in the full tier only.** It imports the plugins its config
   names, which are the project's code, so the hooks' fast tier no longer
   runs it; every fast-tier report says `not run: mypy` (`notRun` in JSON),
   and a missing mypy blocks only the full tier. Run
-  `millennium-code-qc gate --tier full` for mypy's findings.
+  `millennium-code-qc gate --tier full` for mypy's findings. A passing Stop
+  hook says nothing, so the context a new session or subagent gets says so
+  too.
 - **GOENV file settings that choose a program block the Go tools** (rule
   `goenv-file` in `build` and `tests`, which cannot be disabled): `GOROOT`,
   `CC`, `CXX`, `AR`, `FC`, `GCCGO`, `PKG_CONFIG`, `GOCACHEPROG`, `GOAUTH`,
@@ -57,14 +62,21 @@ decisions and evidence are in
   agent-writable folders off `PATH` and its checksum checked against
   sum.golang.org, and `go vet` and `go test` run that toolchain's go by
   absolute path with `GOTOOLCHAIN=local` and its `GOROOT`; a wrapper named
-  `go` on `PATH` no longer sees them. These now block, as `tool-failed`
-  with a message saying what to do: a `GOMODCACHE` inside the repository
-  or not absolute; a GOENV-file `GOTOOLCHAIN` older than the `go` on
-  `PATH`, or not a release name (fix:
+  `go` on `PATH` no longer sees them. These now block once per gate, under
+  the new rule `go-toolchain` in `build` and `tests`, which cannot be
+  disabled, however many modules changed: a `GOMODCACHE` inside the
+  repository or not absolute; a GOENV-file `GOTOOLCHAIN` older than the
+  `go` on `PATH`, or not a release name (fix:
   `GOTOOLCHAIN=local go env -u GOTOOLCHAIN`); a `go` on `PATH` older than
-  1.23, or a development build; a picked toolchain inside the repository,
-  or whose `GOVERSION` is not a release name; and a toolchain no verified
-  copy of which can be had. A lone `file://` `GOPROXY` no longer downloads
+  1.23, or a development build. These block per module, as `tool-failed`
+  with a message saying what to do: a picked toolchain inside the
+  repository, or whose `GOVERSION` is not a release name; and a toolchain
+  no verified copy of which can be had (with `GOTOOLCHAIN` in path mode,
+  which never downloads, the message offers only to install it, and it
+  names a copy on your `PATH` that the engine skips, with where and why).
+  A Go version with a vendor's or a distribution's suffix
+  (`go1.23.4-bigcorp`, `go1.24.1 X:boringcrypto`) counts as its release.
+  A lone `file://` `GOPROXY` no longer downloads
   toolchains unverified, so an air-gapped mirror with `GOSUMDB=off` no
   longer supplies them: install the `go1.X` outside the repository, or
   point `GOSUMDB` at a mirror of sum.golang.org. See docs/checks.md.

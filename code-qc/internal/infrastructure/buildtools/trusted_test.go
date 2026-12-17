@@ -26,11 +26,12 @@ func TestPlantedToolsNeverRun(t *testing.T) {
 	}
 	bin := filepath.Join(root, ".venv", "bin")
 	goTool, gofmt, node := toolpathtest.Plant(t, bin, "go"), toolpathtest.Plant(t, bin, "gofmt"), toolpathtest.Plant(t, bin, "node")
-	tools := newTools(t, root, toolpathtest.Trusted(root))
+	trusted := toolpathtest.Trusted(root)
+	tools := newTools(t, root, trusted)
 	if files, err := tools.Gofmt(t.Context(), []string{"messy.go"}); err != nil || len(files) != 1 {
 		t.Errorf("Gofmt = %q, %v; want the next gofmt's answer", files, err)
 	}
-	if issues, err := tools.GoVet(t.Context(), ""); err != nil || len(issues) != 0 {
+	if issues, err := tools.GoVet(t.Context(), "", trustedRun(t, root, trusted)); err != nil || len(issues) != 0 {
 		t.Errorf("GoVet = %+v, %v; want the next go's answer", issues, err)
 	}
 	if env, err := tools.GoEnv(t.Context(), ""); err != nil {
@@ -52,8 +53,9 @@ func TestAPlantedToolchainNeverRuns(t *testing.T) {
 	root := repoWith(t, map[string]string{"go.mod": "module m\n\ngo 1.99.9\n", "a.go": "package m\n"})
 	planted := toolpathtest.Plant(t, filepath.Join(root, ".venv", "bin"), "go1.99.9")
 	t.Setenv("GOTOOLCHAIN", "path")
-	tools := newTools(t, root, toolpathtest.Trusted(root))
-	if _, err := tools.GoVet(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "go1.99.9") || !strings.Contains(err.Error(), "go.mod") {
+	trusted := toolpathtest.Trusted(root)
+	tools := newTools(t, root, trusted)
+	if _, err := tools.GoVet(t.Context(), "", trustedRun(t, root, trusted)); err == nil || !strings.Contains(err.Error(), "go1.99.9") || !strings.Contains(err.Error(), "go.mod") {
 		t.Errorf("GoVet: err = %v; want no toolchain go1.99.9, which go.mod asks for", err)
 	}
 	if env, err := tools.GoEnv(t.Context(), ""); err != nil || env["GOSUMDB"] == "" {

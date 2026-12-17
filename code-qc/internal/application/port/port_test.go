@@ -56,11 +56,12 @@ type locatorFunc func(domain.ToolRequirement) error
 func (f locatorFunc) Locate(tool domain.ToolRequirement) error { return f(tool) }
 
 // The shape of GoEnvironment, as the gates' fakes and goenv.Environment
-// implement it: the GOFLAGS the go command would run with and where it
-// keeps its caches, the GOENV file's settings beside their defaults, and a
-// probe of whether a directory can be written. The
-// port has no logic of its own to run; this fails to compile when its shape
-// changes.
+// implement it: the GOFLAGS the go command would run with, where it keeps
+// its caches and what the trusted go is, the GOENV file's settings beside
+// their defaults and its GOTOOLCHAIN, where GOMODCACHE was set, whether a
+// path lies outside every agent folder, and a probe of whether a directory
+// can be written. The port has no logic of its own to run; this fails to
+// compile when its shape changes.
 var _ GoEnvironment = goEnvironment{}
 
 type goEnvironment struct{}
@@ -74,6 +75,14 @@ func (goEnvironment) GoEnvFile(context.Context, []string) ([]domain.GoEnvSetting
 }
 
 func (goEnvironment) ProbeWritable(string) error { return nil }
+
+func (goEnvironment) GoEnvFileToolchain(context.Context, string) (string, error) { return "", nil }
+
+func (goEnvironment) GoModCacheOrigin(context.Context) (domain.GoModCacheOrigin, error) {
+	return "", nil
+}
+
+func (goEnvironment) CheckOutsideAgentFolders(string) error { return nil }
 
 // The shape of Repository, as the use cases' fakes and gitrepo.Repository
 // implement it: the change set, the files, whether a revision tracks a

@@ -32,7 +32,7 @@ func TestPythonSuiteRunsWithTheActiveVirtualenv(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skipf("the interpreter is a shell script: %v", err)
 	}
-	result, err := New(root, toolpath.ProjectPython()).PythonTest(t.Context(), "")
+	result, err := New(root, toolpath.ProjectPython(), nil).PythonTest(t.Context(), "")
 	if err != nil || result.Failed {
 		t.Fatalf("PythonTest = %+v, %v", result, err)
 	}
@@ -49,7 +49,7 @@ func TestGoTestRunsThePinnedGoWithTheUsersPath(t *testing.T) {
 	toolchain, out := fakego.InstallRecording(t)
 	planted := toolpathtest.Plant(t, filepath.Join(root, ".venv", "bin"), "go")
 	plantedSwitch := toolpathtest.Plant(t, filepath.Join(root, ".venv", "bin"), "go1.99.0")
-	_, _ = New(root, nil).WithGoToolchains(&fakego.Pinned{Toolchain: toolchain}).GoTest(t.Context(), "") // the fake writes no coverage profile
+	_, _ = New(root, nil, &fakego.Pinned{Toolchain: toolchain}).GoTest(t.Context(), "", fakego.Run(t)) // the fake writes no coverage profile
 	if got, want := fakego.Recorded(t, out), pinnedEnviron(toolchain); !slices.Equal(got, want) {
 		t.Errorf("go test got the environment\n%q\nwant the engine's, pinned\n%q", got, want)
 	}
@@ -68,7 +68,7 @@ func TestGoTestNeverRunsAPlantedToolchain(t *testing.T) {
 	planted := toolpathtest.Plant(t, filepath.Join(root, ".venv", "bin"), "go1.99.0")
 	t.Setenv("GOTOOLCHAIN", "auto")
 	t.Setenv("GOPROXY", "off")
-	if _, err := goRunner(t, root, root).GoTest(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "go1.99.0") {
+	if _, err := goRunner(t, root, root).GoTest(t.Context(), "", trustedRun(t, root, root)); err == nil || !strings.Contains(err.Error(), "go1.99.0") {
 		t.Errorf("GoTest: %v; want no toolchain for go1.99.0", err)
 	}
 	planted.AssertNotRun(t)

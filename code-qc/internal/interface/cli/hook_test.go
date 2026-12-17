@@ -307,6 +307,43 @@ func TestBriefingNamesTheGuidesThatDoNotFit(t *testing.T) {
 	}
 }
 
+// A passing Stop hook says nothing, so with python.typeCheck "mypy" the
+// context of a new session or subagent says that the hooks do not run mypy
+// and that the full gate, named with the engine's command, does, with
+// guides or without; without mypy it says nothing of it (AC-11, CR-2).
+func TestBriefingSaysTheHooksDoNotRunMypy(t *testing.T) {
+	mypy := "mypy"
+	for _, guides := range [][]string{nil, {"Keep it flat."}} {
+		cfg, err := domain.NewConfig(domain.ConfigInput{Version: ptr(1), PythonTypeCheck: &mypy, Components: []domain.ComponentInput{
+			{Paths: []string{"api"}, Languages: []string{"python"}, Conventions: []string{"flat"}},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Packs = domain.Catalog{}
+		for _, guide := range guides {
+			pack := samplePack(t)
+			pack.Name, pack.Guide = "flat", guide
+			cfg.Packs[pack.Name] = pack
+		}
+		h := &harness{config: fakeConfig{enabled: true, cfg: cfg}}
+		_, out := runHook(t, h, map[string]any{"hook_event_name": "SessionStart", "cwd": "/r"})
+		specific, _ := out["hookSpecificOutput"].(map[string]any)
+		context := fmt.Sprint(specific["additionalContext"])
+		for _, want := range []string{"The hooks run the fast tier, which does not run mypy", "`millennium-code-qc gate --tier full` runs it"} {
+			if !strings.Contains(context, want) {
+				t.Errorf("with %d guides, the context lacks %q:\n%s", len(guides), want, context)
+			}
+		}
+	}
+	if got := briefing("'/p/millennium-code-qc'", domain.Config{PythonTypeCheck: domain.PythonTypeCheckMypy}); !strings.Contains(got, "`'/p/millennium-code-qc' gate --tier full` runs it") {
+		t.Errorf("the mypy note does not name the engine's command:\n%s", got)
+	}
+	if got := briefing("", briefedConfig(t, "Keep it flat.")); strings.Contains(got, "mypy") {
+		t.Errorf("without mypy, the context names it:\n%s", got)
+	}
+}
+
 // vanishedTree is a DepsFactory over a made-up directory tree: a directory
 // missing reports does not exist, one in failing fails as given, and any
 // other opens. It records the directories asked for and the releases.

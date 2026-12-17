@@ -40,7 +40,7 @@ func TestGoTestRunsThePinnedGoWithTheEnginesEnvironment(t *testing.T) {
 	t.Setenv("GOTOOLCHAIN", "go1.99.0+auto")
 	t.Setenv("GOROOT", filepath.Join(t.TempDir(), "another-goroot"))
 	pinned := &fakego.Pinned{Toolchain: toolchain}
-	_, _ = New(root, nil).WithGoToolchains(pinned).GoTest(t.Context(), "svc") // the fake writes no coverage profile
+	_, _ = New(root, nil, pinned).GoTest(t.Context(), "svc", fakego.Run(t)) // the fake writes no coverage profile
 	if want := []string{filepath.Join(root, "svc")}; !slices.Equal(pinned.Asked, want) {
 		t.Fatalf("asked for the toolchain of %q, want %q", pinned.Asked, want)
 	}
@@ -70,8 +70,8 @@ func TestGoTestDoesNotRunWithoutAPinnedToolchain(t *testing.T) {
 	root := repoWith(t, map[string]string{"go.mod": "module m\n\ngo 1.25\n"})
 	toolchain, out := fakego.InstallRecording(t)
 	refused := errors.New("no verified go1.99.0")
-	for _, runner := range []*Runner{New(root, nil), New(root, nil).WithGoToolchains(&fakego.Pinned{Toolchain: toolchain, Err: refused})} {
-		if _, err := runner.GoTest(t.Context(), ""); err == nil || runner.toolchains != nil && !errors.Is(err, refused) {
+	for _, runner := range []*Runner{New(root, nil, nil), New(root, nil, &fakego.Pinned{Toolchain: toolchain, Err: refused})} {
+		if _, err := runner.GoTest(t.Context(), "", fakego.Run(t)); err == nil || runner.toolchains != nil && !errors.Is(err, refused) {
 			t.Errorf("GoTest: %v; want the pick's error, or one without a pick", err)
 		}
 	}
@@ -88,7 +88,7 @@ func TestGoTestHonoursGOFLAGS(t *testing.T) {
 		"lib_test.go": "//go:build user\n\npackage m\n\nimport \"testing\"\n\nfunc TestTagged(t *testing.T) { t.Fatal(\"the user's tag applies\") }\n",
 	})
 	t.Setenv("GOFLAGS", "-tags=user")
-	result, err := goRunner(t, root).GoTest(t.Context(), "")
+	result, err := goRunner(t, root).GoTest(t.Context(), "", trustedRun(t, root))
 	if err != nil || !result.Failed || !strings.Contains(result.Summary, "TestTagged") {
 		t.Fatalf("GoTest = %+v, %v; want TestTagged, which the user's tag selects, to fail", result, err)
 	}
@@ -106,7 +106,7 @@ func TestGoTestRunsTheTestsWhateverGOFLAGSSays(t *testing.T) {
 	for _, goflags := range []string{"-json", "-n", "-c", "-list=.", "-json -n=true -c=true -list=TestF"} {
 		t.Run(goflags, func(t *testing.T) {
 			t.Setenv("GOFLAGS", goflags)
-			result, err := goRunner(t, root).GoTest(t.Context(), "")
+			result, err := goRunner(t, root).GoTest(t.Context(), "", trustedRun(t, root))
 			if err != nil || !result.Failed || !strings.HasPrefix(result.Summary, "--- FAIL: TestF") {
 				t.Fatalf("GoTest = %+v, %v; want TestF to run and fail with GOFLAGS=%s, and the summary to start with it", result, err, goflags)
 			}
@@ -177,7 +177,7 @@ func TestGoTestRunsWithEveryAllowedGOFLAGS(t *testing.T) {
 		}
 		t.Run(goflags, func(t *testing.T) {
 			t.Setenv("GOFLAGS", goflags)
-			result, err := goRunner(t, root).GoTest(t.Context(), "")
+			result, err := goRunner(t, root).GoTest(t.Context(), "", trustedRun(t, root))
 			if err != nil || !result.Failed || !strings.HasPrefix(result.Summary, "--- FAIL: TestF") || len(result.Coverage) == 0 {
 				t.Fatalf("GoTest = %+v, %v; want TestF to run and fail, with coverage, under GOFLAGS=%s", result, err, goflags)
 			}

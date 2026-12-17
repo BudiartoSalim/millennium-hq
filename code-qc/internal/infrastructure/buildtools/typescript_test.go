@@ -2,6 +2,7 @@ package buildtools
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -80,6 +81,32 @@ func TestTypeCheckWritesNothingTsconfigNames(t *testing.T) {
 		if after := listAll(t, filepath.Dir(root)); !slices.Equal(after, before) {
 			t.Fatalf("%s: tsc wrote files: %q", at, after)
 		}
+	}
+}
+
+// tsc's build-info file goes in a fresh folder of the temporary directory
+// only where that lies in no folder agents can write, where one could swap
+// the file between runs: with TMPDIR in the repository, the type check is
+// refused, saying what to set, and nothing is made there (CR-3).
+func TestTypeCheckRefusesATemporaryDirectoryAgentsCanWrite(t *testing.T) {
+	root := tsProject(t, nil, nil)
+	trusted := toolpathtest.Trusted(root)
+	tools := newTools(t, root, trusted)
+	if _, err := tools.TypeCheck(t.Context(), "web"); err != nil {
+		t.Fatalf("TypeCheck with the usual TMPDIR: %v", err)
+	}
+	temporary := filepath.Join(root, "tmp")
+	if err := os.Mkdir(temporary, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", temporary)
+	_, err := tools.TypeCheck(t.Context(), "web")
+	if err == nil || !strings.Contains(err.Error(), "the temporary directory, "+fmt.Sprintf("%q", temporary)) ||
+		!strings.Contains(err.Error(), "leads through "+root) || !strings.Contains(err.Error(), "set TMPDIR (TMP on Windows) to a folder outside the repository") {
+		t.Fatalf("TypeCheck with TMPDIR in the repository: %v; want it refused, naming the folder and what to set", err)
+	}
+	if entries, err := os.ReadDir(temporary); err != nil || len(entries) != 0 {
+		t.Fatalf("the temporary directory in the repository holds %v, %v; want nothing made there", entries, err)
 	}
 }
 

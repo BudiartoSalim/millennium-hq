@@ -211,14 +211,19 @@ const maxBriefingRunes = 9500
 // repository uses, whole guides only, as many as fit; the rest are named
 // with the command that prints them.
 func briefing(engine string, cfg domain.Config) string {
+	if engine == "" {
+		engine = "millennium-code-qc"
+	}
 	var b strings.Builder
 	b.WriteString(sessionContext(engine))
+	if cfg.PythonTypeCheck == domain.PythonTypeCheckMypy {
+		// A passing Stop hook says nothing, so without this a session could
+		// take it for a type check (AC-11).
+		fmt.Fprintf(&b, " The hooks run the fast tier, which does not run mypy, since mypy runs the project's code (its plugins); `%s gate --tier full` runs it, so run that before calling Python changes type-checked.", engine)
+	}
 	guides := cfg.Guides()
 	if len(guides) == 0 {
 		return b.String()
-	}
-	if engine == "" {
-		engine = "millennium-code-qc"
 	}
 	b.WriteString("\n\nConventions, by component:")
 	for _, c := range cfg.Components {

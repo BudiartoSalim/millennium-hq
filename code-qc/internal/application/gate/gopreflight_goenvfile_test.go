@@ -126,13 +126,16 @@ func TestAGOROOTGoRefusesExplainsAFailedGoEnv(t *testing.T) {
 }
 
 // A go env that cannot read the GOENV file's settings blocks the Go tools
-// with its error and the names asked for, in either step.
+// with its error, said once what was asked, without the thirteen names,
+// which do not help with an error about the file as a whole (QT-2).
 func TestTheGOENVFileThatCannotBeReadBlocks(t *testing.T) {
-	env := &fakeGoEnv{caches: domain.GoCaches{Build: "/cache"}, fileErr: errors.New("go env could not run: exit status 1")}
+	env := &fakeGoEnv{caches: domain.GoCaches{Build: "/cache"}, fileErr: errors.New("go env could not run: exit status 1 go: unknown GOEXPERIMENT xyz")}
 	tools := &fakeBuildTools{}
 	findings := runBuildWithCache(t, tools, env)
 	if len(tools.calls) != 0 || len(findings) != 1 || findings[0].Rule != "tool-failed" {
 		t.Fatalf("calls %q, findings %+v; want no Go tool and one tool-failed finding", tools.calls, findings)
 	}
-	assertHolds(t, findings[0].Message, "go env, asked for the GOENV file's GOROOT, CC,", "CGO_LDFLAGS_ALLOW: go env could not run: exit status 1")
+	if got, want := findings[0].Message, "asked whether the GOENV file (go env -w) sets a program the go command runs, or its flags: go env could not run: exit status 1 go: unknown GOEXPERIMENT xyz"; got != want {
+		t.Fatalf("message %q, want %q", got, want)
+	}
 }

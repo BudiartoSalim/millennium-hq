@@ -95,12 +95,12 @@ func fakeSuite(t *testing.T, suite, report string) (port.TestResult, error, time
 	t.Setenv(fakeReport, report)
 	root := repoWith(t, map[string]string{"go.mod": "module m\n\ngo 1.25\n"})
 	base := t.TempDir()
-	runner := New(root, []string{"go"}).WithReportBases(base).WithGoToolchains(&fakego.Pinned{Toolchain: toolchain})
+	runner := New(root, []string{"go"}, &fakego.Pinned{Toolchain: toolchain}).WithReportBases(base)
 	start := time.Now()
 	var result port.TestResult
 	var err error
 	if suite == "go" {
-		result, err = runner.GoTest(t.Context(), "")
+		result, err = runner.GoTest(t.Context(), "", fakego.Run(t))
 	} else {
 		result, err = runner.PythonTest(t.Context(), "")
 	}
@@ -181,7 +181,7 @@ func TestReportDirectoryIsRemovedOnEveryPath(t *testing.T) {
 		"lib_test.go": "package m\n\nimport \"testing\"\n\nfunc TestF(t *testing.T) { t.Fatal(\"fails\") }\n",
 	})
 	base := t.TempDir()
-	result, err := goRunner(t, failing).WithReportBases(base).GoTest(t.Context(), "")
+	result, err := goRunner(t, failing).WithReportBases(base).GoTest(t.Context(), "", trustedRun(t, failing))
 	if err != nil || !result.Failed {
 		t.Fatalf("GoTest = %+v, %v; want a failing suite", result, err)
 	}
@@ -197,7 +197,7 @@ func TestReportBases(t *testing.T) {
 		t.Fatal(err)
 	}
 	usable := t.TempDir()
-	runner := New(t.TempDir(), nil).WithReportBases(file, "relative", filepath.Join(usable, "new"))
+	runner := New(t.TempDir(), nil, nil).WithReportBases(file, "relative", filepath.Join(usable, "new"))
 	dir, err := runner.reportDir()
 	if err != nil || filepath.Dir(dir) != filepath.Join(usable, "new") {
 		t.Fatalf("reportDir = %q, %v; want a directory under %s", dir, err, filepath.Join(usable, "new"))
@@ -210,7 +210,7 @@ func TestReportBases(t *testing.T) {
 	if dir, err := runner.reportDir(); err == nil || !strings.Contains(err.Error(), file) || !strings.Contains(err.Error(), "relative is not an absolute path") {
 		t.Fatalf("reportDir = %q, %v; want an error naming each base", dir, err)
 	}
-	if _, err := runner.GoTest(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "create a directory for the test report") {
+	if _, err := runner.GoTest(t.Context(), "", fakego.Run(t)); err == nil || !strings.Contains(err.Error(), "create a directory for the test report") {
 		t.Fatalf("GoTest = %v; want the suite refused", err)
 	}
 }

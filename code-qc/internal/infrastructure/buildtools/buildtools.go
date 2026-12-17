@@ -47,16 +47,10 @@ type Tools struct {
 }
 
 // New returns the tools for the repository at root; trusted finds the
-// trusted ones, and compilers the TypeScript compilers.
-func New(root string, trusted *toolpath.Tools, compilers *tsrelease.Compilers) *Tools {
-	return &Tools{root: root, trusted: trusted, compilers: compilers}
-}
-
-// WithGoToolchains sets where go vet takes each module's Go toolchain from
-// (see goenv.Toolchains); without it, go vet does not run.
-func (t *Tools) WithGoToolchains(toolchains goenv.Pinner) *Tools {
-	t.toolchains = toolchains
-	return t
+// trusted ones, compilers the TypeScript compilers, and toolchains the Go
+// toolchain go vet runs from in each module (see goenv.Toolchains).
+func New(root string, trusted *toolpath.Tools, compilers *tsrelease.Compilers, toolchains goenv.Pinner) *Tools {
+	return &Tools{root: root, trusted: trusted, compilers: compilers, toolchains: toolchains}
 }
 
 type output struct {
@@ -142,13 +136,13 @@ var goVetArgs = []string{"vet", "-mod=readonly", "-json=false", "-n=false", "-fi
 const fixUndefined = "flag provided but not defined: -fix\n"
 
 // GoVet runs go vet on the module in dir, with the go command of the
-// toolchain pinned there (see goenv.Toolchains), as a trusted tool.
-// Compile errors come back the same way and are issues too.
-func (t *Tools) GoVet(ctx context.Context, dir string) ([]domain.LintIssue, error) {
+// toolchain pinned there for run (see goenv.Toolchains), as a trusted
+// tool. Compile errors come back the same way and are issues too.
+func (t *Tools) GoVet(ctx context.Context, dir string, run domain.GoRun) ([]domain.LintIssue, error) {
 	if t.toolchains == nil {
 		return nil, errors.New("go vet could not run: no Go toolchain was pinned for it (an engine bug)")
 	}
-	toolchain, err := t.toolchains.Pin(ctx, t.abs(dir))
+	toolchain, err := t.toolchains.Pin(ctx, t.abs(dir), run)
 	if err != nil {
 		return nil, err
 	}
@@ -170,17 +164,18 @@ func (t *Tools) GoVet(ctx context.Context, dir string) ([]domain.LintIssue, erro
 
 // TypeCheck runs tsc --noEmit on the project in dir. tsc writes no file at
 // a place tsconfig.json names and reads no build-info file of the
-// repository: its build-info file is a new one of the engine's, and
-// --generateTrace is off. An error in a declaration of the standard library
-// is reported under the project's node_modules/typescript.
+// repository: its build-info file is a new one of the engine's, in a fresh
+// folder of the temporary directory, which must lie in no folder agents
+// can write, and --generateTrace is off. An error in a declaration of the
+// standard library is reported under the project's node_modules/typescript.
 func (t *Tools) TypeCheck(ctx context.Context, dir string) ([]domain.LintIssue, error) {
 	compiler, err := t.tsc(dir)
 	if err != nil {
 		return nil, err
 	}
-	private, err := os.MkdirTemp("", "millennium-tsc-")
+	private, err := t.buildInfoFolder()
 	if err != nil {
-		return nil, fmt.Errorf("tsc could not run: a folder for its build-info file: %w", err)
+		return nil, err
 	}
 	defer os.RemoveAll(private)
 	args := []string{"--noEmit", "--pretty", "false", "-p", ".", "--incremental", "--tsBuildInfoFile", filepath.Join(private, "tsbuildinfo")}
@@ -203,6 +198,26 @@ func (t *Tools) TypeCheck(ctx context.Context, dir string) ([]domain.LintIssue, 
 	}
 	return issues, nil
 }
+
+// buildInfoFolder makes a fresh folder for tsc's build-info file in the
+// temporary directory, refused when that lies in, or is reached through, a
+// folder agents can write, where an agent could swap the file tsc reads
+// back in.
+func (t *Tools) buildInfoFolder() (string, error) {
+	temporary := os.TempDir()
+	if err := t.trusted.Check(temporary); err != nil {
+		return "", fmt.Errorf("tsc could not run: the temporary directory, %s, where its build-info file would go, is refused: %w; "+
+			"set TMPDIR (TMP on Windows) to a folder outside the repository", domain.QuoteUntrusted(temporary, maxShown), err)
+	}
+	private, err := os.MkdirTemp("", "millennium-tsc-")
+	if err != nil {
+		return "", fmt.Errorf("tsc could not run: a folder for its build-info file: %w", err)
+	}
+	return private, nil
+}
+
+// maxShown is how many characters of a path a message shows.
+const maxShown = 200
 
 // TSConfig prints the effective configuration with tsc --showConfig.
 func (t *Tools) TSConfig(ctx context.Context, dir string) ([]byte, error) {

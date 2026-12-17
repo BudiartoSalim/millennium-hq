@@ -35,7 +35,7 @@ func TestGoTestSummaryNamesAnUnwritableModuleCache(t *testing.T) {
 		"a/a.go":      "package a\n\nimport _ \"example.com/dep\"\n",
 		"a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) {}\n",
 	})
-	result, err := goRunner(t, root).GoTest(t.Context(), "")
+	result, err := goRunner(t, root).GoTest(t.Context(), "", trustedRun(t, root))
 	if err != nil || !result.Failed {
 		t.Fatalf("GoTest = %+v, %v; want a failed suite", result, err)
 	}

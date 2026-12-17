@@ -9,6 +9,7 @@ import (
 
 	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/goenv"
+	"millennium-code-qc/internal/infrastructure/goenv/fakego"
 	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
 )
 
@@ -16,7 +17,14 @@ import (
 // the test's PATH picks, as the engine's does, with agentFolders refused.
 func goRunner(t *testing.T, root string, agentFolders ...string) *Runner {
 	t.Helper()
-	return New(root, nil).WithGoToolchains(goenv.NewToolchains(goenv.New(root, toolpathtest.Trusted(agentFolders...))))
+	return New(root, nil, goenv.NewToolchains(goenv.New(root, toolpathtest.Trusted(agentFolders...))))
+}
+
+// trustedRun is the run of the go on the test's PATH, with agentFolders
+// refused, checked as the gates' Go preflight checks it.
+func trustedRun(t *testing.T, root string, agentFolders ...string) domain.GoRun {
+	t.Helper()
+	return fakego.CheckedRun(t, goenv.New(root, toolpathtest.Trusted(agentFolders...)))
 }
 
 func repoWith(t *testing.T, files map[string]string) string {
@@ -54,7 +62,7 @@ func TestGoTestCoverage(t *testing.T) {
 		"svc/lib/lib.go":      goLib,
 		"svc/lib/lib_test.go": "package lib\n\nimport \"testing\"\n\nfunc TestCovered(t *testing.T) { if Covered(1) != 1 { t.Fatal() } }\n",
 	})
-	result, err := goRunner(t, root).GoTest(t.Context(), "svc")
+	result, err := goRunner(t, root).GoTest(t.Context(), "svc", trustedRun(t, root))
 	if err != nil || result.Failed {
 		t.Fatalf("GoTest = %+v, %v", result, err)
 	}
@@ -70,7 +78,7 @@ func TestGoTestFailure(t *testing.T) {
 		"lib.go":      "package m\n\nfunc F() int { return 1 }\n",
 		"lib_test.go": "package m\n\nimport \"testing\"\n\nfunc TestF(t *testing.T) { if F() != 2 { t.Fatal(\"F is not 2\") } }\n",
 	})
-	result, err := goRunner(t, failing).GoTest(t.Context(), "")
+	result, err := goRunner(t, failing).GoTest(t.Context(), "", trustedRun(t, failing))
 	if err != nil || !result.Failed || !strings.Contains(result.Summary, "--- FAIL: TestF") {
 		t.Fatalf("GoTest = %+v, %v; want a failure naming TestF", result, err)
 	}
@@ -82,7 +90,7 @@ func TestGoTestFailure(t *testing.T) {
 		"broken/b.go":      "package broken\n\nfunc G() { undefinedThing() }\n",
 		"broken/b_test.go": "package broken\n",
 	})
-	result, err = goRunner(t, broken).GoTest(t.Context(), "")
+	result, err = goRunner(t, broken).GoTest(t.Context(), "", trustedRun(t, broken))
 	if err != nil || !result.Failed || !strings.Contains(result.Summary, "build failed") {
 		t.Fatalf("GoTest = %+v, %v; want a build failure", result, err)
 	}
@@ -104,7 +112,7 @@ func TestPythonTest(t *testing.T) {
 		"app/tests/__init__.py":    "",
 		"app/tests/test_domain.py": "import unittest\nfrom tts import domain\n\n\nclass T(unittest.TestCase):\n    def test_covered(self):\n        print('noise on stdout')\n        self.assertEqual(domain.covered(1), 1)\n",
 	})
-	result, err := New(root, pythonCommand(t)).PythonTest(t.Context(), "app")
+	result, err := New(root, pythonCommand(t), nil).PythonTest(t.Context(), "app")
 	if err != nil || result.Failed {
 		t.Fatalf("PythonTest = %+v, %v", result, err)
 	}
@@ -122,7 +130,7 @@ func TestPythonTestFailure(t *testing.T) {
 		"tests/test_x.py":      "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_fails(self):\n        self.fail('nope')\n",
 		"tests/test_broken.py": "import does_not_exist\n",
 	})
-	result, err := New(root, pythonCommand(t)).PythonTest(t.Context(), "")
+	result, err := New(root, pythonCommand(t), nil).PythonTest(t.Context(), "")
 	if err != nil || !result.Failed || !strings.Contains(result.Summary, "test_fails") {
 		t.Fatalf("PythonTest = %+v, %v; want a failure", result, err)
 	}
@@ -134,7 +142,7 @@ func TestCommandWithLCOV(t *testing.T) {
 		"web/fail.sh":            "#!/bin/sh\necho 'boom' >&2\nexit 3\n",
 		"web/coverage/lcov.info": "SF:src/stale.ts\nDA:1,1\nend_of_record\n",
 	})
-	runner := New(root, nil)
+	runner := New(root, nil, nil)
 	result, err := runner.Command(t.Context(), "web", domain.TestRecipe{Command: []string{"sh", "run.sh"}, LCOV: "coverage/lcov.info"})
 	if err != nil || result.Failed {
 		t.Fatalf("Command = %+v, %v", result, err)

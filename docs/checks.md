@@ -383,10 +383,11 @@ Runs each language's own tools on the modules and projects a change touches.
 | `tsconfig-weakened` | The effective tsconfig, with `extends` resolved by `tsc --showConfig`, does not set `"strict": true`, or switches an option of the strict family (`strictNullChecks`, `noImplicitAny`, ...) back off. | Restore strict mode. |
 | `tsconfig-missing` | A TypeScript file has no `tsconfig.json` at or above it inside its component. | Add one. |
 | `go-module-outside-component` | A changed Go file has no `go.mod` that is a regular file at or above it inside its component, but one above the component in the repository (component `svc/pkg`, `go.mod` in `svc`). The gates build and test only modules inside a component, so neither `go vet` nor `go test` would run on it. A `go.mod` that is not a regular file, such as a link, does not count, and the other gates report it too. One finding per file. A Go file with no `go.mod` anywhere is `structure`'s `analysis-failed` instead. | Make the component's path the module's folder or one above it (`svc`), or give the component its own `go.mod` as a regular file. |
-| `tool-failed` | A tool could not run or failed without output the engine can read; for `go vet`, also when no Go toolchain may run (`go vet: <why>`, see [Go toolchains](#go-toolchains)). | The message carries the tool's own output, or says what to change. |
+| `tool-failed` | A tool could not run or failed without output the engine can read; for `go vet`, also when no Go toolchain may run in its module (`go vet: <why>`, see [Go toolchains](#go-toolchains)); for `tsc`, also when the temporary directory, where its build-info file goes, lies in a folder agents can write. | The message carries the tool's own output, or says what to change. |
 | `go-cache` | The go command cannot write the build cache it would use, so no Go tool ran (see [Go caches](#go-caches)). | Run the line the message gives, then run the gate again. |
 | `goflags` | `GOFLAGS` holds a flag off the allowlist, so no Go tool ran (see [GOFLAGS](#goflags)). | Run the line the message gives: it keeps the allowed flags and drops the rest. |
 | `goenv-file` | The GOENV file (`go env -w`) sets a setting that chooses a program the go command runs, or its flags, to something other than its default, so no Go tool ran (see [Go settings that choose programs](#go-settings-that-choose-programs)). | Run the `go env -u` line the message gives, or set the value in the environment if you chose it. |
+| `go-toolchain` | The engine picks no Go toolchain with the trusted `go`: it is older than Go 1.23 or no release, its module cache lies where agents can write, or the GOENV file's `GOTOOLCHAIN` picks an older toolchain; so no Go tool ran (see [Go toolchains](#go-toolchains)). One finding, however many modules changed. | The message ends with the fix. |
 
 TypeScript is checked with the engine's copy of the project's compiler, a
 genuine listed release from the project's `node_modules`, or a parent's in
@@ -396,6 +397,10 @@ a workspace that hoists it (see
 --generateTrace null`, where `<file>` is a new file in a private
 temporary folder of the engine's, removed after the run, and
 `--generateTrace` is left out on TypeScript 4.0, which does not know it.
+That folder is made in the temporary directory (`TMPDIR`, `TMP` on
+Windows) only when it lies in, and is reached through, no folder agents
+can write; otherwise `tsc` does not run, and `build` blocks with
+`tool-failed`, saying to set `TMPDIR` to a folder outside the repository.
 Options on the command line win over `tsconfig.json`, so `tsc` writes no
 file at a place `tsconfig.json` names (its `tsBuildInfoFile` or
 `generateTrace`), and reads no build-info file
@@ -419,6 +424,10 @@ is never read as type-checked:
 ```
 
 The JSON report lists it in `notRun` (see [the CLI](cli.md#json-reports)).
+A Stop hook that passes shows no report, so the context the
+`SessionStart` and `SubagentStart` hooks give each session and subagent
+says, with that setting, that the hooks do not run mypy and that
+`millennium-code-qc gate --tier full` does.
 mypy is a project tool, found on your `PATH`, an active virtualenv's
 included; a missing mypy blocks (`tool-missing`) in the full tier only.
 
@@ -570,7 +579,8 @@ command line tools. Of the checks before the Go tools, the first that
 fails is reported, in this order: `GOFLAGS` (`goflags`), the settings that
 name programs
 (`goenv-file`), go env's own failure (`tool-failed`), the build cache
-(`go-cache`), then `PKG_CONFIG` and the `CGO_*FLAGS` (`goenv-file`). Like
+(`go-cache`), `PKG_CONFIG` and the `CGO_*FLAGS` (`goenv-file`), then the
+trusted `go` (`go-toolchain`, see [Go toolchains](#go-toolchains)). Like
 the others they run once per run, only when a Go tool is about to run, and
 cannot be disabled.
 
@@ -591,13 +601,19 @@ there. Either could be a file agents wrote (a `go1.X` in the repository's
 switch the download's checksum check off. So the engine picks the toolchain
 with the trusted `go`, then pins it.
 
-Once per run, at the first `go vet` or `go test`, after the checks of
-[Go caches](#go-caches), it checks with the trusted `go` (run with
-`GOTOOLCHAIN=local`):
+Once per run, at the first `go vet` or `go test`, as the last of the
+checks before the Go tools (after those of [Go caches](#go-caches) and of
+[Go settings that choose programs](#go-settings-that-choose-programs)), it
+checks with the trusted `go` (run with `GOTOOLCHAIN=local`), in this order:
 
 - that the trusted `go` is a Go release, go1.23 or newer: the pick relies
   on how Go 1.23 and later select and verify toolchains, and a development
-  build has no release name to compare;
+  build has no release name to compare. A release name may have a suffix
+  after `-`, a space or a tab, as a vendor's or a distribution's build
+  reports it (`go1.23.4-bigcorp`, `go1.24.1 X:boringcrypto`,
+  `go1.23.6 (Red Hat 1.23.6-1.el9_6)`); as the go command does, the engine
+  compares only the release before it, here and wherever it compares Go
+  versions;
 - that `GOMODCACHE`, where a toolchain would be downloaded, is an absolute
   path, and neither lies in nor is reached through a folder agents can
   write: the go command runs a toolchain it finds there by its checksum
@@ -631,12 +647,16 @@ other `go env` runs the trusted `go` with `GOTOOLCHAIN=local`, so it starts
 and downloads no toolchain. The guard runs no go. A project that relies on
 switching keeps working: the toolchain is downloaded once, checked against
 sum.golang.org, or taken from a genuine `go1.X` installed outside the
-repository. This costs one go process per Go folder and two per run, about
+repository. This costs one go process per Go folder and one per run, about
 10 ms per Stop hook on one module.
 
-Every finding is `tool-failed`: `go vet: <message>` in `build`,
-`tests of <dir>: <message>` in `tests`. Values are quoted, with every byte
-that is not printable ASCII escaped.
+What holds for the whole run, the first four rows below, is reported once
+per gate, under `go-toolchain`, however many modules changed, and no Go
+tool runs, `gofmt` included; a `go env` that cannot read the GOENV file's
+`GOTOOLCHAIN` is `tool-failed`, once per gate as well. What is found for
+one folder is `tool-failed`: `go vet: <message>` in `build`,
+`tests of <dir>: <message>` in `tests`. Values are quoted, with every
+character that is not printable ASCII escaped, and shortened.
 
 | Message says | Why | Fix |
 |---|---|---|
@@ -644,9 +664,9 @@ that is not printable ASCII escaped.
 | `the go command on PATH reports GOVERSION "devel ...", which is not a Go release name` | A development build. | Install a Go release, go1.23 or newer. |
 | `the module cache, GOMODCACHE, is "<path>" (<where>), and it lies in, or is reached through, a folder agents can write` (or `it is not an absolute path`) | `<where>` is `set in the environment`, `set in the GOENV file (go env -w)`, or `GOPATH's pkg/mod` with `GOPATH` set in the environment, in the GOENV file or at its default, `$HOME/go`. | The message ends with the fix for that place: set `GOMODCACHE` or `GOPATH` to a folder outside the repository, or `go env -u` it. |
 | `the GOENV file (go env -w) sets GOTOOLCHAIN to "go1.21.0", which picks go1.21.0, older than the go command on PATH (go1.26.10)` (or `which names a toolchain that is not a Go release`) | The file asks for an older toolchain, or one the engine cannot compare. | `GOTOOLCHAIN=local go env -u GOTOOLCHAIN`: a bare `go env -u GOTOOLCHAIN` would itself switch to the toolchain the file names, and with `GOTOOLCHAIN=local` it works offline. If you chose it, set `GOTOOLCHAIN` in the environment instead. |
-| `Go toolchain go1.99.0, which go.mod, at "<file>", asks for, cannot be had verified for "<folder>"` (or `go.work`, or `GOTOOLCHAIN, set in the environment` or `in the GOENV file`) | No verified copy: offline, a proxy that cannot serve it, or no access to sum.golang.org. The go command's own words follow. | Go online once, so the go command downloads and checks it; or install it outside the repository, in a folder on `PATH`: `go install golang.org/dl/go1.99.0@latest && go1.99.0 download`; or point `GOSUMDB` at a mirror of sum.golang.org: `GOSUMDB="sum.golang.org https://<mirror>"`. |
+| `Go toolchain go1.99.0, which go.mod, at "<file>", asks for, cannot be had verified for "<folder>"` (or `go.work`, or `GOTOOLCHAIN, set in the environment` or `in the GOENV file`) | No verified copy: offline, a proxy that cannot serve it, or no access to sum.golang.org. The go command's own words follow. When your `PATH` has a `go1.99.0` only where agents can write, the message says where it is and why it does not run. | Go online once, so the go command downloads and checks it; or install it outside the repository, in a folder on `PATH`: `go install golang.org/dl/go1.99.0@latest && go1.99.0 download`; or point `GOSUMDB` at a mirror of sum.golang.org: `GOSUMDB="sum.golang.org https://<mirror>"`. With `GOTOOLCHAIN` set to `path` (or `<name>+path`), the go command never downloads, and the message gives the install line only. |
 | `the Go toolchain the go command picked for "<folder>", "go1.X", has its GOROOT at "<path>", and the engine does not run its go command` | The picked toolchain lies in, or is reached through, a folder agents can write. | Install that toolchain outside the repository (`go install golang.org/dl/go1.X@latest && go1.X download`), or change what picks it. |
-| `the Go toolchain the go command picked for "<folder>" reports GOROOT "<path>", which is not an absolute path` (`holds a control character`, `is not a clean path`), or `reports GOVERSION "<v>", which is not a Go release name` | The pick's answer cannot be trusted. | Check `GOROOT`, go.mod's `go` and `toolchain` lines, go.work's and `GOTOOLCHAIN`. |
+| `the Go toolchain the go command picked for "<folder>" reports GOROOT "<path>", which is not an absolute path` (`holds a control character`, `is not a clean path`), or `reports GOVERSION "<v>", which is not a Go release name` (a suffix after the release passes, as above) | The pick's answer cannot be trusted. | Check `GOROOT`, go.mod's `go` and `toolchain` lines, go.work's and `GOTOOLCHAIN`. |
 | `go env, asked which Go toolchain to run in "<folder>": ...` | The pick failed for another reason, or printed something else than the two values. | Fix what go env says. |
 
 Not covered:
@@ -717,6 +737,7 @@ whenever the analysis of a version fails.
 | `go-cache` | full | The go command cannot write the build cache it would use, so no Go suite ran (see [Go caches](#go-caches)); one finding for all of them. A component's own recipe is the user's command and is not checked. | Run the line the message gives, then run the gate again. |
 | `goflags` | full | `GOFLAGS` holds a flag off the allowlist, so no Go suite ran (see [GOFLAGS](#goflags)); one finding for all of them. | Run the line the message gives. |
 | `goenv-file` | full | The GOENV file sets a setting that chooses a program the go command runs, so no Go suite ran (see [Go settings that choose programs](#go-settings-that-choose-programs)); one finding for all of them. | Run the `go env -u` line the message gives. |
+| `go-toolchain` | full | The engine picks no Go toolchain with the trusted `go` (see [Go toolchains](#go-toolchains)), so no Go suite ran; one finding for all of them. | The message ends with the fix. |
 | `tool-failed` | full | A suite could not run at all, a Go suite also when no Go toolchain may run (`tests of <dir>: <why>`, see [Go toolchains](#go-toolchains)); or its coverage profile or test report is not a regular file of at most 256 MiB (see [Test reports](#test-reports)); or the coverage report gives a line that changed logic does not have (see below); or a `.go` file beside changed Go logic cannot be read for its line directives (not a regular file, such as a FIFO or a dangling symlink, or larger than 64 MiB), so what it lends is unknown. That blocks the changed logic of that directory only. | The message says why. For an unreadable `.go` file: remove it, split it, or give it a name `go build` ignores (one starting with `_`). |
 
 How each language's suite runs:

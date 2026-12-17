@@ -445,7 +445,9 @@ Additional rules:
   since the analyzer does not fit a Windows command line. `tsc` gets
   `--incremental --tsBuildInfoFile <private file> --generateTrace null`
   (4.1 and later), so it writes nothing where `tsconfig.json` says and
-  trusts no build-info file of the repository (T-4, T-5, SR-6). The list
+  trusts no build-info file of the repository (T-4, T-5, SR-6); the
+  private file's folder is made in the temporary directory only when that
+  passes SR-2, as the temporary copies are (CR-3). The list
   is data made by `scripts/typescript-releases.sh` from the npm registry:
   each release only with a registry signature by one of npm's public keys,
   pinned in `tsrelease/maker/keys.go` and never fetched, and with its
@@ -526,14 +528,22 @@ Additional rules:
   ran an unverified one, and a planted unpacked tree beside its genuine
   `.ziphash` ran too. Always running with `GOTOOLCHAIN=local` was rejected,
   since it breaks projects that rely on switching. So, once per run at the
-  first `go vet` or `go test` (never in the guard), after the GOFLAGS and
-  GOENV-file checks, the trusted go, run with `GOTOOLCHAIN=local`, must be
-  a release of go1.23 or newer; its `GOMODCACHE` must be absolute and pass
-  SR-2, the finding naming where it was set (environment, GOENV file,
-  GOPATH from either, or GOPATH's default) (SR-11b, T-17); and the GOENV
-  file's `GOTOOLCHAIN` must not pick an older release than the trusted go,
-  with the fix line `GOTOOLCHAIN=local go env -u GOTOOLCHAIN`, since a bare
-  `go env -u` would itself switch (U-8, T-21). Then, per folder and once
+  first `go vet` or `go test` (never in the guard), the gates' Go
+  preflight, after its GOFLAGS, GOENV-file and cache checks, checks the
+  trusted go, run with `GOTOOLCHAIN=local`: it must be a release of go1.23
+  or newer; its `GOMODCACHE` must be absolute and pass SR-2, the finding
+  naming where it was set (environment, GOENV file, GOPATH from either, or
+  GOPATH's default) (SR-11b, T-17); and the GOENV file's `GOTOOLCHAIN`
+  must not pick an older release than the trusted go, with the fix line
+  `GOTOOLCHAIN=local go env -u GOTOOLCHAIN`, since a bare `go env -u` would
+  itself switch (U-8, T-21). These hold for the whole run, so they block
+  once per gate under `go-toolchain` (MR-1), not once per module; the
+  preflight's answer is a `domain.GoRun`, which `go vet` and `go test`
+  must hand to the pick, so no pick can run before the checks pass. A
+  Go version is compared as the go command reads a toolchain name: a
+  release with any suffix after `-`, a space or a tab (a vendor's or a
+  distribution's build, `X:` experiments) counts as that release (CR-1).
+  Then, per folder and once
   per run, the trusted go picks: `go env -json GOROOT GOVERSION` in the
   folder with the filtered `PATH`, the user's `GOTOOLCHAIN`, `GOSUMDB`
   forced to sum.golang.org unless its first field already names it (by
@@ -552,8 +562,12 @@ Additional rules:
   blocks with the version, who asked (`go.mod`, `go.work`, `GOTOOLCHAIN`
   in the environment or the GOENV file) and the fixes: go online once,
   `go install golang.org/dl/go1.X@latest && go1.X download`, or a
-  sum.golang.org mirror in `GOSUMDB` (SR-11f, T-23). Every finding is
-  `tool-failed`. Cost: one go process per Go folder and two per run, about
+  sum.golang.org mirror in `GOSUMDB` (SR-11f, T-23); with `GOTOOLCHAIN` in
+  path mode, which never downloads, the install line only, and a copy on
+  the user's `PATH` that lies where agents can write is named with where
+  and why (QT-1). A per-folder finding is `tool-failed`. Cost: one go
+  process per Go folder and one per run, the trusted go's version and
+  checksum settings coming with the preflight's first `go env`, about
   10 ms per Stop hook on one module. A module cache outside the
   repository that sandboxed agents may write stays a documented limit,
   with a follow-up (U-9), and an air-gapped `file://` mirror with

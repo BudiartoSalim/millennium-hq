@@ -22,9 +22,9 @@ import (
 // and go test run the go command of the one it gives, never the trusted go
 // itself, which would switch on its own. Toolchains is the engine's.
 type Pinner interface {
-	// Pin is the toolchain of dir, an absolute path, or why none may run
-	// there.
-	Pin(ctx context.Context, dir string) (domain.GoToolchain, error)
+	// Pin is the toolchain of dir, an absolute path, picked for run, or why
+	// none may run there.
+	Pin(ctx context.Context, dir string, run domain.GoRun) (domain.GoToolchain, error)
 }
 
 // Toolchains picks and pins the Go toolchain of each folder go vet and go
@@ -32,30 +32,15 @@ type Pinner interface {
 // folder with the PATH of a trusted tool and its checksum checks forced on
 // (domain.GoVerificationFor), and every later go call there runs the
 // picked toolchain's go with GOTOOLCHAIN=local (see TrustedCommand and
-// UserCommand). Before the first pick of a run it checks, once, that the
-// trusted go is new enough, that the module cache a toolchain would be
-// downloaded to lies outside every folder agents can write, and that the
-// GOENV file picks no toolchain older than the trusted go. Each folder is
-// picked once per run. It assumes the gates' GoPreflight passed: GOFLAGS
-// and the GOENV file's programs are checked before any go vet or go test
-// asks for a pin. It is safe for concurrent use.
+// UserCommand). A pick takes the domain.GoRun of the gates' Go preflight,
+// which checked GOFLAGS, the GOENV file's programs and what holds for every
+// folder: the trusted go, the module cache and the file's GOTOOLCHAIN. Each
+// folder is picked once per run. It is safe for concurrent use.
 type Toolchains struct {
 	env *Environment
 
-	mu      sync.Mutex
-	checked bool
-	// refused is why no toolchain may be picked in this run, nil when the
-	// checks passed.
-	refused error
-	trusted trustedGo
-	pins    map[string]pin
-}
-
-// trustedGo is what the trusted go reports with GOTOOLCHAIN=local, and the
-// GOTOOLCHAIN the GOENV file sets.
-type trustedGo struct {
-	version, modCache, sumDB, proxy string
-	fileToolchain                   string
+	mu   sync.Mutex
+	pins map[string]pin
 }
 
 // pin is a folder's toolchain, or why it has none.
@@ -64,6 +49,10 @@ type pin struct {
 	err       error
 }
 
+// errUncheckedRun is the error of a pick asked for with a run whose checks
+// did not pass: an engine bug, which picks nothing.
+var errUncheckedRun = errors.New("no Go toolchain may be picked before the checks of the trusted go passed (an engine bug), so no Go tool ran")
+
 // NewToolchains returns the toolchains of the go command of env, none
 // picked yet.
 func NewToolchains(env *Environment) *Toolchains {
@@ -71,91 +60,19 @@ func NewToolchains(env *Environment) *Toolchains {
 }
 
 // Pin is the toolchain of dir, picked the first time it is asked for.
-func (c *Toolchains) Pin(ctx context.Context, dir string) (domain.GoToolchain, error) {
+func (c *Toolchains) Pin(ctx context.Context, dir string, run domain.GoRun) (domain.GoToolchain, error) {
+	if !run.Checked() {
+		return domain.GoToolchain{}, errUncheckedRun
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if p, ok := c.pins[dir]; ok {
 		return p.toolchain, p.err
 	}
-	if !c.checked {
-		c.checked, c.refused = true, c.check(ctx)
-	}
-	p := pin{err: c.refused}
-	if p.err == nil {
-		p.toolchain, p.err = c.pick(ctx, dir)
-	}
+	var p pin
+	p.toolchain, p.err = c.pick(ctx, dir, run)
 	c.pins[dir] = p
 	return p.toolchain, p.err
-}
-
-// check reads the trusted go's settings and refuses a run whose trusted go
-// is too old, whose module cache agents could have planted a toolchain in,
-// or whose GOENV file picks an older toolchain.
-func (c *Toolchains) check(ctx context.Context) error {
-	settings, err := read(ctx, c.env.tools, c.env.root, nil, "GOVERSION", "GOMODCACHE", "GOSUMDB", "GOPROXY")
-	if err != nil {
-		return fmt.Errorf("go env, asked for the go command's version, module cache and checksum settings: %w", err)
-	}
-	c.trusted = trustedGo{version: settings["GOVERSION"], modCache: settings["GOMODCACHE"], sumDB: settings["GOSUMDB"], proxy: settings["GOPROXY"]}
-	if message, ok := domain.GoTrustedProblem(c.trusted.version); ok {
-		return errors.New(message)
-	}
-	if err := c.checkModCache(ctx); err != nil {
-		return err
-	}
-	c.trusted.fileToolchain, err = c.env.goEnvFileToolchain(ctx, c.trusted.version)
-	if err != nil {
-		return fmt.Errorf("go env, asked for the GOENV file's GOTOOLCHAIN: %w", err)
-	}
-	if message, ok := domain.GoToolchainDowngrade(c.trusted.fileToolchain, c.trusted.version); ok {
-		return errors.New(message)
-	}
-	return nil
-}
-
-// checkModCache refuses a module cache that is not absolute, or that lies
-// in, or is reached through, a folder agents can write (SR-2), naming where
-// GOMODCACHE was set.
-func (c *Toolchains) checkModCache(ctx context.Context) error {
-	location := c.trusted.modCache
-	reason := "it is not an absolute path"
-	if filepath.IsAbs(location) {
-		err := c.env.tools.Check(location)
-		if err == nil {
-			return nil
-		}
-		reason = fmt.Sprintf("it lies in, or is reached through, a folder agents can write (%v)", err)
-	}
-	origin, err := c.modCacheOrigin(ctx)
-	if err != nil {
-		return fmt.Errorf("the module cache, GOMODCACHE, is %q, and %s, so no Go tool ran; where it was set cannot be told: %w", location, reason, err)
-	}
-	return errors.New(domain.GoModCacheRefused(location, reason, origin))
-}
-
-// modCacheOrigin is where GOMODCACHE was set, from the environment's
-// values and the GOENV file's.
-func (c *Toolchains) modCacheOrigin(ctx context.Context) (domain.GoModCacheOrigin, error) {
-	settings, err := c.env.GoEnvFile(ctx, []string{"GOMODCACHE", "GOPATH"})
-	if err != nil {
-		return "", err
-	}
-	return domain.GoModCacheOriginOf(os.Getenv("GOMODCACHE"), os.Getenv("GOPATH"), settings[0], settings[1]), nil
-}
-
-// goEnvFileToolchain is GOTOOLCHAIN as the go command reads it with the
-// GOENV file: the file's value, or $GOROOT/go.env's where the file sets
-// none. go env would switch to the toolchain the value names before it
-// prints it, so it runs as the toolchain it is, trusted, which the go
-// command checks: GOTOOLCHAIN_INTERNAL_SWITCH_VERSION, which a go sets for
-// the toolchain it switches to, tells it not to switch again. GOPROXY=off
-// keeps a go that switched all the same from downloading anything.
-func (e *Environment) goEnvFileToolchain(ctx context.Context, trusted string) (string, error) {
-	env, err := read(ctx, e.tools, e.root, []string{"GOTOOLCHAIN=", "GOTOOLCHAIN_INTERNAL_SWITCH_VERSION=" + trusted, "GOPROXY=off"}, "GOTOOLCHAIN")
-	if err != nil {
-		return "", err
-	}
-	return env["GOTOOLCHAIN"], nil
 }
 
 // switchVariables are what the pick runs without: GIT_HTTP_USER_AGENT,
@@ -170,20 +87,20 @@ var switchVariables = []string{"GIT_HTTP_USER_AGENT", "GOTOOLCHAIN_INTERNAL_SWIT
 // accepted only as exactly those two names, a GOROOT that is absolute and
 // clean, a release name, and a go command below it that lies in no folder
 // agents can write.
-func (c *Toolchains) pick(ctx context.Context, dir string) (domain.GoToolchain, error) {
+func (c *Toolchains) pick(ctx context.Context, dir string, run domain.GoRun) (domain.GoToolchain, error) {
 	cmd, err := c.env.tools.Command(ctx, dir, "go", "env", "-json", "GOROOT", "GOVERSION")
 	if err != nil {
 		return domain.GoToolchain{}, errors.New(domain.GoPickFailed(dir, err))
 	}
-	verify := domain.GoVerificationFor(c.trusted.sumDB, c.trusted.proxy)
+	verify := run.Verification()
 	cmd.Env = append(withoutVariables(cmd.Env, switchVariables, runtime.GOOS), "GOSUMDB="+verify.SumDB, "GOPROXY="+verify.Proxy)
 	out, err := runEnv(cmd)
 	if err != nil {
-		return domain.GoToolchain{}, c.unavailable(ctx, dir, err)
+		return domain.GoToolchain{}, c.unavailable(ctx, dir, run, err)
 	}
 	picked, err := decodeExactly(out, "GOROOT", "GOVERSION")
 	if err != nil {
-		return domain.GoToolchain{}, errors.New(domain.GoPickFailed(dir, err))
+		return domain.GoToolchain{}, errors.New(domain.GoPickUnreadable(dir, err.Error()))
 	}
 	toolchain := domain.GoToolchain{Root: picked["GOROOT"], Version: picked["GOVERSION"]}
 	if message, bad := domain.GoToolchainProblem(toolchain, dir); bad {
@@ -198,24 +115,35 @@ func (c *Toolchains) pick(ctx context.Context, dir string) (domain.GoToolchain, 
 
 // unavailable is the error of a pick that failed with err: when the go
 // command says which toolchain it could not have, it names who asked for
-// it and the fixes (SR-11f).
-func (c *Toolchains) unavailable(ctx context.Context, dir string, err error) error {
+// it, a copy on PATH the engine does not run, and the fixes, which go
+// online only when GOTOOLCHAIN lets the go command download (SR-11f).
+func (c *Toolchains) unavailable(ctx context.Context, dir string, run domain.GoRun, err error) error {
 	version, ok := domain.GoToolchainWanted(err.Error())
 	if !ok {
 		return errors.New(domain.GoPickFailed(dir, err))
 	}
-	return errors.New(domain.GoToolchainUnavailable(version, c.askedBy(ctx, dir, version), dir, err.Error()))
+	unavailable := domain.GoUnavailable{
+		Version: version, AskedBy: c.askedBy(ctx, dir, version, run), Folder: dir, Output: err.Error(),
+		Source: domain.GoToolchainSourceOf(run.GoToolchain(os.Getenv("GOTOOLCHAIN"))),
+	}
+	// The pick looked for version only in the folders the engine trusts;
+	// the go command would have run the first on the user's PATH.
+	var ignored *toolpath.IgnoredError
+	if _, findErr := c.env.tools.Find(version); errors.As(findErr, &ignored) {
+		unavailable.Ignored, unavailable.IgnoredWhy = ignored.Path, ignored.Reason.Error()
+	}
+	return errors.New(unavailable.Message())
 }
 
 // askedBy says who asked for the toolchain version in dir: GOTOOLCHAIN,
 // in the environment or, when that is empty, in the GOENV file; otherwise
 // go.work, when dir is in a workspace, or go.mod.
-func (c *Toolchains) askedBy(ctx context.Context, dir, version string) string {
+func (c *Toolchains) askedBy(ctx context.Context, dir, version string, run domain.GoRun) string {
 	if environment := os.Getenv("GOTOOLCHAIN"); environment != "" {
 		if domain.GoToolchainNames(environment, version) {
 			return "GOTOOLCHAIN, set in the environment,"
 		}
-	} else if domain.GoToolchainNames(c.trusted.fileToolchain, version) {
+	} else if domain.GoToolchainNames(run.FileToolchain(), version) {
 		return "GOTOOLCHAIN, set in the GOENV file (go env -w),"
 	}
 	env, err := read(ctx, c.env.tools, dir, nil, "GOWORK", "GOMOD")
@@ -223,9 +151,9 @@ func (c *Toolchains) askedBy(ctx context.Context, dir, version string) string {
 	case err != nil:
 		return "go.mod or go.work"
 	case env["GOWORK"] != "" && env["GOWORK"] != "off":
-		return "go.work, at " + fmt.Sprintf("%q", env["GOWORK"]) + ","
+		return "go.work, at " + domain.QuoteUntrusted(env["GOWORK"], maxShown) + ","
 	}
-	return "go.mod, at " + fmt.Sprintf("%q", env["GOMOD"]) + ","
+	return "go.mod, at " + domain.QuoteUntrusted(env["GOMOD"], maxShown) + ","
 }
 
 // goExecutable is the go command's file name on goos: go.exe on Windows,
@@ -247,7 +175,9 @@ func withoutVariables(env, names []string, goos string) []string {
 }
 
 // decodeExactly reads a JSON object of exactly names, each once, each a
-// string, and nothing after it.
+// string, and nothing after it. Its errors show what go env printed, and
+// any name in it, quoted and escaped (see goOutputShown), so a message may
+// show them as they are.
 func decodeExactly(data []byte, names ...string) (map[string]string, error) {
 	dec := json.NewDecoder(strings.NewReader(string(data)))
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
@@ -260,7 +190,7 @@ func decodeExactly(data []byte, names ...string) (map[string]string, error) {
 			return nil, fmt.Errorf("go env printed %s: %w", goOutputShown(data), err)
 		}
 		if _, seen := values[name]; seen || !slices.Contains(names, name) {
-			return nil, fmt.Errorf("go env printed %s, with %s, which it was not asked for or printed twice", goOutputShown(data), name)
+			return nil, fmt.Errorf("go env printed %s, with %s, which it was not asked for or printed twice", goOutputShown(data), domain.QuoteUntrusted(name, maxShown))
 		}
 		values[name] = value
 	}
@@ -285,20 +215,18 @@ func nameAndValue(dec *json.Decoder) (string, string, error) {
 	name, _ := tok.(string) // a key is always a string token
 	var value string
 	if err := dec.Decode(&value); err != nil {
-		return "", "", fmt.Errorf("the value of %s: %w", name, err)
+		return "", "", fmt.Errorf("the value of %s: %w", domain.QuoteUntrusted(name, maxShown), err)
 	}
 	return name, value, nil
 }
 
-// goOutputShown is go env's output as an error quotes it: shortened. The
-// message that shows the error escapes it (domain.GoPickFailed).
-func goOutputShown(data []byte) string {
-	const limit = 200
-	if len(data) > limit {
-		return string(data[:limit]) + "..."
-	}
-	return string(data)
-}
+// maxShown is how many characters of a value or of go env's output an
+// error shows.
+const maxShown = 200
+
+// goOutputShown is go env's output as an error shows it: quoted, escaped
+// and shortened (see domain.QuoteUntrusted).
+func goOutputShown(data []byte) string { return domain.QuoteUntrusted(string(data), maxShown) }
 
 // PinnedEnvironment is what a go call of toolchain adds to its
 // environment: GOTOOLCHAIN=local, so it switches to no other toolchain, and

@@ -13,11 +13,12 @@ import (
 const GoCacheFix = `export GOCACHE="$TMPDIR/go-cache" GOMODCACHE="$TMPDIR/go-mod" GOPATH="$TMPDIR/go"`
 
 // GoSettings is what the engine reads of the go command's settings before
-// the first Go tool of a run: where its caches are, and the GOFLAGS it
-// would run with.
+// the first Go tool of a run: where its caches are, the GOFLAGS it would
+// run with, and its version and checksum settings.
 type GoSettings struct {
-	Caches GoCaches
-	Flags  GoFlags
+	Caches  GoCaches
+	Flags   GoFlags
+	Trusted GoTrusted
 }
 
 // GoCaches are where the go command keeps what it builds and downloads, as

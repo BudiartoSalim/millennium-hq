@@ -69,19 +69,25 @@ func GoEnvFileProblem(settings []GoEnvSetting) (string, bool) {
 	if len(names) == 0 {
 		return "", false
 	}
-	return fmt.Sprintf("the GOENV file (go env -w) sets %s, which choose the programs the go command runs or their flags, so no Go tool ran: %s; "+
-		"go vet and go test would run them with your rights, and an agent could have written the file. If you chose them, set them in the environment, "+
-		"which the engine leaves to you; to remove them from the file, run: %sgo env -u %s",
-		strings.Join(names, ", "), strings.Join(described, "; "), goroot, strings.Join(names, " ")), true
+	words := goEnvFileWords[min(len(names), 2)-1]
+	return fmt.Sprintf("the GOENV file (go env -w) sets %s, which %s the programs the go command runs or their flags, so no Go tool ran: %s; "+
+		"go vet and go test would run %s with your rights, and an agent could have written the file. If you chose %s, set %s in the environment, "+
+		"which the engine leaves to you; to remove %s from the file, run: %sgo env -u %s",
+		strings.Join(names, ", "), words.choose, strings.Join(described, "; "), words.them, words.them, words.them, words.them, goroot, strings.Join(names, " ")), true
 }
 
+// goEnvFileWords are the words of GoEnvFileProblem's message for one
+// setting, then for several.
+var goEnvFileWords = [2]struct{ choose, them string }{{"chooses", "it"}, {"choose", "them"}}
+
 // describe names a setting the file sets, with its value and default, both
-// escaped: the file's value may hold anything.
+// escaped and shortened: the file's value may hold anything.
 func (s GoEnvSetting) describe() string {
 	if s.Refused != "" {
-		return fmt.Sprintf("%s, as the file sets it, keeps the go command from running (%q; its default is %q)", s.Name, s.Refused, s.Default)
+		return fmt.Sprintf("%s, as the file sets it, keeps the go command from running (%s; its default is %s)",
+			s.Name, QuoteUntrusted(s.Refused, maxGoOutputShown), goShown(s.Default))
 	}
-	return fmt.Sprintf("%s is %q (its default is %q)", s.Name, s.File, s.Default)
+	return fmt.Sprintf("%s is %s (its default is %s)", s.Name, goShown(s.File), goShown(s.Default))
 }
 
 // goRootPrefix is what comes before go env -u on the fix line when it

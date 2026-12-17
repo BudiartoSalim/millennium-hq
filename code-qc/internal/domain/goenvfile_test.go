@@ -49,14 +49,16 @@ func TestGoEnvFileProblemNamesEachSettingAndTheFix(t *testing.T) {
 		absent   []string
 	}{
 		{"one program", []GoEnvSetting{{Name: "GOROOT", File: "/usr/local/go", Default: "/usr/local/go"}, {Name: "CC", File: "/tmp/x/cc", Default: "gcc"}}, []string{
-			"the GOENV file (go env -w) sets CC, which choose the programs the go command runs or their flags, so no Go tool ran",
+			"the GOENV file (go env -w) sets CC, which chooses the programs the go command runs or their flags, so no Go tool ran",
 			`CC is "/tmp/x/cc" (its default is "gcc")`,
-			"If you chose them, set them in the environment",
-			"to remove them from the file, run: go env -u CC",
+			"go vet and go test would run it with your rights",
+			"If you chose it, set it in the environment",
+			"to remove it from the file, run: go env -u CC",
 		}, []string{"GOROOT"}},
 		{"several", []GoEnvSetting{{Name: "CC", File: "/a", Default: "gcc"}, {Name: "GOCACHEPROG", File: "/b"}, {Name: "AR", File: "ar", Default: "ar"}}, []string{
-			"sets CC, GOCACHEPROG,",
+			"sets CC, GOCACHEPROG, which choose the programs",
 			`GOCACHEPROG is "/b" (its default is "")`,
+			"If you chose them, set them in the environment",
 			"run: go env -u CC GOCACHEPROG",
 		}, []string{"AR"}},
 		{"a GOROOT that exists", []GoEnvSetting{{Name: "GOROOT", File: "/srv/planted", Default: "/usr/local/go"}, {Name: "CXX", File: "/c", Default: "g++"}}, []string{
@@ -115,6 +117,25 @@ func TestGoEnvFileProblemEscapesTheFilesValue(t *testing.T) {
 		t.Fatalf("message %q, want it escaped", message)
 	}
 	for _, want := range []string{`"/x/\x1b]52;c;QUFBQQ==\acc\nfake line"`, `"go: cannot find GOROOT directory: /\x1b[31m"`} {
+		if !strings.Contains(message, want) {
+			t.Errorf("message %q does not hold %s", message, want)
+		}
+	}
+}
+
+// The file's value, its default and go's refusal are shortened, and
+// escaped to ASCII, as every untrusted value is (MR-4): a file can hold a
+// value of any length, and characters that reorder what a terminal shows.
+func TestGoEnvFileProblemShortensTheFilesValue(t *testing.T) {
+	long := "/" + strings.Repeat("\u00e9", 5000)
+	message, ok := GoEnvFileProblem([]GoEnvSetting{
+		{Name: "CC", File: long, Default: "gcc\u202e"},
+		{Name: "GOROOT", Default: "/usr/local/go", Refused: strings.Repeat("r", 5000)},
+	})
+	if !ok || len(message) > 4000 {
+		t.Fatalf("message of %d bytes, want the values shortened", len(message))
+	}
+	for _, want := range []string{`CC is "/` + strings.Repeat(`\u00e9`, 199) + `"... (its default is "gcc\u202e")`, `("` + strings.Repeat("r", 600) + `"...; its default`} {
 		if !strings.Contains(message, want) {
 			t.Errorf("message %q does not hold %s", message, want)
 		}

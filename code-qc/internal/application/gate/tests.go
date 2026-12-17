@@ -44,6 +44,7 @@ func (*Tests) Rules() []port.Rule {
 		goCacheRule,
 		goFlagsRule,
 		goEnvFileRule,
+		goToolchainRule,
 	}
 }
 

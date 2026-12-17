@@ -66,6 +66,34 @@ func parseGoRelease(name string) (goRelease, bool) {
 	return goRelease{minor: minor, stage: stageLanguage}, true
 }
 
+// parseGoToolchain reads a Go toolchain name as the go command does
+// (gover.FromToolchain): a release name, optionally followed by a suffix
+// after '-', a space or a tab, which a vendor's or a distribution's build
+// adds ("go1.23.4-bigcorp", "go1.24.1 X:boringcrypto"). Only the release
+// counts, and release is its name; a name that holds a path separator is
+// none, as the go command reads it.
+func parseGoToolchain(name string) (r goRelease, release string, ok bool) {
+	if strings.ContainsAny(name, `/\`) {
+		return goRelease{}, "", false
+	}
+	release = name
+	if i := strings.IndexAny(name, " \t-"); i >= 0 {
+		release = name[:i]
+	}
+	r, ok = parseGoRelease(release)
+	return r, release, ok
+}
+
+// goVersionShown is a toolchain name as a message shows it: as it is when
+// it is a release name, quoted and escaped when it has a suffix, which may
+// hold anything.
+func goVersionShown(name string) string {
+	if _, ok := parseGoRelease(name); ok {
+		return name
+	}
+	return goShown(name)
+}
+
 // older reports whether r comes before other.
 func (r goRelease) older(other goRelease) bool {
 	if r.minor != other.minor {
@@ -78,10 +106,11 @@ func (r goRelease) older(other goRelease) bool {
 }
 
 // GoTrustedProblem is the message of a trusted go the engine cannot pick
-// toolchains with: one whose GOVERSION is no release name, or one older
-// than GoTrustedMinimum. False when it can.
+// toolchains with: one whose GOVERSION is no release name, a suffix aside
+// (see parseGoToolchain), or one older than GoTrustedMinimum. False when
+// it can.
 func GoTrustedProblem(version string) (string, bool) {
-	release, ok := parseGoRelease(version)
+	release, _, ok := parseGoToolchain(version)
 	minimum, _ := parseGoRelease(GoTrustedMinimum)
 	switch {
 	case !ok:
@@ -89,21 +118,22 @@ func GoTrustedProblem(version string) (string, bool) {
 			"install a Go release, %s or newer, outside the repository, in a folder on PATH", goShown(version), GoTrustedMinimum), true
 	case release.older(minimum):
 		return fmt.Sprintf("the go command on PATH is %s, older than %s, the oldest the engine picks Go toolchains with, so no Go tool ran; "+
-			"install Go %s or newer outside the repository, in a folder on PATH", version, GoTrustedMinimum, GoTrustedMinimum), true
+			"install Go %s or newer outside the repository, in a folder on PATH", goVersionShown(version), GoTrustedMinimum, GoTrustedMinimum), true
 	}
 	return "", false
 }
 
-// goToolchainMinimum is the release a GOTOOLCHAIN value names, before any
-// +auto or +path: "go1.22.0" for "go1.22.0+auto". named is false for
-// local, auto, path and none, which name none; ok is false for a value that
-// names something that is not a release name.
+// goToolchainMinimum is the toolchain a GOTOOLCHAIN value names, before
+// any +auto or +path: "go1.22.0" for "go1.22.0+auto", its release read as
+// parseGoToolchain does. named is false for local, auto, path and none,
+// which name none; ok is false for a value that names something that is
+// not a release name.
 func goToolchainMinimum(value string) (release goRelease, name string, named, ok bool) {
 	name, _, _ = strings.Cut(value, "+")
 	if name == "" || name == "local" || name == "auto" || name == "path" {
 		return goRelease{}, "", false, true
 	}
-	release, ok = parseGoRelease(name)
+	release, _, ok = parseGoToolchain(name)
 	return release, name, true, ok
 }
 
@@ -117,11 +147,11 @@ func goToolchainMinimum(value string) (release goRelease, name string, named, ok
 // at least as new.
 func GoToolchainDowngrade(file, trusted string) (string, bool) {
 	release, name, named, ok := goToolchainMinimum(file)
-	current, known := parseGoRelease(trusted)
+	current, _, known := parseGoToolchain(trusted)
 	if !named || ok && known && !release.older(current) {
 		return "", false
 	}
-	why := fmt.Sprintf("which picks %s, older than the go command on PATH (%s)", name, trusted)
+	why := fmt.Sprintf("which picks %s, older than the go command on PATH (%s)", goVersionShown(name), goVersionShown(trusted))
 	if !ok {
 		why = "which names a toolchain that is not a Go release, so the engine cannot tell whether it is older than the go command on PATH"
 	}
@@ -177,8 +207,8 @@ func GoVerificationFor(sumDB, proxy string) GoVerification {
 
 // GoToolchainProblem is why the toolchain the pick reported for folder
 // cannot be run: a GOROOT that is not absolute, not clean or holds a
-// control character, or a GOVERSION that is no release name. False when
-// neither.
+// control character, or a GOVERSION that is no release name, a suffix
+// aside (see parseGoToolchain). False when neither.
 func GoToolchainProblem(t GoToolchain, folder string) (string, bool) {
 	var why string
 	switch {
@@ -188,7 +218,7 @@ func GoToolchainProblem(t GoToolchain, folder string) (string, bool) {
 		why = "holds a control character"
 	case filepath.Clean(t.Root) != t.Root:
 		why = "is not a clean path"
-	case !goReleasePattern.MatchString(t.Version):
+	case !isGoToolchain(t.Version):
 		return fmt.Sprintf("the Go toolchain the go command picked for %s reports GOVERSION %s, which is not a Go release name, so no Go tool ran there; "+
 			"check go.mod's go and toolchain lines, go.work's and GOTOOLCHAIN", goShown(folder), goShown(t.Version)), true
 	default:
@@ -207,13 +237,21 @@ func GoToolchainUntrusted(t GoToolchain, folder string, reason error) string {
 		goShown(folder), goShown(t.Version), goShown(t.Root), goShown(t.Command), reason, goDownloadName(t.Version), goDownloadName(t.Version))
 }
 
-// goDownloadName is the name golang.org/dl gives a toolchain, or a
-// placeholder when version is no release name.
+// isGoToolchain reports whether name is a Go toolchain name (see
+// parseGoToolchain).
+func isGoToolchain(name string) bool {
+	_, _, ok := parseGoToolchain(name)
+	return ok
+}
+
+// goDownloadName is the name golang.org/dl gives the release of a
+// toolchain, or a placeholder when version is no toolchain name.
 func goDownloadName(version string) string {
-	if !goReleasePattern.MatchString(version) {
+	_, release, ok := parseGoToolchain(version)
+	if !ok {
 		return "go1.X"
 	}
-	return version
+	return release
 }
 
 // goWantedPattern finds the toolchain the go command could not switch to in
@@ -231,22 +269,17 @@ func GoToolchainWanted(output string) (string, bool) {
 	return m[1], true
 }
 
-// GoToolchainUnavailable is the message of a toolchain no verified copy of
-// which can be had (SR-11f): which, who asked for it (go.mod, go.work or
-// GOTOOLCHAIN, and where), for which folder, what the go command said, and
-// the fixes.
-func GoToolchainUnavailable(version, askedBy, folder, output string) string {
-	return fmt.Sprintf("Go toolchain %s, which %s asks for, cannot be had verified for %s, so no Go tool ran there: %s. "+
-		"The engine runs a toolchain only from outside the repository, and downloads one only with its checksum checked against sum.golang.org. To fix it: "+
-		"go online once, so the go command downloads it and checks it; or install it outside the repository, in a folder on PATH: go install golang.org/dl/%s@latest && %s download; "+
-		"or, without access to sum.golang.org, point GOSUMDB at a mirror of it: GOSUMDB=\"sum.golang.org https://<mirror>\"",
-		version, askedBy, goShown(folder), goShownUpTo(strings.TrimSpace(output), maxGoOutputShown), version, version)
-}
-
 // GoPickFailed is the message of a pick that failed for another reason
 // than an unavailable toolchain.
 func GoPickFailed(folder string, err error) string {
 	return fmt.Sprintf("go env, asked which Go toolchain to run in %s: %s; so no Go tool ran there", goShown(folder), goShown(err.Error()))
+}
+
+// GoPickUnreadable is the message of a pick whose answer cannot be read:
+// why says why, showing what go env printed already quoted and escaped
+// (QuoteUntrusted), so it is not escaped again.
+func GoPickUnreadable(folder, why string) string {
+	return fmt.Sprintf("go env, asked which Go toolchain to run in %s: %s; so no Go tool ran there", goShown(folder), why)
 }
 
 // GoModCacheOrigin is where the go command's GOMODCACHE comes from.
@@ -312,6 +345,12 @@ func GoModCacheRefused(location string, reason string, origin GoModCacheOrigin) 
 		"and an agent could have planted one; %s", goShown(location), where, reason, fix)
 }
 
+// GoModCacheRefusedFromUnknown is GoModCacheRefused when where GOMODCACHE
+// was set cannot be told: err says why.
+func GoModCacheRefusedFromUnknown(location, reason string, err error) string {
+	return fmt.Sprintf("the module cache, GOMODCACHE, is %s, and %s, so no Go tool ran; where it was set cannot be told: %v", goShown(location), reason, err)
+}
+
 // maxGoShown is how many characters of a value a Go message shows, and
 // maxGoOutputShown how many of the go command's output.
 const (
@@ -319,13 +358,17 @@ const (
 	maxGoOutputShown = 600
 )
 
-// goShown is a value as a Go message shows it: quoted, with every byte that
-// is not printable ASCII escaped, and shortened. A value from go env or a
-// path may hold anything.
-func goShown(value string) string { return goShownUpTo(value, maxGoShown) }
+// goShown is a value as a Go message shows it (see QuoteUntrusted),
+// shortened to maxGoShown characters. A value from go env or a path may
+// hold anything.
+func goShown(value string) string { return QuoteUntrusted(value, maxGoShown) }
 
-// goShownUpTo is goShown, shortened to at most limit characters.
-func goShownUpTo(value string, limit int) string {
+// QuoteUntrusted is value as a message shows a value the engine does not
+// trust, such as a path, a setting or a tool's output: double-quoted, with
+// every character that is not printable ASCII escaped, so it can move
+// neither the terminal nor the reader, and cut to its first limit
+// characters, with "..." after the closing quote when it was cut.
+func QuoteUntrusted(value string, limit int) string {
 	if utf8.RuneCountInString(value) <= limit {
 		return strconv.QuoteToASCII(value)
 	}

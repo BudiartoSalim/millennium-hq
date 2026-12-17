@@ -92,7 +92,7 @@ func TestGoToolsGetEveryVariableButPathAndToolchain(t *testing.T) {
 		pinned bool
 		run    func(tools *Tools) error
 	}{
-		{"go vet", true, func(tools *Tools) error { _, err := tools.GoVet(t.Context(), "svc"); return err }},
+		{"go vet", true, func(tools *Tools) error { _, err := tools.GoVet(t.Context(), "svc", fakego.Run(t)); return err }},
 		{"go env", false, func(tools *Tools) error { _, err := tools.GoEnv(t.Context(), "svc"); return err }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -105,7 +105,7 @@ func TestGoToolsGetEveryVariableButPathAndToolchain(t *testing.T) {
 			bin := filepath.Join(root, "node_modules", ".bin")
 			toolpathtest.FirstOnPath(t, bin)
 			pinned := &fakego.Pinned{Toolchain: toolchain}
-			_ = tt.run(newTools(t, root, toolpathtest.Trusted(root)).WithGoToolchains(pinned)) // the fake prints nothing a tool would
+			_ = tt.run(newToolsPinning(t, root, toolpathtest.Trusted(root), pinned)) // the fake prints nothing a tool would
 			added := []string{"GOTOOLCHAIN=local"}
 			wantArgv0, wantAsked := trusted.Command, []string(nil)
 			if tt.pinned {
@@ -127,10 +127,12 @@ func TestGoVetDoesNotRunWithoutAPinnedToolchain(t *testing.T) {
 	root := repoWith(t, map[string]string{"go.mod": "module m\n\ngo 1.25\n"})
 	toolchain, out := fakego.InstallRecording(t)
 	refused := errors.New("no verified go1.99.0")
-	if _, err := newTools(t, root, toolpathtest.Trusted()).WithGoToolchains(&fakego.Pinned{Toolchain: toolchain, Err: refused}).GoVet(t.Context(), ""); !errors.Is(err, refused) {
-		t.Errorf("GoVet: %v; want the pick's error", err)
+	pinned := &fakego.Pinned{Toolchain: toolchain, Err: refused}
+	run := fakego.Run(t)
+	if _, err := newToolsPinning(t, root, toolpathtest.Trusted(), pinned).GoVet(t.Context(), "", run); !errors.Is(err, refused) || len(pinned.Runs) != 1 || pinned.Runs[0] != run {
+		t.Errorf("GoVet: %v, picking with %+v; want the pick's error, picked with the run given", err, pinned.Runs)
 	}
-	if _, err := New(root, toolpathtest.Trusted(), nil).GoVet(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "no Go toolchain was pinned") {
+	if _, err := New(root, toolpathtest.Trusted(), nil, nil).GoVet(t.Context(), "", run); err == nil || !strings.Contains(err.Error(), "no Go toolchain was pinned") {
 		t.Errorf("GoVet without toolchains: %v; want it refused", err)
 	}
 	if _, err := os.Stat(out); !errors.Is(err, fs.ErrNotExist) {
@@ -147,7 +149,7 @@ func TestGoVetHonoursGOFLAGSButNeverChangesGoMod(t *testing.T) {
 		"go.mod":    "module m\n\ngo 1.25\n",
 		"tagged.go": "//go:build user\n\npackage m\n\nimport \"fmt\"\n\nfunc V() { fmt.Printf(\"%d\", \"x\") }\n",
 	})
-	issues, err := newTools(t, tagged, toolpathtest.Trusted()).GoVet(t.Context(), "")
+	issues, err := newTools(t, tagged, toolpathtest.Trusted()).GoVet(t.Context(), "", trustedRun(t, tagged, toolpathtest.Trusted()))
 	if err != nil || !slices.ContainsFunc(issues, func(i domain.LintIssue) bool { return i.File == "tagged.go" && strings.Contains(i.Message, "Printf") }) {
 		t.Fatalf("issues = %+v, %v; want the Printf problem of the file the user's tag selects", issues, err)
 	}
@@ -159,7 +161,7 @@ func TestGoVetHonoursGOFLAGSButNeverChangesGoMod(t *testing.T) {
 		"dep/dep.go":   "package dep\n\nfunc F() {}\n",
 		"uses/uses.go": "package uses\n\nimport \"example.com/dep\"\n\nfunc G() { dep.F() }\n",
 	})
-	if issues, err := newTools(t, unrequired, toolpathtest.Trusted()).GoVet(t.Context(), ""); err != nil || len(issues) == 0 {
+	if issues, err := newTools(t, unrequired, toolpathtest.Trusted()).GoVet(t.Context(), "", trustedRun(t, unrequired, toolpathtest.Trusted())); err != nil || len(issues) == 0 {
 		t.Fatalf("GoVet = %+v, %v; want the missing requirement reported", issues, err)
 	}
 	data, err := os.ReadFile(filepath.Join(unrequired, "go.mod"))

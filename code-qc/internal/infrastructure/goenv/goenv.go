@@ -46,12 +46,13 @@ func New(root string, tools *toolpath.Tools) *Environment {
 	return &Environment{tools: tools, root: root}
 }
 
-// GoSettings is GOCACHE, GOMODCACHE and GOPATH as `go env` reports them in
-// the repository, and GOFLAGS in each place it is set. go env reports only
-// the GOFLAGS the go command uses, the environment's when it is set, so the
-// GOENV file's is then read by a second go env, run with GOFLAGS unset.
-// With an error, the GOFLAGS read before it are still set: a GOFLAGS that
-// made go env fail (-changed, -u or -w) is named, not only its error.
+// GoSettings is GOCACHE, GOMODCACHE, GOPATH, GOVERSION, GOSUMDB and
+// GOPROXY as `go env` reports them in the repository, and GOFLAGS in each
+// place it is set. go env reports only the GOFLAGS the go command uses, the
+// environment's when it is set, so the GOENV file's is then read by a
+// second go env, run with GOFLAGS unset. With an error, the GOFLAGS read
+// before it are still set: a GOFLAGS that made go env fail (-changed, -u
+// or -w) is named, not only its error.
 func (e *Environment) GoSettings(ctx context.Context) (domain.GoSettings, error) {
 	flags := domain.GoFlags{Environment: os.Getenv("GOFLAGS")}
 	if flags.Environment != "" {
@@ -61,7 +62,7 @@ func (e *Environment) GoSettings(ctx context.Context) (domain.GoSettings, error)
 		}
 		flags.File = file["GOFLAGS"]
 	}
-	env, err := Read(ctx, e.tools, e.root, "GOCACHE", "GOMODCACHE", "GOPATH", "GOFLAGS")
+	env, err := Read(ctx, e.tools, e.root, "GOCACHE", "GOMODCACHE", "GOPATH", "GOFLAGS", "GOVERSION", "GOSUMDB", "GOPROXY")
 	if err != nil {
 		return domain.GoSettings{Flags: flags}, err
 	}
@@ -69,10 +70,41 @@ func (e *Environment) GoSettings(ctx context.Context) (domain.GoSettings, error)
 		flags.File = env["GOFLAGS"]
 	}
 	return domain.GoSettings{
-		Caches: domain.GoCaches{Build: env["GOCACHE"], Modules: env["GOMODCACHE"], Path: env["GOPATH"]},
-		Flags:  flags,
+		Caches:  domain.GoCaches{Build: env["GOCACHE"], Modules: env["GOMODCACHE"], Path: env["GOPATH"]},
+		Flags:   flags,
+		Trusted: domain.GoTrusted{Version: env["GOVERSION"], SumDB: env["GOSUMDB"], Proxy: env["GOPROXY"]},
 	}, nil
 }
+
+// GoEnvFileToolchain is GOTOOLCHAIN as the go command reads it with the
+// GOENV file: the file's value, or $GOROOT/go.env's where the file sets
+// none. go env would switch to the toolchain the value names before it
+// prints it, so it runs as the toolchain it is, trusted, the trusted go's
+// GOVERSION, which the go command checks:
+// GOTOOLCHAIN_INTERNAL_SWITCH_VERSION, which a go sets for the toolchain it
+// switches to, tells it not to switch again. GOPROXY=off keeps a go that
+// switched all the same from downloading anything.
+func (e *Environment) GoEnvFileToolchain(ctx context.Context, trusted string) (string, error) {
+	env, err := read(ctx, e.tools, e.root, []string{"GOTOOLCHAIN=", "GOTOOLCHAIN_INTERNAL_SWITCH_VERSION=" + trusted, "GOPROXY=off"}, "GOTOOLCHAIN")
+	if err != nil {
+		return "", err
+	}
+	return env["GOTOOLCHAIN"], nil
+}
+
+// GoModCacheOrigin is where GOMODCACHE was set, from the environment's
+// values and the GOENV file's.
+func (e *Environment) GoModCacheOrigin(ctx context.Context) (domain.GoModCacheOrigin, error) {
+	settings, err := e.GoEnvFile(ctx, []string{"GOMODCACHE", "GOPATH"})
+	if err != nil {
+		return "", err
+	}
+	return domain.GoModCacheOriginOf(os.Getenv("GOMODCACHE"), os.Getenv("GOPATH"), settings[0], settings[1]), nil
+}
+
+// CheckOutsideAgentFolders is the trusted tools' check of path (see
+// toolpath.Tools.Check).
+func (e *Environment) CheckOutsideAgentFolders(path string) error { return e.tools.Check(path) }
 
 // GoEnvFile is each of names as the GOENV file sets it and as its default
 // (see port.GoEnvironment). Two go env calls read them, each with
@@ -93,11 +125,13 @@ func (e *Environment) GoEnvFile(ctx context.Context, names []string) ([]domain.G
 	}
 	defaults, err := read(ctx, e.tools, e.root, append(env, "GOENV=off"), names...)
 	if err != nil {
-		return nil, fmt.Errorf("asked for the defaults of %s, with GOENV=off: %w", strings.Join(names, ", "), err)
+		return nil, fmt.Errorf("with GOENV=off, for the defaults: %w", err)
 	}
+	// The caller says what it asked for; go's own error says why the file
+	// could not be read.
 	file, refused, err := e.fileValues(ctx, names, env, defaults["GOROOT"])
 	if err != nil {
-		return nil, fmt.Errorf("asked for the GOENV file's %s: %w", strings.Join(names, ", "), err)
+		return nil, err
 	}
 	settings := make([]domain.GoEnvSetting, len(names))
 	for i, name := range names {

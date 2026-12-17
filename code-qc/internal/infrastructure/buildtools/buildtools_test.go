@@ -11,6 +11,7 @@ import (
 
 	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/goenv"
+	"millennium-code-qc/internal/infrastructure/goenv/fakego"
 	"millennium-code-qc/internal/infrastructure/toolpath"
 	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
 	"millennium-code-qc/internal/infrastructure/tsrelease"
@@ -36,13 +37,26 @@ func repoWith(t *testing.T, files map[string]string) string {
 // toolchains the trusted go picks, as the engine's are.
 func newTools(t *testing.T, root string, trusted *toolpath.Tools) *Tools {
 	t.Helper()
+	return newToolsPinning(t, root, trusted, goenv.NewToolchains(goenv.New(root, trusted)))
+}
+
+// newToolsPinning is newTools with the Go toolchains toolchains gives.
+func newToolsPinning(t *testing.T, root string, trusted *toolpath.Tools, toolchains goenv.Pinner) *Tools {
+	t.Helper()
 	compilers := tsrelease.New(root, trusted)
 	t.Cleanup(func() {
 		if err := compilers.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	return New(root, trusted, compilers).WithGoToolchains(goenv.NewToolchains(goenv.New(root, trusted)))
+	return New(root, trusted, compilers, toolchains)
+}
+
+// trustedRun is the run of the trusted go of trusted at root, checked as
+// the gates' Go preflight checks it.
+func trustedRun(t *testing.T, root string, trusted *toolpath.Tools) domain.GoRun {
+	t.Helper()
+	return fakego.CheckedRun(t, goenv.New(root, trusted))
 }
 
 func TestGofmtAndVet(t *testing.T) {
@@ -53,12 +67,13 @@ func TestGofmtAndVet(t *testing.T) {
 		"svc/sub/vet.go":  "package sub\n\nimport \"fmt\"\n\nfunc V() { fmt.Printf(\"%d\", \"x\") }\n",
 		"svc/sub/vet2.go": "package sub\n",
 	})
-	tools := newTools(t, root, toolpathtest.Trusted())
+	trusted := toolpathtest.Trusted()
+	tools := newTools(t, root, trusted)
 	unformatted, err := tools.Gofmt(t.Context(), []string{"svc/ok.go", "svc/messy.go"})
 	if err != nil || !slices.Equal(unformatted, []string{"svc/messy.go"}) {
 		t.Fatalf("Gofmt = %q, %v", unformatted, err)
 	}
-	issues, err := tools.GoVet(t.Context(), "svc")
+	issues, err := tools.GoVet(t.Context(), "svc", trustedRun(t, root, trusted))
 	if err != nil {
 		t.Fatalf("GoVet: %v", err)
 	}
@@ -72,7 +87,8 @@ func TestGoVetReportsCompileErrorsAsIssues(t *testing.T) {
 		"go.mod":    "module m\n\ngo 1.25\n",
 		"broken.go": "package m\n\nfunc F() { undefinedThing() }\n",
 	})
-	issues, err := newTools(t, root, toolpathtest.Trusted()).GoVet(t.Context(), "")
+	trusted := toolpathtest.Trusted()
+	issues, err := newTools(t, root, trusted).GoVet(t.Context(), "", trustedRun(t, root, trusted))
 	if err != nil || len(issues) == 0 || issues[0].File != "broken.go" || issues[0].Line != 3 {
 		t.Fatalf("issues = %+v, %v; want the compile error as an issue", issues, err)
 	}

@@ -266,12 +266,24 @@ func TestGoEnvFileFailsWithoutGo(t *testing.T) {
 }
 
 // A GOENV file the go command refuses for a reason GOROOT does not fix is
-// go's error, never a GOROOT the file sets.
+// go's error, never a GOROOT the file sets, and only go's: what was asked
+// is the caller's to say, once, and the names asked for do not help with
+// an error about the file (QT-2).
 func TestGoEnvFileFailsOnAFileGoRefuses(t *testing.T) {
-	writeGoEnvFile(t, "GOFLAGS=-w")
-	settings, err := New(t.TempDir(), toolpathtest.Trusted()).GoEnvFile(t.Context(), domain.GoProgramSettings())
-	if err == nil || !strings.Contains(err.Error(), "asked for the GOENV file's GOROOT, CC") || !strings.Contains(err.Error(), "-json") {
-		t.Fatalf("GoEnvFile = %+v, %v; want go env's error, naming what was asked", settings, err)
+	for _, tt := range []struct{ line, want string }{
+		{"GOFLAGS=-w", "-json"},
+		{"GOEXPERIMENT=xyz", "go: unknown GOEXPERIMENT xyz"},
+	} {
+		t.Run(tt.line, func(t *testing.T) {
+			writeGoEnvFile(t, tt.line)
+			settings, err := New(t.TempDir(), toolpathtest.Trusted()).GoEnvFile(t.Context(), domain.GoProgramSettings())
+			if err == nil || !strings.HasPrefix(err.Error(), "go env could not run: exit status") || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("GoEnvFile = %+v, %v; want go env's error, holding %q", settings, err, tt.want)
+			}
+			if strings.Contains(err.Error(), "asked") || strings.Contains(err.Error(), "CGO_LDFLAGS_ALLOW") {
+				t.Fatalf("%q says what was asked, which the caller says", err)
+			}
+		})
 	}
 }
 
@@ -299,7 +311,7 @@ func TestGoEnvFileReadsTheDefaultsWithoutTheFile(t *testing.T) {
 	t.Setenv("CC", "/usr/bin/cc-of-the-user")
 	t.Setenv("GOENV", filepath.Join(t.TempDir(), "goenv"))
 	_, err := New(t.TempDir(), toolpathtest.Trusted()).GoEnvFile(t.Context(), []string{"CC", "GOCACHEPROG"}) // the fake prints nothing
-	if err == nil || !strings.Contains(err.Error(), "asked for the defaults of CC, GOCACHEPROG, with GOENV=off") {
+	if err == nil || !strings.HasPrefix(err.Error(), "with GOENV=off, for the defaults: ") {
 		t.Fatalf("err = %v, want the defaults' go env to fail on the fake's empty output", err)
 	}
 	want := []string{"CC=", "GOCACHEPROG=", "GOENV=off", "GOTOOLCHAIN=local"}

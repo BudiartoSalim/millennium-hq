@@ -25,7 +25,7 @@ func TestGoVetReportsIssuesWhateverGOFLAGSSays(t *testing.T) {
 				"v.go":   "package m\n\nimport \"fmt\"\n\n// F is vetted with GOFLAGS=" + goflags + " in " + t.TempDir() + ".\nfunc F() { fmt.Printf(\"%d\", \"x\") }\n",
 			})
 			t.Setenv("GOFLAGS", goflags)
-			issues, err := newTools(t, root, toolpathtest.Trusted()).GoVet(t.Context(), "")
+			issues, err := newTools(t, root, toolpathtest.Trusted()).GoVet(t.Context(), "", trustedRun(t, root, toolpathtest.Trusted()))
 			if err != nil || !slices.ContainsFunc(issues, func(i domain.LintIssue) bool { return i.File == "v.go" && strings.Contains(i.Message, "Printf") }) {
 				t.Fatalf("GoVet = %+v, %v; want the printf issue of v.go: GOFLAGS=%s hid it", issues, err, goflags)
 			}
@@ -43,7 +43,7 @@ func TestGoVetWithoutFix(t *testing.T) {
 		t.Run(vet, func(t *testing.T) {
 			toolchain := fakego.Install(t)
 			t.Setenv(fakeGoVet, vet)
-			issues, err := newTools(t, root, toolpathtest.Trusted()).WithGoToolchains(&fakego.Pinned{Toolchain: toolchain}).GoVet(t.Context(), "")
+			issues, err := newToolsPinning(t, root, toolpathtest.Trusted(), &fakego.Pinned{Toolchain: toolchain}).GoVet(t.Context(), "", fakego.Run(t))
 			if err != nil || len(issues) != 1 || issues[0].File != "v.go" || issues[0].Line != 5 {
 				t.Fatalf("GoVet = %+v, %v; want the issue of v.go:5", issues, err)
 			}

@@ -21,6 +21,7 @@ type fakeBuildTools struct {
 	vetErr      error
 	tsconfigErr error
 	calls       []string
+	runs        []domain.GoRun
 }
 
 func (f *fakeBuildTools) Gofmt(_ context.Context, files []string) ([]string, error) {
@@ -28,12 +29,23 @@ func (f *fakeBuildTools) Gofmt(_ context.Context, files []string) ([]string, err
 	return f.unformatted, f.err
 }
 
-func (f *fakeBuildTools) GoVet(_ context.Context, dir string) ([]domain.LintIssue, error) {
-	f.calls = append(f.calls, "vet "+dir)
+// GoVet records "vet dir", with " unchecked" after it when run is not a
+// run whose checks passed, which no go vet may get.
+func (f *fakeBuildTools) GoVet(_ context.Context, dir string, run domain.GoRun) ([]domain.LintIssue, error) {
+	f.calls = append(f.calls, "vet "+dir+unchecked(run))
+	f.runs = append(f.runs, run)
 	if f.vetErr != nil {
 		return nil, f.vetErr
 	}
 	return f.vet[dir], f.err
+}
+
+// unchecked is " unchecked" for a run whose checks did not pass.
+func unchecked(run domain.GoRun) string {
+	if run.Checked() {
+		return ""
+	}
+	return " unchecked"
 }
 
 func (f *fakeBuildTools) TypeCheck(_ context.Context, dir string) ([]domain.LintIssue, error) {

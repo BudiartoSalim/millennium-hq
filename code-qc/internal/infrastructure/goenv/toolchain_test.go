@@ -77,26 +77,52 @@ func answering(t *testing.T, values map[string]string) {
 	t.Setenv(fakeAnswers, string(data))
 }
 
+// runOf is the run of a trusted go that reports trusted, with the GOENV
+// file setting GOTOOLCHAIN to file, checked as the gates' Go preflight
+// checks it.
+func runOf(t *testing.T, trusted domain.GoTrusted, file string) domain.GoRun {
+	t.Helper()
+	run, message, refused := domain.NewGoRun(trusted, file)
+	if refused {
+		t.Fatalf("the run was refused: %s", message)
+	}
+	return run
+}
+
+// trustedRun is runOf a trusted go 1.26 with the default checksum
+// settings, and no GOTOOLCHAIN in the GOENV file.
+func trustedRun(t *testing.T) domain.GoRun {
+	t.Helper()
+	return runOf(t, domain.GoTrusted{Version: "go1.26.0", SumDB: "sum.golang.org", Proxy: "https://proxy.golang.org,direct"}, "auto")
+}
+
+// checkedRun is the run of the real trusted go of env (see
+// fakego.CheckedRun).
+func checkedRun(t *testing.T, env *Environment) domain.GoRun {
+	t.Helper()
+	return fakego.CheckedRun(t, env)
+}
+
 // The pick runs the trusted go, by its absolute path, in the folder, with
 // the PATH of a trusted tool, GOTOOLCHAIN as the user set it, GOSUMDB and
 // GOPROXY forced to verify (here: GOSUMDB=off becomes sum.golang.org, a
 // single file:// GOPROXY gets ",off"), and without GIT_HTTP_USER_AGENT and
 // the switch variables; every other variable as the user set it (SR-11c).
+// It is the only go that runs: the run's checks were made before.
 func TestThePickRunsTheTrustedGoWithChecksumsForced(t *testing.T) {
 	_, out := fakego.InstallRecording(t)
 	root := t.TempDir()
 	agents := filepath.Join(root, ".venv", "bin")
 	toolpathtest.FirstOnPath(t, agents)
-	values := trustedAnswers(root)
-	values["GOSUMDB"], values["GOPROXY"] = "off", "file:///srv/proxy"
-	answering(t, values)
+	answering(t, trustedAnswers(root))
 	t.Setenv("GOTOOLCHAIN", "go1.99.0+auto")
 	t.Setenv("GIT_HTTP_USER_AGENT", "proxy.golang.org")
 	t.Setenv("GOTOOLCHAIN_INTERNAL_SWITCH_VERSION", "go1.99.0")
 	t.Setenv("GOTOOLCHAIN_INTERNAL_SWITCH_COUNT", "0")
 	goroot := t.TempDir()
 	t.Setenv(fakePick, `{"GOROOT": "`+goroot+`", "GOVERSION": "go1.99.0"}`)
-	toolchain, err := NewToolchains(New(root, toolpathtest.Trusted(root))).Pin(t.Context(), root)
+	run := runOf(t, domain.GoTrusted{Version: "go1.26.0", SumDB: "off", Proxy: "file:///srv/proxy"}, "auto")
+	toolchain, err := NewToolchains(New(root, toolpathtest.Trusted(root))).Pin(t.Context(), root, run)
 	if err != nil {
 		t.Fatalf("Pin: %v", err)
 	}
@@ -131,9 +157,11 @@ func TestEachFolderGetsItsOwnPin(t *testing.T) {
 	rootB, logB := stubToolchain(t, bin, "go1.97.0")
 	offline(t)
 	toolpathtest.FirstOnPath(t, bin)
-	toolchains := NewToolchains(New(repo, toolpathtest.Trusted(repo)))
+	env := New(repo, toolpathtest.Trusted(repo))
+	run := checkedRun(t, env)
+	toolchains := NewToolchains(env)
 	for _, tt := range []struct{ dir, root string }{{a, rootA}, {b, rootB}, {a, rootA}} {
-		got, err := toolchains.Pin(t.Context(), tt.dir)
+		got, err := toolchains.Pin(t.Context(), tt.dir, run)
 		if err != nil || got.Root != tt.root || got.Command != filepath.Join(tt.root, "bin", "go") {
 			t.Fatalf("Pin(%s) = %+v, %v; want the toolchain at %s", tt.dir, got, err, tt.root)
 		}
@@ -154,7 +182,8 @@ func TestThePickNeverRunsAPlantedToolchain(t *testing.T) {
 	dir := goModule(t, repo, "svc", "go 1.99.0\n")
 	planted := toolpathtest.Plant(t, filepath.Join(repo, ".venv", "bin"), "go1.99.0")
 	offline(t)
-	_, err := NewToolchains(New(repo, toolpathtest.Trusted(repo))).Pin(t.Context(), dir)
+	env := New(repo, toolpathtest.Trusted(repo))
+	_, err := NewToolchains(env).Pin(t.Context(), dir, checkedRun(t, env))
 	assertHolds(t, err, "Go toolchain go1.99.0, which go.mod, at", "cannot be had verified")
 	planted.AssertNotRun(t)
 }
@@ -181,16 +210,51 @@ func TestAnUnavailableToolchainNamesWhoAskedAndTheFixes(t *testing.T) {
 			if tt.file != "" {
 				goEnvFile(t, tt.file)
 			}
-			_, err := NewToolchains(New(repo, toolpathtest.Trusted(repo))).Pin(t.Context(), dir)
+			env := New(repo, toolpathtest.Trusted(repo))
+			_, err := NewToolchains(env).Pin(t.Context(), dir, checkedRun(t, env))
 			assertHolds(t, err, "Go toolchain go1.99.0, "+tt.want, "go online once", "go install golang.org/dl/go1.99.0@latest && go1.99.0 download", `GOSUMDB="sum.golang.org https://<mirror>"`)
 		})
 	}
 }
 
+// With GOTOOLCHAIN in path mode, in the environment or the GOENV file, the
+// go command never downloads: the finding offers neither going online nor
+// a mirror, and names the copy on the user's PATH the engine does not run,
+// with where it is and why, which never runs (QT-1). Real go, GOPROXY=off.
+func TestAToolchainOnPathOnlyNamesTheCopyItSkips(t *testing.T) {
+	for _, tt := range []struct{ name, environment, file string }{
+		{"in the environment", "path", ""},
+		{"in the GOENV file", "", "GOTOOLCHAIN=path\n"},
+		{"with a minimum, in the environment", "go1.24.0+path", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := t.TempDir()
+			dir := goModule(t, repo, "svc", "go 1.24\n\ntoolchain go1.99.9\n")
+			copied := filepath.Join(repo, ".venv", "bin")
+			planted := toolpathtest.Plant(t, copied, "go1.99.9")
+			offline(t)
+			t.Setenv("GOTOOLCHAIN", tt.environment)
+			if tt.file != "" {
+				goEnvFile(t, tt.file)
+			}
+			env := New(repo, toolpathtest.Trusted(repo))
+			_, err := NewToolchains(env).Pin(t.Context(), dir, checkedRun(t, env))
+			assertHolds(t, err, "Go toolchain go1.99.9, which go.mod, at",
+				"The copy of go1.99.9 on PATH, at "+fmt.Sprintf("%q", filepath.Join(copied, "go1.99.9"))+", does not run: its path leads through "+repo,
+				"look for one on PATH only", "go install golang.org/dl/go1.99.9@latest && go1.99.9 download")
+			if strings.Contains(err.Error(), "online") || strings.Contains(err.Error(), "GOSUMDB") {
+				t.Errorf("%q offers to go online or a mirror, which path mode never uses", err)
+			}
+			planted.AssertNotRun(t)
+		})
+	}
+}
+
 // A GOENV file that serves a toolchain through a single file:// GOPROXY,
-// with GOSUMDB=off and GOPRIVATE, does not get it run: the pick forces the
-// checksum check, which fails offline (SR-11c, T-16a). Real go; the same
-// toolchain runs under go itself.
+// with GOSUMDB=off and GOPRIVATE, does not get it run: the run carries the
+// effective values go env reports, and the pick forces the checksum check,
+// which fails offline (SR-11c, T-16a). Real go; the same toolchain runs
+// under go itself.
 func TestAToolchainFromAFileProxyIsVerified(t *testing.T) {
 	repo := t.TempDir()
 	dir := goModule(t, repo, "svc", "go 1.99.0\n")
@@ -200,39 +264,41 @@ func TestAToolchainFromAFileProxyIsVerified(t *testing.T) {
 	t.Setenv("GOPROXY", "")
 	t.Setenv("GOSUMDB", "")
 	goEnvFile(t, "GOPROXY=file://"+filepath.ToSlash(proxy)+"\nGOSUMDB=off\nGOPRIVATE=golang.org\nGONOPROXY=example.invalid\n")
-	_, err := NewToolchains(New(repo, toolpathtest.Trusted(repo))).Pin(t.Context(), dir)
+	env := New(repo, toolpathtest.Trusted(repo))
+	_, err := NewToolchains(env).Pin(t.Context(), dir, checkedRun(t, env))
 	assertHolds(t, err, "Go toolchain go1.99.0", "verifying")
 	if _, statErr := os.Lstat(marker); !errors.Is(statErr, fs.ErrNotExist) {
 		t.Fatalf("the toolchain the proxy serves ran (%v)", statErr)
 	}
 }
 
-// A module cache in the repository, wherever it was set, blocks before any
-// pick, naming GOMODCACHE, the folder and where it was set; the toolchain
-// planted in it never runs (SR-11b, T-17). Real go, offline.
-func TestAModuleCacheAgentsCanWriteBlocks(t *testing.T) {
+// The module cache go env reports, wherever it was set, is told to lead
+// through the repository, and where it was set is told; nothing reading
+// them runs the toolchain planted in it (SR-11b, T-17). The gates' Go
+// preflight refuses such a cache before any pick. Real go, offline.
+func TestTheModuleCacheAndWhereItWasSetAreRead(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
 		setup func(t *testing.T, repo string) (cache string)
-		want  string
+		want  domain.GoModCacheOrigin
 	}{
 		{"set in the environment", func(t *testing.T, repo string) string {
 			cache := filepath.Join(repo, "mod")
 			t.Setenv("GOMODCACHE", cache)
 			return cache
-		}, "(set in the environment)"},
+		}, domain.GoModCacheEnvironment},
 		{"set in the GOENV file", func(t *testing.T, repo string) string {
 			cache := filepath.Join(repo, "mod")
 			t.Setenv("GOMODCACHE", "")
 			goEnvFile(t, "GOMODCACHE="+cache+"\n")
 			return cache
-		}, "(set in the GOENV file (go env -w))"},
+		}, domain.GoModCacheGoEnvFile},
 		{"through GOPATH in the GOENV file", func(t *testing.T, repo string) string {
 			t.Setenv("GOMODCACHE", "")
 			t.Setenv("GOPATH", "")
 			goEnvFile(t, "GOPATH="+filepath.Join(repo, "gopath")+"\n")
 			return filepath.Join(repo, "gopath", "pkg", "mod")
-		}, "(GOPATH's pkg/mod, GOPATH set in the GOENV file (go env -w))"},
+		}, domain.GoModCacheGoEnvFileGoPath},
 		{"through a link", func(t *testing.T, repo string) string {
 			cache := filepath.Join(repo, "mod")
 			if err := os.MkdirAll(cache, 0o755); err != nil {
@@ -244,18 +310,24 @@ func TestAModuleCacheAgentsCanWriteBlocks(t *testing.T) {
 			}
 			t.Setenv("GOMODCACHE", link)
 			return cache
-		}, "(set in the environment)"},
+		}, domain.GoModCacheEnvironment},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := t.TempDir()
-			dir := goModule(t, repo, "svc", "go 1.99.0\n")
+			goModule(t, repo, "svc", "go 1.99.0\n")
 			offline(t)
-			cache := tt.setup(t, repo)
-			marker := plantModCache(t, cache)
+			marker := plantModCache(t, tt.setup(t, repo))
 			t.Setenv("GOPROXY", "file://"+filepath.ToSlash(t.TempDir()))
 			t.Setenv("GOSUMDB", "off")
-			_, err := NewToolchains(New(repo, toolpathtest.Trusted(repo))).Pin(t.Context(), dir)
-			assertHolds(t, err, "GOMODCACHE", tt.want, "leads through "+repo)
+			env := New(repo, toolpathtest.Trusted(repo))
+			settings, err := env.GoSettings(t.Context())
+			if err != nil {
+				t.Fatalf("GoSettings: %v", err)
+			}
+			assertHolds(t, env.CheckOutsideAgentFolders(settings.Caches.Modules), "leads through "+repo)
+			if origin, err := env.GoModCacheOrigin(t.Context()); err != nil || origin != tt.want {
+				t.Fatalf("GoModCacheOrigin = %q, %v; want %q", origin, err, tt.want)
+			}
 			if _, statErr := os.Lstat(marker); !errors.Is(statErr, fs.ErrNotExist) {
 				t.Fatalf("the toolchain in the module cache ran (%v)", statErr)
 			}
@@ -263,26 +335,13 @@ func TestAModuleCacheAgentsCanWriteBlocks(t *testing.T) {
 	}
 }
 
-// A GOTOOLCHAIN in the GOENV file older than the trusted go blocks before
-// the pick, with a fix that works offline; reading it switches to nothing.
-// The same in the environment is the user's, and the pick switches to it
-// (U-8, SR-11e). Real go.
-func TestAnOlderGOTOOLCHAINInTheGOENVFileBlocks(t *testing.T) {
+// The GOENV file's GOTOOLCHAIN is read without switching to the toolchain
+// it names, which never runs: an older one is refused before the pick,
+// with a fix that works offline. The same in the environment is the
+// user's, and the pick switches to it (U-8, SR-11e). Real go.
+func TestAnOlderGOTOOLCHAINInTheGOENVFileIsReadWithoutRunningIt(t *testing.T) {
 	for _, setting := range []string{"go1.22.0", "go1.22.0+auto", "go1.22.0+path"} {
-		t.Run(setting, func(t *testing.T) {
-			repo := t.TempDir()
-			dir := goModule(t, repo, "svc", "go 1.22\n")
-			bin := t.TempDir()
-			_, log := stubToolchain(t, bin, "go1.22.0")
-			offline(t)
-			toolpathtest.FirstOnPath(t, bin)
-			goEnvFile(t, "GOTOOLCHAIN="+setting+"\n")
-			_, err := NewToolchains(New(repo, toolpathtest.Trusted(repo))).Pin(t.Context(), dir)
-			assertHolds(t, err, `sets GOTOOLCHAIN to "`+setting+`"`, "run: GOTOOLCHAIN=local go env -u GOTOOLCHAIN")
-			if calls := ran(t, log); len(calls) != 0 {
-				t.Fatalf("go1.22.0 ran %q", calls)
-			}
-		})
+		t.Run(setting, func(t *testing.T) { assertDowngradeRefused(t, setting) })
 	}
 	repo := t.TempDir()
 	dir := goModule(t, repo, "svc", "go 1.22\n")
@@ -291,14 +350,47 @@ func TestAnOlderGOTOOLCHAINInTheGOENVFileBlocks(t *testing.T) {
 	offline(t)
 	toolpathtest.FirstOnPath(t, bin)
 	t.Setenv("GOTOOLCHAIN", "go1.22.0")
-	if got, err := NewToolchains(New(repo, toolpathtest.Trusted(repo))).Pin(t.Context(), dir); err != nil || got.Root != root {
+	env := New(repo, toolpathtest.Trusted(repo))
+	if got, err := NewToolchains(env).Pin(t.Context(), dir, checkedRun(t, env)); err != nil || got.Root != root {
 		t.Fatalf("Pin = %+v, %v; want the user's go1.22.0", got, err)
+	}
+}
+
+// assertDowngradeRefused fails unless a GOENV file setting GOTOOLCHAIN to
+// setting, an older go1.22.0 on PATH, is read as it is, without running
+// that go1.22.0, and refused with its fix.
+func assertDowngradeRefused(t *testing.T, setting string) {
+	t.Helper()
+	repo := t.TempDir()
+	goModule(t, repo, "svc", "go 1.22\n")
+	bin := t.TempDir()
+	_, log := stubToolchain(t, bin, "go1.22.0")
+	offline(t)
+	toolpathtest.FirstOnPath(t, bin)
+	goEnvFile(t, "GOTOOLCHAIN="+setting+"\n")
+	env := New(repo, toolpathtest.Trusted(repo))
+	settings, err := env.GoSettings(t.Context())
+	if err != nil {
+		t.Fatalf("GoSettings: %v", err)
+	}
+	file, err := env.GoEnvFileToolchain(t.Context(), settings.Trusted.Version)
+	if err != nil || file != setting {
+		t.Fatalf("GoEnvFileToolchain = %q, %v; want %q", file, err, setting)
+	}
+	_, message, refused := domain.NewGoRun(settings.Trusted, file)
+	if !refused || !strings.Contains(message, `sets GOTOOLCHAIN to "`+setting+`"`) || !strings.HasSuffix(message, "run: GOTOOLCHAIN=local go env -u GOTOOLCHAIN") {
+		t.Fatalf("NewGoRun: %q, %v; want the downgrade refused with its fix", message, refused)
+	}
+	if calls := ran(t, log); len(calls) != 0 {
+		t.Fatalf("go1.22.0 ran %q", calls)
 	}
 }
 
 // The pick's answer is accepted only as exactly GOROOT and GOVERSION, an
 // absolute and clean GOROOT, a release name, and a go command below it
-// that lies in no folder agents can write (SR-11d). Fake go.
+// that lies in no folder agents can write (SR-11d). What go env printed,
+// and the names in it, are shown quoted and escaped once, shortened by
+// characters (MR-4). Fake go.
 func TestThePicksAnswerIsChecked(t *testing.T) {
 	repo := t.TempDir()
 	outside := t.TempDir()
@@ -320,11 +412,13 @@ func TestThePicksAnswerIsChecked(t *testing.T) {
 	}
 	for _, tt := range []struct{ name, pick, want string }{
 		{"a missing key", `{"GOROOT": "` + outside + `"}`, "without all of GOROOT and GOVERSION"},
-		{"another key", `{"GOROOT": "` + outside + `", "GOVERSION": "go1.99.0", "CC": "x"}`, `with CC, which it was not asked for`},
-		{"a key twice", `{"GOROOT": "` + outside + `", "GOROOT": "/x", "GOVERSION": "go1.99.0"}`, `with GOROOT, which it was not asked for or printed twice`},
+		{"another key", `{"GOROOT": "` + outside + `", "GOVERSION": "go1.99.0", "C\u00e9\u001b": "x"}`, `with "C\u00e9\x1b", which it was not asked for`},
+		{"a key twice", `{"GOROOT": "` + outside + `", "GOROOT": "/x", "GOVERSION": "go1.99.0"}`, `with "GOROOT", which it was not asked for or printed twice`},
 		{"extra output", pick(outside, "go1.99.0") + "\ngo: switching", "more after its JSON object"},
-		{"not JSON", "go1.99.0", "not a JSON object"},
-		{"a value that is no string", `{"GOROOT": 1, "GOVERSION": "go1.99.0"}`, `the value of GOROOT: json: cannot unmarshal`},
+		{"not JSON", "go1.99.0", `go env printed "go1.99.0", not a JSON object`},
+		{"not JSON, escaped once", "\x1b[31m", `go env printed "\x1b[31m", not a JSON object`},
+		{"a long output, cut by characters", strings.Repeat("\u00e9", 300), `go env printed "` + strings.Repeat(`\u00e9`, 200) + `"..., not a JSON object`},
+		{"a value that is no string", `{"GOROOT": 1, "GOVERSION": "go1.99.0"}`, `the value of "GOROOT": json: cannot unmarshal`},
 		{"a relative path", pick("goroot", "go1.99.0"), `GOROOT "goroot", which is not an absolute path`},
 		{"a newline", pick(outside+"\n/x", "go1.99.0"), "which holds a control character"},
 		{"an unclean path", pick(outside+"/../x", "go1.99.0"), "which is not a clean path"},
@@ -339,47 +433,49 @@ func TestThePicksAnswerIsChecked(t *testing.T) {
 			fakego.Install(t)
 			answering(t, trustedAnswers(outside))
 			t.Setenv(fakePick, tt.pick)
-			_, err := NewToolchains(New(repo, toolpathtest.Trusted(repo))).Pin(t.Context(), outside)
+			_, err := NewToolchains(New(repo, toolpathtest.Trusted(repo))).Pin(t.Context(), outside, trustedRun(t))
 			assertHolds(t, err, tt.want, "so no Go tool ran there")
 		})
 	}
 }
 
-// What blocks a run blocks every folder, once: the trusted go's settings
-// are read once, and a go too old, or one whose settings cannot be read,
-// refuses each pick with the same error (SR-11e).
-func TestTheRunsChecksRefuseEveryPick(t *testing.T) {
-	for _, tt := range []struct {
-		name   string
-		values func(map[string]string)
-		want   string
-	}{
-		{"a go older than 1.23", func(v map[string]string) { v["GOVERSION"] = "go1.22.12" }, "is go1.22.12, older than go1.23"},
-		{"a devel go", func(v map[string]string) { v["GOVERSION"] = "devel go1.27-abc" }, `reports GOVERSION "devel go1.27-abc", which is not a Go release name`},
-		{"a relative module cache", func(v map[string]string) { v["GOMODCACHE"] = "mod" }, `GOMODCACHE, is "mod"`},
-		{"settings go env leaves out", func(v map[string]string) { delete(v, "GOPROXY") }, "go env left GOPROXY out of its output"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			_, out := fakego.InstallRecording(t)
+// A toolchain whose GOVERSION is a release with a suffix, as a vendor's or
+// a distribution's build reports it, is picked: only the release part is
+// a release name (CR-1, SR-11d). Fake go.
+func TestThePickAcceptsAReleaseWithASuffix(t *testing.T) {
+	for _, version := range []string{"go1.23.4-bigcorp", "go1.24.1 X:boringcrypto", "go1.23.6 (Red Hat 1.23.6-1.el9_6)"} {
+		t.Run(version, func(t *testing.T) {
+			fakego.Install(t)
 			root := t.TempDir()
-			values := trustedAnswers(root)
-			tt.values(values)
-			answering(t, values)
-			t.Setenv(fakePick, `{"GOROOT": "`+root+`", "GOVERSION": "go1.99.0"}`)
-			toolchains := NewToolchains(New(root, toolpathtest.Trusted()))
-			_, first := toolchains.Pin(t.Context(), filepath.Join(root, "a"))
-			if err := os.Remove(out); err != nil {
-				t.Fatal(err)
-			}
-			_, second := toolchains.Pin(t.Context(), filepath.Join(root, "b"))
-			assertHolds(t, first, tt.want)
-			if second == nil || second.Error() != first.Error() {
-				t.Fatalf("the second pick: %v; want the first's error", second)
-			}
-			if _, err := os.Stat(out); !errors.Is(err, fs.ErrNotExist) {
-				t.Fatalf("go ran again for the second folder: %v", err)
+			answering(t, trustedAnswers(root))
+			data, _ := json.Marshal(map[string]string{"GOROOT": root, "GOVERSION": version}) // strings always marshal
+			t.Setenv(fakePick, string(data))
+			got, err := NewToolchains(New(root, toolpathtest.Trusted())).Pin(t.Context(), root, trustedRun(t))
+			if err != nil || got.Version != version || got.Root != root {
+				t.Fatalf("Pin = %+v, %v; want the toolchain %q at %s", got, err, version, root)
 			}
 		})
+	}
+}
+
+// A pick needs the run of the gates' Go preflight: asked with one whose
+// checks did not pass, it refuses, and no go runs (MR-1).
+func TestAPickNeedsACheckedRun(t *testing.T) {
+	_, out := fakego.InstallRecording(t)
+	root := t.TempDir()
+	answering(t, trustedAnswers(root))
+	t.Setenv(fakePick, `{"GOROOT": "`+root+`", "GOVERSION": "go1.99.0"}`)
+	toolchains := NewToolchains(New(root, toolpathtest.Trusted()))
+	for range 2 {
+		if _, err := toolchains.Pin(t.Context(), root, domain.GoRun{}); !errors.Is(err, errUncheckedRun) {
+			t.Fatalf("Pin with an unchecked run: %v; want it refused", err)
+		}
+	}
+	if _, err := os.Stat(out); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("go ran for an unchecked run: %v", err)
+	}
+	if got, err := toolchains.Pin(t.Context(), root, trustedRun(t)); err != nil || got.Root != root {
+		t.Fatalf("Pin with a checked run = %+v, %v; want the pick: the refusal is not kept", got, err)
 	}
 }
 
@@ -389,7 +485,7 @@ func TestAPickThatFailsOtherwiseQuotesGo(t *testing.T) {
 	root := t.TempDir()
 	answering(t, trustedAnswers(root))
 	t.Setenv(fakePickFails, "go: errors parsing go.mod:\n\x1b[31mgo.mod:1: unknown directive\n")
-	_, err := NewToolchains(New(root, toolpathtest.Trusted())).Pin(t.Context(), root)
+	_, err := NewToolchains(New(root, toolpathtest.Trusted())).Pin(t.Context(), root, trustedRun(t))
 	assertHolds(t, err, "go env, asked which Go toolchain to run in", `go: errors parsing go.mod:\n\x1b[31mgo.mod:1: unknown directive`)
 }
 

@@ -127,19 +127,61 @@ func Toolchain(t testing.TB) domain.GoToolchain {
 }
 
 // Pinned gives one toolchain for every folder, as goenv.Toolchains gives
-// the one it picked, and records the folders it was asked for.
+// the one it picked, and records the folders it was asked for and the runs
+// they were asked for with.
 type Pinned struct {
 	Toolchain domain.GoToolchain
 	// Err, when set, is what it gives instead.
 	Err error
-	// Asked are the folders it was asked for, in order.
+	// Asked are the folders it was asked for, in order, and Runs the runs.
 	Asked []string
+	Runs  []domain.GoRun
 }
 
-// Pin is p's toolchain, whatever dir is.
-func (p *Pinned) Pin(_ context.Context, dir string) (domain.GoToolchain, error) {
+// Pin is p's toolchain, whatever dir and run are.
+func (p *Pinned) Pin(_ context.Context, dir string, run domain.GoRun) (domain.GoToolchain, error) {
 	p.Asked = append(p.Asked, dir)
+	p.Runs = append(p.Runs, run)
 	return p.Toolchain, p.Err
+}
+
+// Reader reads what a run is made of, as goenv.Environment does.
+type Reader interface {
+	GoSettings(ctx context.Context) (domain.GoSettings, error)
+	GoEnvFileToolchain(ctx context.Context, trusted string) (string, error)
+}
+
+// CheckedRun is the run of the real trusted go env reads, made as the
+// gates' Go preflight makes it: the trusted go's settings, then the GOENV
+// file's GOTOOLCHAIN, checked. It fails the test when either cannot be read
+// or the run is refused.
+func CheckedRun(t testing.TB, env Reader) domain.GoRun {
+	t.Helper()
+	settings, err := env.GoSettings(t.Context())
+	if err != nil {
+		t.Fatalf("GoSettings: %v", err)
+	}
+	file, err := env.GoEnvFileToolchain(t.Context(), settings.Trusted.Version)
+	if err != nil {
+		t.Fatalf("GoEnvFileToolchain: %v", err)
+	}
+	run, message, refused := domain.NewGoRun(settings.Trusted, file)
+	if refused {
+		t.Fatalf("the run was refused: %s", message)
+	}
+	return run
+}
+
+// Run is a run whose checks passed, as the gates' Go preflight gives one:
+// a trusted go 1.26 with the default checksum settings, and the GOENV file
+// setting no GOTOOLCHAIN.
+func Run(t testing.TB) domain.GoRun {
+	t.Helper()
+	run, message, refused := domain.NewGoRun(domain.GoTrusted{Version: "go1.26.0", SumDB: "sum.golang.org", Proxy: "https://proxy.golang.org,direct"}, "auto")
+	if refused {
+		t.Fatalf("the run was refused: %s", message)
+	}
+	return run
 }
 
 // copyFile copies the executable src to the new file dst.

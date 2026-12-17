@@ -53,11 +53,12 @@ type Runner struct {
 }
 
 // New returns a runner; python is the command of the project's interpreter
-// (see toolpath.ProjectPython), nil when none was found. Its runs write
-// their reports under the temporary directory until WithReportBases names
-// better places, and it runs go test once WithGoToolchains is set.
-func New(root string, python []string) *Runner {
-	return &Runner{root: root, python: python, reportBases: []string{os.TempDir()}}
+// (see toolpath.ProjectPython), nil when none was found, and toolchains
+// gives the Go toolchain go test runs from in each module (see
+// goenv.Toolchains). Its runs write their reports under the temporary
+// directory until WithReportBases names better places.
+func New(root string, python []string, toolchains goenv.Pinner) *Runner {
+	return &Runner{root: root, python: python, toolchains: toolchains, reportBases: []string{os.TempDir()}}
 }
 
 // WithReportBases sets where the runs write their coverage profiles and
@@ -70,13 +71,6 @@ func (r *Runner) WithReportBases(bases ...string) *Runner {
 	return r
 }
 
-// WithGoToolchains sets where go test takes each module's Go toolchain
-// from (see goenv.Toolchains); without it, go test does not run.
-func (r *Runner) WithGoToolchains(toolchains goenv.Pinner) *Runner {
-	r.toolchains = toolchains
-	return r
-}
-
 // goTestOutputFlags turn off what would keep go test from running the
 // tests or from printing their results as lines the engine reads: with
 // -json it prints JSON, with -n the commands it would run, with -c it only
@@ -85,7 +79,8 @@ func (r *Runner) WithGoToolchains(toolchains goenv.Pinner) *Runner {
 var goTestOutputFlags = []string{"-json=false", "-n=false", "-c=false", "-list="}
 
 // GoTest runs `go test -cover` for every package of the module in dir,
-// with the go command of the toolchain pinned there, by absolute path,
+// with the go command of the toolchain pinned there for run, by absolute
+// path,
 // with GOTOOLCHAIN=local and its GOROOT added to the engine's environment
 // (see goenv.UserCommand): a go1.X on the user's PATH is never run.
 // -coverpkg=./... counts a line as covered when any test of the module runs
@@ -93,18 +88,18 @@ var goTestOutputFlags = []string{"-json=false", "-n=false", "-c=false", "-list="
 // takes precedence over GOFLAGS, so -mod=readonly keeps it from changing
 // go.mod and goTestOutputFlags hold whatever GOFLAGS says, while the
 // user's other GOFLAGS (build tags, for one) still apply.
-func (r *Runner) GoTest(ctx context.Context, dir string) (port.TestResult, error) {
+func (r *Runner) GoTest(ctx context.Context, dir string, run domain.GoRun) (port.TestResult, error) {
 	return r.inReportDir(func(reports string) (port.TestResult, error) {
-		return r.goTest(ctx, dir, filepath.Join(reports, "cover.out"))
+		return r.goTest(ctx, dir, run, filepath.Join(reports, "cover.out"))
 	})
 }
 
 // goTest runs go test with its coverage profile written to profile.
-func (r *Runner) goTest(ctx context.Context, dir, profile string) (port.TestResult, error) {
+func (r *Runner) goTest(ctx context.Context, dir string, run domain.GoRun, profile string) (port.TestResult, error) {
 	if r.toolchains == nil {
 		return port.TestResult{}, errors.New("go test could not run: no Go toolchain was pinned for it (an engine bug)")
 	}
-	toolchain, err := r.toolchains.Pin(ctx, r.abs(dir))
+	toolchain, err := r.toolchains.Pin(ctx, r.abs(dir), run)
 	if err != nil {
 		return port.TestResult{}, err
 	}

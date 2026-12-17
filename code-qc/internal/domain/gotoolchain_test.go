@@ -33,7 +33,34 @@ func TestGoReleaseOrder(t *testing.T) {
 	}
 }
 
-// The trusted go must be a release, go1.23 or newer (SR-11e).
+// A toolchain name is a release name, optionally followed by a suffix after
+// '-', a space or a tab, as the go command reads it (gover.FromToolchain):
+// only the release counts (CR-1). What is no release at all is none.
+func TestParseGoToolchain(t *testing.T) {
+	for _, tt := range []struct{ name, release string }{
+		{"go1.23.4", "go1.23.4"},
+		{"go1.23.4-bigcorp", "go1.23.4"},
+		{"go1.24.1 X:boringcrypto", "go1.24.1"},
+		{"go1.23.6 (Red Hat 1.23.6-1.el9_6)", "go1.23.6"},
+		{"go1.25rc1\tX:nocoverageredesign", "go1.25rc1"},
+		{"go1.21.0-", "go1.21.0"},
+		{"go1.22-\x1b[31m", "go1.22"},
+	} {
+		r, release, ok := parseGoToolchain(tt.name)
+		want, _ := parseGoRelease(tt.release)
+		if !ok || release != tt.release || r != want {
+			t.Errorf("parseGoToolchain(%q) = %+v, %q, %v; want the release %s", tt.name, r, release, ok, tt.release)
+		}
+	}
+	for _, name := range []string{"", "go1", "go1-bigcorp", "devel go1.27-abc", "devel +abc", " go1.23.4", "-go1.23.4", "go1.23.4/x", `go1.23.4-a\b`, "go1.23.4\n", "gccgo-go1.23", "mygo"} {
+		if _, _, ok := parseGoToolchain(name); ok {
+			t.Errorf("%q parses as a toolchain name", name)
+		}
+	}
+}
+
+// The trusted go must be a release, go1.23 or newer, a suffix aside
+// (SR-11e, CR-1).
 func TestGoTrustedProblem(t *testing.T) {
 	tests := []struct {
 		version string
@@ -46,6 +73,12 @@ func TestGoTrustedProblem(t *testing.T) {
 		{"go1.23beta1", ""},
 		{"go1.22rc1", "is go1.22rc1, older than go1.23"},
 		{"devel go1.27-abc\n", `reports GOVERSION "devel go1.27-abc\n", which is not a Go release name`},
+		{"go1.23.4-bigcorp", ""},
+		{"go1.24.1 X:boringcrypto", ""},
+		{"go1.23.6 (Red Hat 1.23.6-1.el9_6)", ""},
+		{"go1.22.5-bigcorp\x1b[31m", `is "go1.22.5-bigcorp\x1b[31m", older than go1.23`},
+		{"go1", "which is not a Go release name"},
+		{"go1.23/x", "which is not a Go release name"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.version, func(t *testing.T) {
@@ -79,7 +112,12 @@ func TestGoToolchainDowngrade(t *testing.T) {
 		{"go1.22.0+path", "go1.26.10", `which picks go1.22.0, older`},
 		{"go1.26rc1", "go1.26.0", `which picks go1.26rc1, older`},
 		{"mygo", "go1.26.10", "which names a toolchain that is not a Go release"},
-		{"go1.99.0", "devel go1.27-abc", "which picks go1.99.0, older than the go command on PATH (devel go1.27-abc)"},
+		{"go1.99.0", "devel go1.27-abc", `which picks go1.99.0, older than the go command on PATH ("devel go1.27-abc")`},
+		{"go1.26.9", "go1.26.10-bigcorp", `which picks go1.26.9, older than the go command on PATH ("go1.26.10-bigcorp")`},
+		{"go1.26.10-bigcorp", "go1.26.10 X:boringcrypto", ""},
+		{"go1.27.0-bigcorp+auto", "go1.26.10", ""},
+		{"go1.22.0-bigcorp+path", "go1.26.10", `which picks "go1.22.0-bigcorp", older`},
+		{"go1.22.0/x", "go1.26.10", "which names a toolchain that is not a Go release"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.file, func(t *testing.T) {
@@ -152,7 +190,9 @@ func TestGoToolchainProblem(t *testing.T) {
 		{"relative", GoToolchain{Root: "go", Version: "go1.99.0"}, `reports GOROOT "go", which is not an absolute path`},
 		{"a newline", GoToolchain{Root: root + "\n", Version: "go1.99.0"}, `which holds a control character`},
 		{"not clean", GoToolchain{Root: root + string(filepath.Separator), Version: "go1.99.0"}, "which is not a clean path"},
-		{"no release", GoToolchain{Root: root, Version: "go1.99.0 X:boringcrypto"}, `reports GOVERSION "go1.99.0 X:boringcrypto", which is not a Go release name`},
+		{"a release with experiments", GoToolchain{Root: root, Version: "go1.99.0 X:boringcrypto"}, ""},
+		{"a vendor's release", GoToolchain{Root: root, Version: "go1.99.0-bigcorp"}, ""},
+		{"no release", GoToolchain{Root: root, Version: "devel go1.99-abc"}, `reports GOVERSION "devel go1.99-abc", which is not a Go release name`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -181,6 +221,10 @@ func TestGoToolchainUntrusted(t *testing.T) {
 	if message := GoToolchainUntrusted(toolchain, "/repo/svc", errors.New("x")); !strings.Contains(message, "golang.org/dl/go1.X@latest") {
 		t.Errorf("%q does not hold the placeholder", message)
 	}
+	toolchain.Version = "go1.99.0-bigcorp"
+	if message := GoToolchainUntrusted(toolchain, "/repo/svc", errors.New("x")); !strings.Contains(message, "go install golang.org/dl/go1.99.0@latest && go1.99.0 download") {
+		t.Errorf("%q does not install the release of a vendor's toolchain", message)
+	}
 }
 
 // The toolchain a failed switch wanted is read from go's output, whatever
@@ -198,25 +242,6 @@ func TestGoToolchainWanted(t *testing.T) {
 		if got != tt.want || ok != (tt.want != "") {
 			t.Errorf("GoToolchainWanted(%q) = %q, %v; want %q", tt.output, got, ok, tt.want)
 		}
-	}
-}
-
-// No verified toolchain: the message names the version, who asked, the
-// folder, go's output and the three fixes (SR-11f).
-func TestGoToolchainUnavailable(t *testing.T) {
-	output := "go: download go1.99.0: verifying module: " + strings.Repeat("x", 2*maxGoOutputShown) + "\n"
-	message := GoToolchainUnavailable("go1.99.0", `go.mod, at "/repo/svc/go.mod",`, "/repo/svc", output)
-	for _, want := range []string{
-		`Go toolchain go1.99.0, which go.mod, at "/repo/svc/go.mod", asks for, cannot be had verified for "/repo/svc"`,
-		`"go: download go1.99.0: verifying module: xxx`, `xxx"...`,
-		"go online once", "go install golang.org/dl/go1.99.0@latest && go1.99.0 download", `GOSUMDB="sum.golang.org https://<mirror>"`,
-	} {
-		if !strings.Contains(message, want) {
-			t.Errorf("%q does not hold %q", message, want)
-		}
-	}
-	if strings.Count(message, "x") > maxGoOutputShown+10 {
-		t.Errorf("the message shows all of go's output: %d characters", len(message))
 	}
 }
 
@@ -290,14 +315,43 @@ func TestGoModCacheRefused(t *testing.T) {
 	}
 }
 
-// Values are shown quoted, escaped and shortened.
-func TestGoShown(t *testing.T) {
-	if got, want := goShown("a\x1b[31m\u00e9"), `"a\x1b[31m\u00e9"`; got != want {
-		t.Errorf("goShown = %s, want %s", got, want)
+// Untrusted values are shown quoted, escaped to ASCII and shortened to the
+// limit, counted in characters (MR-4); Go messages show at most 200.
+func TestQuoteUntrusted(t *testing.T) {
+	for _, tt := range []struct {
+		value string
+		limit int
+		want  string
+	}{
+		{"a\x1b[31m\u00e9", 10, `"a\x1b[31m\u00e9"`},
+		{"\u00e9\u00e9\u00e9", 2, `"\u00e9\u00e9"...`},
+		{"\u00e9\u00e9", 2, `"\u00e9\u00e9"`},
+		{"say \"hi\"\n", 20, `"say \"hi\"\n"`},
+		{"\u202eabc", 2, `"\u202ea"...`},
+		{"", 0, `""`},
+	} {
+		if got := QuoteUntrusted(tt.value, tt.limit); got != tt.want {
+			t.Errorf("QuoteUntrusted(%q, %d) = %s, want %s", tt.value, tt.limit, got, tt.want)
+		}
 	}
-	if got, want := goShownUpTo("\u00e9\u00e9\u00e9", 2), `"\u00e9\u00e9"...`; got != want {
-		t.Errorf("goShownUpTo = %s, want %s", got, want)
+	if got, want := goShown(strings.Repeat("x", 201)), `"`+strings.Repeat("x", 200)+`"...`; got != want {
+		t.Errorf("goShown cuts at %d characters, want 200", len(got)-5)
 	}
+}
+
+// A pick whose answer cannot be read names the folder, escaped, and says
+// why as it is: what go env printed is already quoted there.
+func TestGoPickUnreadable(t *testing.T) {
+	message := GoPickUnreadable("/repo/\x1bsvc", `go env printed "{}", without all of GOROOT and GOVERSION`)
+	if want := `go env, asked which Go toolchain to run in "/repo/\x1bsvc": go env printed "{}", without all of GOROOT and GOVERSION; so no Go tool ran there`; message != want {
+		t.Fatalf("GoPickUnreadable = %q, want %q", message, want)
+	}
+}
+
+// Where GOMODCACHE was set cannot be told: the refusal says so, with why.
+func TestGoModCacheRefusedFromUnknown(t *testing.T) {
+	message := GoModCacheRefusedFromUnknown("/repo/mod\n", "it lies in /repo", errors.New("go env could not run"))
+	assertHoldsAll(t, message, `the module cache, GOMODCACHE, is "/repo/mod\n", and it lies in /repo, so no Go tool ran; where it was set cannot be told: go env could not run`)
 }
 
 // assertHoldsAll fails the test for each of wants message does not hold.

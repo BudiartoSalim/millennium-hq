@@ -131,8 +131,9 @@ type ShellChecker interface {
 type BuildTools interface {
 	// Gofmt returns the files that are not gofmt-formatted.
 	Gofmt(ctx context.Context, files []string) ([]string, error)
-	// GoVet runs go vet on every package of the module in dir.
-	GoVet(ctx context.Context, dir string) ([]domain.LintIssue, error)
+	// GoVet runs go vet on every package of the module in dir, with the
+	// toolchain picked there for run, whose checks passed.
+	GoVet(ctx context.Context, dir string, run domain.GoRun) ([]domain.LintIssue, error)
 	// TypeCheck runs the project's own tsc --noEmit for the tsconfig in dir.
 	TypeCheck(ctx context.Context, dir string) ([]domain.LintIssue, error)
 	// TSConfig returns the effective tsconfig of dir, extends resolved, as
@@ -172,8 +173,9 @@ type ForeignCoverageSource interface {
 // TestRunner runs test suites with line coverage. Directories are
 // repository-relative. An error means the suite could not run at all.
 type TestRunner interface {
-	// GoTest runs go test with a coverage profile for the module in dir.
-	GoTest(ctx context.Context, dir string) (TestResult, error)
+	// GoTest runs go test with a coverage profile for the module in dir,
+	// with the toolchain picked there for run, whose checks passed.
+	GoTest(ctx context.Context, dir string, run domain.GoRun) (TestResult, error)
 	// PythonTest runs unittest discovery for the project in dir.
 	PythonTest(ctx context.Context, dir string) (TestResult, error)
 	// Command runs a component's own test recipe from dir and reads its
@@ -223,15 +225,28 @@ type IntegrityTools interface {
 }
 
 // GoEnvironment says what GOFLAGS the go command would run with, where it
-// keeps its caches and whether it can write there. It reads and probes
-// only; it never sets a Go variable.
+// keeps its caches and whether it can write there, and what the trusted go
+// is. It reads and probes only; it never sets a Go variable.
 type GoEnvironment interface {
-	// GoSettings is GOCACHE, GOMODCACHE and GOPATH as `go env` reports them,
-	// run with every Go variable as the user set it, and GOFLAGS in each
-	// place it is set: the environment, and the GOENV file, which a set
-	// environment hides from go env. With an error, the GOFLAGS read before
-	// it are still set: the environment's is known without go env.
+	// GoSettings is GOCACHE, GOMODCACHE, GOPATH, GOVERSION, GOSUMDB and
+	// GOPROXY as `go env` reports them, run with GOTOOLCHAIN=local and every
+	// other Go variable as the user set it, and GOFLAGS in each place it is
+	// set: the environment, and the GOENV file, which a set environment
+	// hides from go env. With an error, the GOFLAGS read before it are still
+	// set: the environment's is known without go env.
 	GoSettings(ctx context.Context) (domain.GoSettings, error)
+	// GoEnvFileToolchain is GOTOOLCHAIN as the GOENV file sets it, or as
+	// $GOROOT/go.env does where the file sets none, read without switching
+	// to the toolchain it names: trusted is the trusted go's GOVERSION,
+	// which must be a release (domain.GoTrustedProblem).
+	GoEnvFileToolchain(ctx context.Context, trusted string) (string, error)
+	// GoModCacheOrigin is where GOMODCACHE was set: in the environment or
+	// the GOENV file, directly or through GOPATH, or nowhere.
+	GoModCacheOrigin(ctx context.Context) (domain.GoModCacheOrigin, error)
+	// CheckOutsideAgentFolders is nil when path, absolute, lies in no
+	// folder agents can write and no link on the way to it leads through
+	// one; otherwise it says which, or why that cannot be told.
+	CheckOutsideAgentFolders(path string) error
 	// GoEnvFile is each of names as the GOENV file (`go env -w`) sets it and
 	// as its default, in the order of names, read without starting any
 	// program but the go command, and with each name unset in the

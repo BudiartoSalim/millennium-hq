@@ -44,6 +44,7 @@ func (*Build) Rules() []port.Rule {
 		goCacheRule,
 		goFlagsRule,
 		goEnvFileRule,
+		goToolchainRule,
 	}
 }
 
@@ -136,12 +137,13 @@ func (g *Build) goModules(ctx context.Context, modules map[string][]string) []do
 	if len(modules) == 0 {
 		return nil
 	}
-	if problem, ok := g.goPreflight.check(ctx); ok {
-		return []domain.Finding{problem}
+	run, problem := g.goPreflight.check(ctx)
+	if problem != nil {
+		return []domain.Finding{*problem}
 	}
 	var findings []domain.Finding
 	for _, module := range sortedKeys(modules) {
-		findings = append(findings, g.goModule(ctx, module, modules[module])...)
+		findings = append(findings, g.goModule(ctx, module, modules[module], run)...)
 	}
 	return findings
 }
@@ -149,8 +151,8 @@ func (g *Build) goModules(ctx context.Context, modules map[string][]string) []do
 // goModule runs gofmt on a module's changed files and go vet on the
 // module. A finding of either that names a Go cache as unwritable says how
 // to fix it.
-func (g *Build) goModule(ctx context.Context, module string, files []string) []domain.Finding {
-	findings := g.goTools(ctx, module, files)
+func (g *Build) goModule(ctx context.Context, module string, files []string, run domain.GoRun) []domain.Finding {
+	findings := g.goTools(ctx, module, files, run)
 	for i := range findings {
 		findings[i].Message = g.goPreflight.withHint(findings[i].Message)
 	}
@@ -158,7 +160,7 @@ func (g *Build) goModule(ctx context.Context, module string, files []string) []d
 }
 
 // goTools runs gofmt and go vet on a module.
-func (g *Build) goTools(ctx context.Context, module string, files []string) []domain.Finding {
+func (g *Build) goTools(ctx context.Context, module string, files []string, run domain.GoRun) []domain.Finding {
 	var findings []domain.Finding
 	unformatted, err := g.tools.Gofmt(ctx, files)
 	if err != nil {
@@ -168,7 +170,7 @@ func (g *Build) goTools(ctx context.Context, module string, files []string) []do
 		findings = append(findings, domain.Finding{Rule: "gofmt", File: file, Message: "not gofmt-formatted; run gofmt -w " + file})
 	}
 	return append(findings, g.toolIssues("go vet", "vet", func() ([]domain.LintIssue, error) {
-		return g.tools.GoVet(ctx, module)
+		return g.tools.GoVet(ctx, module, run)
 	})...)
 }
 

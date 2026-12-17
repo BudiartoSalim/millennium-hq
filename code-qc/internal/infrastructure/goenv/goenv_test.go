@@ -149,15 +149,16 @@ func TestProbeWritableRefusesWhatCannotBeACache(t *testing.T) {
 // prints as go env's output: one of fakeOutputs.
 const fakeGoEnv = "MILLENNIUM_TEST_FAKE_GO_ENV_OUTPUT"
 
+// settingsHead is what GoSettings asks go env for, but the value of
+// GOFLAGS, which comes last.
+const settingsHead = `{"GOCACHE": "/c", "GOMODCACHE": "/m", "GOPATH": "/p", "GOVERSION": "go1.26.0", "GOSUMDB": "off", "GOPROXY": "direct", "GOFLAGS": "`
+
 // fakeOutputs are the go env outputs the fake plays.
 var fakeOutputs = map[string]string{
 	// A JSON object larger than the bound, holding every name asked for.
-	"huge": `{"GOCACHE": "/c", "GOMODCACHE": "/m", "GOPATH": "/p", "GOFLAGS": "` + strings.Repeat("-a ", maxOutput) + `"}`,
+	"huge": settingsHead + strings.Repeat("-a ", maxOutput) + `"}`,
 	// Every name, at exactly the bound.
-	"at-the-limit": func() string {
-		head := `{"GOCACHE": "/c", "GOMODCACHE": "/m", "GOPATH": "/p", "GOFLAGS": "`
-		return head + strings.Repeat("a", maxOutput-len(head)-2) + `"}`
-	}(),
+	"at-the-limit": settingsHead + strings.Repeat("a", maxOutput-len(settingsHead)-2) + `"}`,
 }
 
 // TestMain lets the test binary stand in for the go command (see fakego).
@@ -200,8 +201,12 @@ func TestReadRefusesOutputPastTheLimit(t *testing.T) {
 		t.Fatalf("GoSettings = %+v, %v; want the output limit", settings, err)
 	}
 	t.Setenv(fakeGoEnv, "at-the-limit")
-	if settings, err := New(t.TempDir(), toolpathtest.Trusted()).GoSettings(t.Context()); err != nil || settings.Caches.Build != "/c" || len(settings.Flags.File) != maxOutput-len(`{"GOCACHE": "/c", "GOMODCACHE": "/m", "GOPATH": "/p", "GOFLAGS": "`)-2 {
+	settings, err := New(t.TempDir(), toolpathtest.Trusted()).GoSettings(t.Context())
+	if err != nil || settings.Caches.Build != "/c" || len(settings.Flags.File) != maxOutput-len(settingsHead)-2 {
 		t.Fatalf("GoSettings = %.80v, %v; want the output at the limit read", settings, err)
+	}
+	if want := (domain.GoTrusted{Version: "go1.26.0", SumDB: "off", Proxy: "direct"}); settings.Trusted != want {
+		t.Fatalf("GoSettings reported the trusted go %+v, want %+v", settings.Trusted, want)
 	}
 }
 

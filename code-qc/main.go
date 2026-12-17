@@ -161,7 +161,7 @@ func gates(repo *gitrepo.Repository, analyzers map[domain.Language]port.Analyzer
 	trusted := repo.Tools()
 	goEnv := goenv.New(repo.Root(), trusted)
 	toolchains := goenv.NewToolchains(goEnv)
-	tools := buildtools.New(repo.Root(), trusted, compilers).WithGoToolchains(toolchains)
+	tools := buildtools.New(repo.Root(), trusted, compilers, toolchains)
 	goPreflight := gate.NewGoPreflight(goEnv)
 	return []port.Gate{
 		gate.NewToolchain(trusted),
@@ -169,7 +169,7 @@ func gates(repo *gitrepo.Repository, analyzers map[domain.Language]port.Analyzer
 		gate.NewShell(repo, shelltools.New(repo.Root(), trusted)),
 		gate.NewHygiene(analyzers, repo),
 		gate.NewBuild(tools, repo, goPreflight),
-		gate.NewTests(analyzers, repo, testrunner.New(repo.Root(), toolpath.ProjectPython()).WithReportBases(reportBases...).WithGoToolchains(toolchains), repo, goanalyzer.NewSources(repo.Root()), goPreflight),
+		gate.NewTests(analyzers, repo, testrunner.New(repo.Root(), toolpath.ProjectPython(), toolchains).WithReportBases(reportBases...), repo, goanalyzer.NewSources(repo.Root()), goPreflight),
 		gate.NewDeps(repo, manifests.Reader{}, approved, registry.New(registry.Public()), tools, time.Now),
 	}
 }

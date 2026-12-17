@@ -22,8 +22,10 @@ func (f *fakeRunner) result(call string) (port.TestResult, error) {
 	return f.results[call], f.err
 }
 
-func (f *fakeRunner) GoTest(_ context.Context, dir string) (port.TestResult, error) {
-	return f.result("go " + dir)
+// GoTest records "go dir", with " unchecked" after it when run is not a
+// run whose checks passed, which no go test may get.
+func (f *fakeRunner) GoTest(_ context.Context, dir string, run domain.GoRun) (port.TestResult, error) {
+	return f.result("go " + dir + unchecked(run))
 }
 
 func (f *fakeRunner) PythonTest(_ context.Context, dir string) (port.TestResult, error) {
