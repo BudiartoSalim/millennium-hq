@@ -283,6 +283,10 @@ func TestARefusalSaysWhyTheFolderCounts(t *testing.T) {
 	tools.RefuseFolders(toolpath.Folder{Path: recorded, Origin: "the record r names it"}, toolpath.Folder{Path: alias, Origin: "the record s names it"})
 	_, err := tools.Find(tool)
 	assertExplained(t, err, inRecorded, recorded+" counts because the record r names it")
+	var writable *toolpath.WritableError
+	if !errors.As(err, &writable) || writable.Folder != recorded || writable.Origin != "the record r names it" {
+		t.Errorf("err = %#v; want a WritableError naming %s and why it counts", err, recorded)
+	}
 	_, err = tools.Find(tool + "-2")
 	assertExplained(t, err, inPlain)
 	if strings.Contains(err.Error(), "counts because") {

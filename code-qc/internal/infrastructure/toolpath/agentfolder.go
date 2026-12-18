@@ -34,16 +34,24 @@ type Folder struct {
 // one is ignored.
 var errNotAbsolute = errors.New("its PATH entry is not an absolute path, so it names a different folder in each directory a program runs in")
 
-// writableError is the reason a path is not used that leads into folder,
-// which counts for the reason origin gives, if any (see Folder).
-type writableError struct{ folder, origin string }
+// WritableError is the reason Check refuses a path that leads into, or
+// through, Folder, a folder agents can write, which counts for the reason
+// Origin gives, "" when that is plain (see Folder). Its text speaks of a
+// program; a caller that checks a folder words its own from Folder and
+// Because.
+type WritableError struct{ Folder, Origin string }
 
-func (e *writableError) Error() string {
-	msg := fmt.Sprintf("its path leads through %s, where agents can write, so it may not be the program it claims to be", e.folder)
-	if e.origin != "" {
-		msg += "; " + e.folder + " counts because " + e.origin
+func (e *WritableError) Error() string {
+	return fmt.Sprintf("its path leads through %s, where agents can write, so it may not be the program it claims to be", e.Folder) + e.Because()
+}
+
+// Because says why Folder counts, worded to end a sentence about the path:
+// "; <Folder> counts because <Origin>", or "" when Origin is.
+func (e *WritableError) Because() string {
+	if e.Origin == "" {
+		return ""
 	}
-	return msg
+	return "; " + e.Folder + " counts because " + e.Origin
 }
 
 // IgnoredError is the error of a trusted tool that PATH offers only where
@@ -105,11 +113,11 @@ func (t *Tools) RefuseFolders(agentFolders ...Folder) {
 
 // identities are what os.Stat tells of each of folders, nil for one it
 // cannot: the Info given, or looked up several at a time (see
-// eachInParallel), since a hook refuses every worktree, and on a Windows
+// EachInParallel), since a hook refuses every worktree, and on a Windows
 // drive under WSL each look takes milliseconds.
 func identities(folders []Folder) []fs.FileInfo {
 	infos := make([]fs.FileInfo, len(folders))
-	eachInParallel(len(folders), func(i int) {
+	EachInParallel(len(folders), func(i int) {
 		if folders[i].Info != nil {
 			infos[i] = folders[i].Info
 		} else if info, err := os.Stat(folders[i].Path); err == nil {
@@ -190,7 +198,7 @@ func (t *Tools) checkEntry(entry, path string) error {
 // can write.
 func (t *Tools) enter(_ string, info fs.FileInfo) error {
 	if folder := t.refusedFolder(info); folder != nil {
-		return &writableError{folder: folder.path, origin: folder.origin}
+		return &WritableError{Folder: folder.path, Origin: folder.origin}
 	}
 	return nil
 }

@@ -45,12 +45,20 @@ when it is one, as git itself checks: the main checkout when its `.git` is
 the repository's git directory, and a linked worktree when its `.git` file,
 followed if it is a link, names that record, by an absolute path or one
 relative to the worktree. A record naming `/usr/bin`, or a folder whose
-`.git` is missing, is a directory or names another record, adds nothing.
+`.git` is missing, is a directory or names another record, adds nothing;
+so does a record, `commondir` or `.git` file whose path goes through a
+path that leads somewhere else for each process (`/proc/self`,
+`/proc/<pid>`, `/dev/fd`), such as `/proc/self/root/usr/bin`.
 A worktree inside a folder that counts already, such as
 `.claude/worktrees/<name>` in the main checkout, counts without that look,
 unless a link lies on the way. A `.git` that cannot be read (no permission,
 a named pipe, which is never waited on, a device, a file too large or
-holding a NUL byte, or no `gitdir:` line) keeps its folder counted. When a
+holding a NUL byte, or no `gitdir:` line) keeps its folder counted. Every
+file and folder read there is opened without following a link in its
+last name and without waiting on a named pipe: a records directory
+(`.git/worktrees`) that is a link, a named pipe or a file, even one
+swapped in while it is read, blocks every write at once, with a message
+naming it, rather than holding the hook. When a
 tool is refused because of a folder that only a record names, the message
 names the record and the fix: `git worktree remove --force <path>` for a
 worktree you no longer need, or delete the record and run
@@ -700,6 +708,17 @@ it, because the protected paths are unknown; reads stay allowed.
   started in the root of a file system protects only the repository around
   its working directory and that repository's worktrees. See
   [The programs the engine runs](checks.md#the-programs-the-engine-runs).
+- **A linked worktree agents can write may be made to stop counting.** A
+  linked worktree counts only while its `.git` names its record (see
+  [What the hooks run](#what-the-hooks-run)), so an agent that can write a
+  linked worktree outside every folder that counts already (the main
+  checkout, the folder the session started in, the repository around its
+  working directory) can delete or repoint that `.git`, and from then on
+  a tool in that worktree is trusted. In Claude Code's sandbox agents
+  write only those folders and the session's temporary directory, so this
+  needs a folder added with `--add-dir`, or pi, which has no sandbox.
+  Worktrees under the main checkout, as Claude Code's
+  `.claude/worktrees/<name>` are, count without that look.
 - **The full tier runs the project's code.** Test suites, mypy's plugins
   and `npm` run with your rights and your `PATH`, as when you run the tests
   yourself. No hook runs them: the Stop hooks run the fast tier.

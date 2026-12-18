@@ -61,7 +61,7 @@ func TestReadOpenedRefusesAnotherFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := openNoFollow(other)
+	f, err := openNoFollow(other, regularFile)
 	if err != nil {
 		t.Fatal(err)
 	}

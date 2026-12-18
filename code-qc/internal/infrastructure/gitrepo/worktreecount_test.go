@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -116,7 +117,7 @@ func TestAWorktreeThatPointsBackCounts(t *testing.T) {
 			tt.gitfile(t)
 			assertCounts(t, main, w, true)
 			err := open(t, main).Tools().Check(filepath.Join(w, "bin"))
-			assertSays(t, err, w+", where agents can write", "the worktree record "+record, "git worktree prune")
+			assertSays(t, err, w+", where agents can write", "the worktree record "+strconv.QuoteToASCII(record), "git worktree remove --force "+strconv.QuoteToASCII(w), "git worktree prune")
 		})
 	}
 }
@@ -256,32 +257,88 @@ func TestTheMainCheckoutACommondirNames(t *testing.T) {
 	}
 }
 
-// What a gitfile names is read as git reads it, the path's syntax that of
-// the OS: on Windows a path rooted without a drive, or with a drive and no
-// root, cannot be told, and counts (SR-17).
-func TestNamesRecord(t *testing.T) {
-	record := resolvedTempDir(t)
-	root := filepath.Dir(record)
+// A gitfile is read as git reads it: `gitdir: ` and a path, its line end
+// removed, absolute or relative in the OS's syntax. A file without
+// `gitdir: `, an empty path, a NUL byte, and on Windows a path rooted
+// without a drive or with a drive and no root, name a path that cannot be
+// told (SR-17, MR-8).
+func TestReadGitfile(t *testing.T) {
+	dir := resolvedTempDir(t)
 	tests := []struct {
 		name, content string
 		syntax        pathSyntax
-		want          bool
+		want          string
+		kind          pathKind
 	}{
-		{"absolute", "gitdir: " + record, hostSyntax, true},
-		{"relative", "gitdir: " + filepath.Base(record) + "\n", hostSyntax, true},
-		{"another folder", "gitdir: " + root, hostSyntax, false},
-		{"no prefix", record, hostSyntax, true},
-		{"rooted without a drive on Windows", "gitdir: /mnt/d/x", windowsSyntax, true},
-		{"a drive without a root on Windows", "gitdir: D:x", windowsSyntax, true},
+		{"absolute", "gitdir: /r/w\n", unixSyntax, "/r/w", pathAbsolute},
+		{"CRLF", "gitdir: /r/w\r\n", unixSyntax, "/r/w", pathAbsolute},
+		{"a trailing space stays", "gitdir: /r/w \n", unixSyntax, "/r/w ", pathAbsolute},
+		{"relative", "gitdir: ../r/w\n", unixSyntax, "../r/w", pathRelative},
+		{"no gitdir", "/r/w\n", unixSyntax, "", pathUnknown},
+		{"an empty path", "gitdir: \r\n", unixSyntax, "", pathUnknown},
+		{"a NUL byte", "gitdir: /r/\x00w\n", unixSyntax, "", pathUnknown},
+		{"Windows, absolute", "gitdir: D:/r/w\n", windowsSyntax, "D:/r/w", pathAbsolute},
+		{"Windows, relative", "gitdir: ../w", windowsSyntax, "../w", pathRelative},
+		{"Windows, rooted without a drive", "gitdir: /mnt/d/r/w\n", windowsSyntax, "", pathUnknown},
+		{"Windows, a drive without a root", "gitdir: D:r/w", windowsSyntax, "", pathUnknown},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := namesRecord(newOSFiles(), record, root, tt.content, tt.syntax); got != tt.want {
-				t.Fatalf("namesRecord(%q) = %v, want %v", tt.content, got, tt.want)
+			p := filepath.Join(dir, "gitfile")
+			writeFile(t, p, tt.content)
+			got, kind, err := readGitfile(p, tt.syntax)
+			if err != nil || got != filepath.FromSlash(tt.want) || kind != tt.kind {
+				t.Fatalf("readGitfile(%q) = %q, %v, %v; want %q, %v", tt.content, got, kind, err, tt.want, tt.kind)
 			}
 		})
 	}
-	if !namesRecord(newOSFiles(), filepath.Join(root, "missing"), root, "gitdir: "+record, hostSyntax) {
-		t.Error("a record that cannot be looked at: it does not count")
+	if _, _, err := readGitfile(filepath.Join(dir, "missing"), hostSyntax); !absent(err) {
+		t.Errorf("a missing gitfile: %v, want an error that says nothing is there", err)
+	}
+	if _, _, err := readGitfile(dir, hostSyntax); err == nil || absent(err) {
+		t.Errorf("a directory for a gitfile: %v, want it refused", err)
+	}
+}
+
+// A path a gitfile names leads to its record when the walk, or else the
+// OS, follows it there; one that leads elsewhere or nowhere does not, and
+// one whose record cannot be looked at may (SR-17).
+func TestNamesRecord(t *testing.T) {
+	type namesCase struct {
+		name, named, record string
+		want                bool
+	}
+	record := resolvedTempDir(t)
+	tests := []namesCase{
+		{"the record", record, record, true},
+		{"another folder", filepath.Dir(record), record, false},
+		{"a missing path", record + "x", record, false},
+		{"a record that cannot be looked at", record, filepath.Join(record, "missing"), true},
+	}
+	if link := filepath.Join(resolvedTempDir(t), "link"); os.Symlink(record, link) == nil { // Windows may not allow links
+		tests = append(tests, namesCase{"a link to it", link, record, true},
+			namesCase{"through a link and back", link + string(filepath.Separator) + ".." + string(filepath.Separator) + filepath.Base(record), record, true})
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := namesRecord(newOSFiles(), tt.named, tt.record); got != tt.want {
+				t.Fatalf("namesRecord(%s, %s) = %v, want %v", tt.named, tt.record, got, tt.want)
+			}
+		})
+	}
+}
+
+// A record and the worktree it names come from files agents can write: the
+// reason a folder counts shows them quoted, escaped and cut short (MR-6).
+func TestRecordOriginQuotesItsPaths(t *testing.T) {
+	long := "/w/" + strings.Repeat("x", maxPathShown)
+	origin := recordOrigin("/r/records/a\x1b[31m\n", long)
+	for _, want := range []string{`the worktree record "/r/records/a\x1b[31m\n" names it`, "--force " + strconv.QuoteToASCII(long[:maxPathShown]) + "..."} {
+		if !strings.Contains(origin, want) {
+			t.Errorf("recordOrigin = %s; want it to say %s", origin, want)
+		}
+	}
+	if strings.ContainsAny(origin, "\x1b\n") {
+		t.Errorf("recordOrigin = %q; want no control character in it", origin)
 	}
 }

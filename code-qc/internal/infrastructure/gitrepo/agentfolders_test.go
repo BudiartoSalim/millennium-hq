@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"millennium-code-qc/internal/infrastructure/toolpath"
 )
 
 // elsewhere is a directory in no repository, resolved, with the engine's
@@ -209,7 +211,7 @@ func TestTrailNamesEachDirectoryOnTheWay(t *testing.T) {
 func TestTrailFromSeveralGoroutines(t *testing.T) {
 	root := resolvedTempDir(t)
 	var paths []string
-	for i := range 3 * maxInFlight {
+	for i := range 3 * toolpath.MaxInFlight {
 		dir := filepath.Join(root, fmt.Sprintf("d%d", i%4), fmt.Sprintf("e%d", i))
 		mkdir(t, dir)
 		paths = append(paths, dir)
@@ -225,7 +227,7 @@ func TestTrailFromSeveralGoroutines(t *testing.T) {
 	}
 	shared := NewResolver()
 	got := make([][]string, len(paths))
-	eachInParallel(len(paths), func(i int) { got[i] = trail(shared, paths[i]) })
+	toolpath.EachInParallel(len(paths), func(i int) { got[i] = trail(shared, paths[i]) })
 	for i, p := range paths {
 		if want := trail(NewResolver(), p); !slices.Equal(got[i], want) {
 			t.Errorf("Trail(%s) at once with others named %q; alone %q", p, got[i], want)
@@ -242,7 +244,7 @@ func TestOpenRefusesEveryWorktreeOfMany(t *testing.T) {
 	main, common, linked, _ := worktreeRepoIn(t, dotGit)
 	far := resolvedTempDir(t)
 	worktrees := []string{linked}
-	for i := range 2*maxInFlight + 3 {
+	for i := range 2*toolpath.MaxInFlight + 3 {
 		w := filepath.Join(main, ".claude", "worktrees", fmt.Sprintf("w%d", i))
 		if i%2 == 1 {
 			w = filepath.Join(far, fmt.Sprintf("w%d", i))

@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"millennium-code-qc/internal/infrastructure/strictfile"
 	"millennium-code-qc/internal/infrastructure/toolpath"
@@ -168,18 +167,23 @@ func commonDirOf(files *osFiles, folder string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	content, err := strictfile.ReadRegular(filepath.Join(gitDir, "commondir"), maxGitdirSize)
+	commondir := filepath.Join(gitDir, "commondir")
+	content, err := strictfile.ReadRegular(commondir, maxGitdirSize)
 	if errors.Is(err, fs.ErrNotExist) {
 		return gitDir, nil
 	}
 	if err != nil {
 		return "", err
 	}
-	return pathIn(files, gitDir, string(content))
+	target, kind := heldPath(string(content), hostSyntax)
+	return pathIn(files, gitDir, commondir, target, kind)
 }
 
 // gitDirOf is the git directory of the working tree at folder: its `.git`
-// directory, or the one its `.git` file names.
+// directory, or the one its `.git` file names. A gitfile that names no
+// path that can be told (see readGitfile) is an error, as git's is: the
+// repository adds no worktree then, and once git answers, its own root and
+// main checkout are added (see Open).
 func gitDirOf(files *osFiles, folder string) (string, error) {
 	dotGit, err := resolvePath(files, filepath.Join(folder, ".git"))
 	if err != nil {
@@ -192,23 +196,22 @@ func gitDirOf(files *osFiles, folder string) (string, error) {
 	if kind == entryDir {
 		return dotGit, nil
 	}
-	content, err := strictfile.ReadRegular(dotGit, maxGitdirSize)
+	target, held, err := readGitfile(dotGit, hostSyntax)
 	if err != nil {
 		return "", err
 	}
-	target, ok := strings.CutPrefix(string(content), "gitdir: ")
-	if !ok {
-		return "", fmt.Errorf("%s names no git directory", dotGit)
-	}
-	return pathIn(files, folder, target)
+	return pathIn(files, folder, dotGit, target, held)
 }
 
-// pathIn is the path one of git's files holds, without its line end and
-// with its links followed: an absolute one, or one relative to dir.
-func pathIn(files *osFiles, dir, content string) (string, error) {
-	p := filepath.FromSlash(strings.TrimRight(content, "\r\n"))
-	if filepath.IsAbs(p) {
-		return resolvePath(files, p)
+// pathIn is target, the path the file at file holds, with its links
+// followed: an absolute one, or one relative to dir. One that cannot be
+// told is an error.
+func pathIn(files *osFiles, dir, file, target string, kind pathKind) (string, error) {
+	switch kind {
+	case pathAbsolute:
+		return resolvePath(files, target)
+	case pathRelative:
+		return resolveFromRecord(files, dir, target)
 	}
-	return resolveFromRecord(files, dir, p)
+	return "", fmt.Errorf("%s names no path the engine can tell: it is empty, holds a NUL byte, is a `.git` file without `gitdir: `, or is neither absolute nor plainly relative here (written by git on another OS?)", file)
 }
