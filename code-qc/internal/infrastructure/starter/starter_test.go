@@ -127,8 +127,9 @@ func TestKillAllStopsEveryProgramAndStartsNoMore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if killed := KillAll(); killed != 2 {
-		t.Fatalf("KillAll killed %d programs, want 2", killed)
+	killed := KillAll()
+	if len(killed) != 2 || killed[0].Program != filepath.Base(os.Args[0]) || killed[0].Deadline != Cap {
+		t.Fatalf("KillAll killed %+v, want both programs, each with its deadline", killed)
 	}
 	for _, cmd := range []*Cmd{first, second} {
 		if err := cmd.Wait(); !errors.Is(err, ErrStopped) || !errors.As(err, new(*StoppedError)) {
@@ -139,8 +140,8 @@ func TestKillAllStopsEveryProgramAndStartsNoMore(t *testing.T) {
 	if err := late.Start(); !errors.Is(err, ErrStopped) || late.Process != nil {
 		t.Fatalf("Start after KillAll = %v, want refused", err)
 	}
-	if killed := KillAll(); killed != 0 {
-		t.Fatalf("KillAll again killed %d programs, want 0", killed)
+	if killed := KillAll(); len(killed) != 0 {
+		t.Fatalf("KillAll again killed %+v, want nothing", killed)
 	}
 }
 

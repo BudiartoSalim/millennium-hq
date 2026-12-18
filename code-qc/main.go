@@ -48,20 +48,22 @@ var version = "dev"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := newApp(os.Stdin, os.Stdout, os.Stderr).Run(ctx, os.Args[1:])
+	code := newApp(os.Stdin, os.Stdout, os.Stderr, os.Exit).Run(ctx, os.Args[1:])
 	stop()
 	// No program outlives the engine, after SIGINT or SIGTERM too (SR-22c).
-	starter.KillAll()
+	_ = starter.KillAll() // what it killed is no longer anyone's answer
 	os.Exit(code)
 }
 
 // newApp builds the application: the commands over the dependencies of the
-// repository each runs in, and the Stop counter, which needs none, so a
-// Stop is counted before the repository is opened (SR-22f).
-func newApp(stdin io.Reader, stdout, stderr io.Writer) *cli.App {
+// repository each runs in, the Stop counter, which needs none, so a Stop
+// is counted before the repository is opened (SR-22f), and the hooks'
+// watchdog, which kills every program the starter started and ends the
+// engine with exit (SR-22a).
+func newApp(stdin io.Reader, stdout, stderr io.Writer, exit func(code int)) *cli.App {
 	private := statestore.PrivateLocations()
 	attempts := usecase.NewStopAttempts(statestore.New(private.State, private.Place))
-	return cli.New(version, stdin, stdout, stderr, buildDeps).WithStopAttempts(attempts)
+	return cli.New(version, stdin, stdout, stderr, buildDeps).WithStopAttempts(attempts).WithWatchdog(starter.KillAll, exit)
 }
 
 // buildDeps builds the dependencies of the repository dir is about and,

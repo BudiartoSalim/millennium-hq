@@ -27,6 +27,7 @@ import (
 
 	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/boundedio"
+	"millennium-code-qc/internal/infrastructure/starter"
 	"millennium-code-qc/internal/infrastructure/toolpath"
 )
 
@@ -124,7 +125,7 @@ func openAnchored(ctx context.Context, dir string, anchored anchoring) (*Reposit
 	if anchored == anchorProject {
 		at, ran = folders.target(dir)
 	}
-	repo, err := locateRepository(ctx, gitCall{tools: tools, dir: ran}, at)
+	repo, err := locateRepository(ctx, gitCall{tools: tools, dir: ran, reads: at.reads()}, at)
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +328,8 @@ func (r *Repository) diffWorkingTree(ctx context.Context, args ...string) ([]byt
 // pinned is how every git call after Open runs: in root, naming the
 // locations Open pinned.
 func (r *Repository) pinned() gitCall {
-	return gitCall{tools: r.tools, dir: r.root, env: []string{"GIT_DIR=" + r.gitDir, "GIT_COMMON_DIR=" + r.commonDir, "GIT_WORK_TREE=" + r.root}}
+	return gitCall{tools: r.tools, dir: r.root, env: []string{"GIT_DIR=" + r.gitDir, "GIT_COMMON_DIR=" + r.commonDir, "GIT_WORK_TREE=" + r.root},
+		reads: gitReads{root: r.root, gitDir: r.gitDir, commonDir: r.commonDir}}
 }
 
 // neutralised lists the config's filter drivers and gives each empty
@@ -348,11 +350,12 @@ func (r *Repository) neutralised(ctx context.Context) ([]string, error) {
 }
 
 // gitCall runs the git of tools in dir, with env added to the environment
-// of a trusted tool.
+// of a trusted tool, reading the repository reads names.
 type gitCall struct {
 	tools *toolpath.Tools
 	dir   string
 	env   []string
+	reads gitReads
 }
 
 // Limits of what one git command may print. The repository decides how
@@ -395,9 +398,23 @@ func (c gitCall) output(ctx context.Context, limit int, args ...string) ([]byte,
 		return nil, fmt.Errorf("git %s %w, more than any real repository makes it print, so none of it is read", strings.Join(args, " "), overflow)
 	}
 	if err != nil {
-		return nil, &gitError{args: args, stderr: strings.TrimSpace(stderr.String()), err: err}
+		return nil, failedGit(args, stderr.String(), err)
 	}
 	return out, nil
+}
+
+// failedGit is the error of a git call that ended with err. What git wrote
+// on stderr is kept only when git exited by itself: the starter decides
+// first whether it reached its deadline, was stopped or was ended by a
+// signal, and such a git gave no answer, so nothing it printed before may
+// read as one, "not a git repository" included (SR-22b).
+func failedGit(args []string, stderr string, err error) *gitError {
+	failed := &gitError{args: args, err: err}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		failed.stderr = strings.TrimSpace(stderr)
+	}
+	return failed
 }
 
 // command is the git command line every call shares. safe.bareRepository
@@ -423,12 +440,13 @@ func (c gitCall) output(ctx context.Context, limit int, args ...string) ([]byte,
 // 2.45, stops the fetch before it starts; below, the allowlist and the
 // alias override are the only barrier. The environment's last value of a
 // variable wins, so env overrides what the engine inherited.
-func (c gitCall) command(ctx context.Context, args []string) (*exec.Cmd, error) {
-	cmd, err := c.tools.Command(ctx, "", "git", append(append(slices.Clone(protectingOptions), "-C", c.dir), args...)...)
+func (c gitCall) command(ctx context.Context, args []string) (*starter.Cmd, error) {
+	cmd, err := c.tools.Program(ctx, "", "git", append(append(slices.Clone(protectingOptions), "-C", c.dir), args...)...)
 	if err != nil {
 		return nil, err
 	}
 	cmd.Env = append(append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_ALLOW_PROTOCOL=%", "GIT_NO_LAZY_FETCH=1"), c.env...)
+	cmd.Inputs = c.reads.inputs(c.dir, args)
 	return cmd, nil
 }
 

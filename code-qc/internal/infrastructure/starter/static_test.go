@@ -27,10 +27,7 @@ var engineRoot = filepath.Join("..", "..", "..")
 // allowed are the files, relative to engineRoot, that may still use
 // starters, and why. Each must still use one, so the entry goes when its
 // reason does.
-var allowed = map[string]string{
-	"internal/infrastructure/gitrepo/repository.go": "F9 moves gitCall to the starter",
-	"internal/infrastructure/toolpath/tools.go":     "Tools.Command makes gitCall's command; F9 moves gitCall to the starter",
-}
+var allowed = map[string]string{}
 
 // Every program the engine starts goes through the starter: no file of the
 // engine but the starter's own, its tests aside, uses exec.Command,

@@ -179,11 +179,15 @@ func (c *Cmd) ended(err error) error {
 // stopped is the error of a run the engine stopped for cause.
 func (c *Cmd) stopped(cause error) error {
 	if errors.Is(cause, errLimit) || errors.Is(cause, context.DeadlineExceeded) {
-		return &TimeoutError{ProgramTimeout: domain.ProgramTimeout{
-			Program: c.name(), Args: c.Args[1:], Deadline: c.deadline, Special: SpecialFiles(c.Inputs.Root, c.read()),
-		}}
+		return &TimeoutError{ProgramTimeout: c.described()}
 	}
 	return &StoppedError{Program: c.name(), Cause: cause}
+}
+
+// described is the program as a timeout's message names it: with its
+// arguments, its deadline and the special files where it reads.
+func (c *Cmd) described() domain.ProgramTimeout {
+	return domain.ProgramTimeout{Program: c.name(), Args: c.Args[1:], Deadline: c.deadline, Special: SpecialFiles(Inputs{Root: c.Inputs.Root, Paths: c.read(), Trees: c.Inputs.Trees})}
 }
 
 // deadlineFrom is how long the program started at now may run: its Limit,

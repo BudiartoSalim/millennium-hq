@@ -245,6 +245,7 @@ func TrustedCommand(ctx context.Context, tools *toolpath.Tools, dir string, tool
 	}
 	runExactly(cmd, toolchain.Command)
 	cmd.Env = append(cmd.Env, PinnedEnvironment(toolchain)...)
+	loadingPackages(cmd)
 	return cmd, nil
 }
 
@@ -260,7 +261,17 @@ func UserCommand(ctx context.Context, dir string, toolchain domain.GoToolchain, 
 		// exec sets PWD to Dir only when it builds the environment itself.
 		cmd.Env = append(cmd.Env, "PWD="+dir)
 	}
+	loadingPackages(cmd)
 	return cmd
+}
+
+// loadingPackages gives cmd, a go command run in a module, the module's
+// folder as a tree it loads whole: go vet ./... and go test read every
+// package's files, so a timeout's message names a named pipe left as a
+// .go file in any of them (SR-22g). The tree is looked at only on a
+// timeout.
+func loadingPackages(cmd *starter.Cmd) {
+	cmd.Inputs.Trees = []string{cmd.Dir}
 }
 
 // runExactly makes cmd run the file path, absolute, and no other: on

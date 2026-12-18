@@ -15,6 +15,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"time"
 
 	"millennium-code-qc/internal/application/port"
 	"millennium-code-qc/internal/application/usecase"
@@ -246,12 +247,32 @@ type App struct {
 	// attempts counts Stops; it needs no repository, so a Stop is counted
 	// before the dependencies are built (see stopEvent).
 	attempts StopCounter
+	// budgets are the hooks' budgets, and reserve what each keeps for its
+	// answer (hookBudgets and answerTime, but in tests).
+	budgets map[string]time.Duration
+	reserve time.Duration
+	// killAll kills every program the engine runs and says what it
+	// killed, and exit ends the engine with a status: the watchdog's,
+	// when a hook's budget runs out (see watch).
+	killAll func() []domain.ProgramTimeout
+	exit    func(code int)
 }
 
 // New returns the application. Text reports go to stderr, where Claude Code
 // hooks pick them up; JSON reports go to stdout; hook events arrive on stdin.
 func New(version string, stdin io.Reader, stdout, stderr io.Writer, deps DepsFactory) *App {
-	return &App{version: version, stdin: stdin, stdout: stdout, stderr: stderr, deps: deps, terminal: func() bool { return isTerminal(stdin) }}
+	return &App{version: version, stdin: stdin, stdout: stdout, stderr: stderr, deps: deps, terminal: func() bool { return isTerminal(stdin) },
+		budgets: hookBudgets, reserve: answerTime, killAll: func() []domain.ProgramTimeout { return nil }, exit: func(int) {}}
+}
+
+// WithWatchdog sets what a hook's watchdog does at the budget: killAll
+// kills every program the engine runs and says what it killed, and exit
+// ends the engine with the answer's status. Without them the watchdog
+// kills nothing and leaves the exit to the hook, which ends once its work
+// does.
+func (a *App) WithWatchdog(killAll func() []domain.ProgramTimeout, exit func(code int)) *App {
+	a.killAll, a.exit = killAll, exit
+	return a
 }
 
 // WithStopAttempts sets where the Stop hooks count an agent's Stops. A

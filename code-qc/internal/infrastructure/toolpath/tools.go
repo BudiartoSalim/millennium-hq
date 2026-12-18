@@ -107,20 +107,6 @@ func (t *Tools) Program(ctx context.Context, dir, name string, args ...string) (
 	return cmd, nil
 }
 
-// Command is Program as a plain *exec.Cmd, which runs with no deadline
-// but its context's and whose outcome no runner decides. It is gitrepo's
-// gitCall's alone, until F9 moves gitCall to Program; nothing else may
-// call it.
-func (t *Tools) Command(ctx context.Context, dir, name string, args ...string) (*exec.Cmd, error) {
-	path, err := t.Find(name)
-	if err != nil {
-		return nil, err
-	}
-	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Dir, cmd.Env = dir, t.environIn(dir)
-	return cmd, nil
-}
-
 // environIn is environ for a tool run in dir: with PWD naming dir, as
 // exec sets it when the environment is left to it.
 func (t *Tools) environIn(dir string) []string {

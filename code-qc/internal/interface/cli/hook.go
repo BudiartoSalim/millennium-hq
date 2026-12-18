@@ -34,34 +34,57 @@ type hookInput struct {
 // hook handles one hook event. It answers with JSON on stdout
 // and exit status 0; anything it cannot decide exits 2, which blocks the
 // tool call or keeps the agent working, so a failure never lets work pass.
+// It answers within the event's budget (SR-22a): the programs it runs stop
+// answerTime before it, and at the budget a watchdog answers if the hook
+// has not, so the hook answers once, whatever the engine is doing.
 func (a *App) hook(ctx context.Context) int {
 	in, err := readHookInput(a.stdin)
 	if err != nil {
 		fmt.Fprintf(a.stderr, "millennium-code-qc: %v\n", err)
 		return exitBlocked
 	}
+	run := newHookRun(in.Event, a.budgetOf(in.Event))
+	ctx, cancel := context.WithTimeout(ctx, run.budget-a.reserve)
+	defer cancel()
+	watchdog := a.watch(run)
+	defer watchdog.Stop()
+	return run.answer.give(a.stdout, a.stderr, a.answerEvent(ctx, run, in))
+}
+
+// answerEvent handles the event and makes its answer, in memory. A hook
+// whose context reached its deadline gives the answer of one out of
+// budget, whatever its work ended with: a timeout is never an answer.
+func (a *App) answerEvent(ctx context.Context, run *hookRun, in hookInput) *hookOutput {
+	out := &hookOutput{}
+	w := a.writingTo(out)
+	err := w.handleEvent(ctx, run, in)
+	switch {
+	case budgetSpent(ctx):
+		out.stdout.Reset()
+		out.stderr.Reset()
+		out.code = w.overBudget(run, err)
+	case err != nil && !errors.Is(err, ErrNoRepository):
+		fmt.Fprintf(w.stderr, "millennium-code-qc: %v\n", err)
+		out.code = exitBlocked
+	}
+	return out
+}
+
+// handleEvent does what the event asks.
+func (a *App) handleEvent(ctx context.Context, run *hookRun, in hookInput) error {
 	switch in.Event {
 	case "Stop", "SubagentStop":
-		err = a.stopEvent(ctx, in)
-	default:
-		err = a.withHookDeps(ctx, in.Cwd, func(deps Deps) error {
-			switch in.Event {
-			case "PreToolUse":
-				return a.preToolUse(ctx, deps, in)
-			case "SessionStart", "SubagentStart":
-				return a.brief(ctx, deps, in.Event)
-			}
-			return nil
-		})
+		return a.stopEvent(ctx, run, in)
 	}
-	if errors.Is(err, ErrNoRepository) {
-		return exitPass
-	}
-	if err != nil {
-		fmt.Fprintf(a.stderr, "millennium-code-qc: %v\n", err)
-		return exitBlocked
-	}
-	return exitPass
+	return a.withHookDeps(ctx, in.Cwd, func(deps Deps) error {
+		switch in.Event {
+		case "PreToolUse":
+			return a.preToolUse(ctx, deps, in)
+		case "SessionStart", "SubagentStart":
+			return a.brief(ctx, deps, in.Event)
+		}
+		return nil
+	})
 }
 
 // maxVanishedLevels bounds the walk up from a hook event's cwd that no
@@ -201,8 +224,11 @@ func stringField(fields map[string]any, name string) string {
 // that never answers still counts (SR-22f); then the gates run, and
 // dependencies that cannot be built are a problem like a gate run that
 // cannot decide: the agent is sent back, and let go with the user told once
-// usecase.MaxStopAttempts Stops in a row did not pass.
-func (a *App) stopEvent(ctx context.Context, in hookInput) error {
+// usecase.MaxStopAttempts Stops in a row did not pass. A Stop whose budget
+// ran out meanwhile is left to the hook, which answers it as out of budget
+// (see overBudget): deciding it here would reset the count of one whose
+// gates passed late.
+func (a *App) stopEvent(ctx context.Context, run *hookRun, in hookInput) error {
 	if a.attempts == nil {
 		return errors.New("this engine was built without a place to count Stop attempts (an engine bug), so the Stop is blocked")
 	}
@@ -210,7 +236,13 @@ func (a *App) stopEvent(ctx context.Context, in hookInput) error {
 	if err != nil {
 		return err
 	}
-	verdict, err := a.attempts.Finish(attempt, a.stopRuns(ctx, in.Cwd))
+	run.countedAs(attempt)
+	runs := a.stopRuns(ctx, in.Cwd)
+	run.ran(runs)
+	if budgetSpent(ctx) {
+		return nil
+	}
+	verdict, err := a.attempts.Finish(attempt, runs)
 	if err != nil {
 		return err
 	}

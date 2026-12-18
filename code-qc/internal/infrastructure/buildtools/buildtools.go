@@ -60,7 +60,7 @@ type output struct {
 }
 
 // runTrusted runs the trusted tool name from dir, with the PATH of one (see
-// toolpath.Tools.Command) and every other variable, the Go ones included,
+// toolpath.Tools.Program) and every other variable, the Go ones included,
 // as the user set it. Options the engine needs go on the command line.
 func (t *Tools) runTrusted(ctx context.Context, dir, name string, args ...string) (output, error) {
 	cmd, err := t.trusted.Program(ctx, t.abs(dir), name, args...)
@@ -86,7 +86,18 @@ func (t *Tools) runPinned(ctx context.Context, dir string, toolchain domain.GoTo
 func (t *Tools) runProject(ctx context.Context, dir, name string, args ...string) (output, error) {
 	cmd := starter.Command(ctx, name, args...)
 	cmd.Dir = t.abs(dir)
-	return t.run(cmd)
+	return t.run(loadingItsFolder(cmd))
+}
+
+// loadingItsFolder is cmd, a tool that loads the folder it runs in whole,
+// with the folders below it (tsc -p ., mypy following imports, npm reading
+// the packages), with that tree among its Inputs: a timeout's message
+// names a special file found there, such as a named pipe left as a source
+// file (SR-22g). The tree is looked at only on a timeout. The go command
+// gets its module's tree from goenv.
+func loadingItsFolder(cmd *starter.Cmd) *starter.Cmd {
+	cmd.Inputs.Trees = []string{cmd.Dir}
+	return cmd
 }
 
 // run runs cmd, a program of the repository's: the exit status of a
@@ -233,7 +244,7 @@ func (t *Tools) runTsc(ctx context.Context, compiler *tsrelease.Compiler, dir st
 	if err != nil {
 		return output{}, err
 	}
-	return t.run(cmd)
+	return t.run(loadingItsFolder(cmd))
 }
 
 // Mypy type-checks files from dir.
