@@ -15,6 +15,14 @@ import (
 // config file at all. Any other load failure is a different error.
 var ErrConfigNotFound = errors.New("config not found")
 
+// ErrMovedRepository is wrapped by what a Repository's Supported returns
+// when version control takes the repository, or its working tree, from
+// somewhere other than the folder the engine found it in itself (git's
+// core.worktree, GIT_DIR, GIT_WORK_TREE). Whether the repository is opted
+// in is then told without its working tree: only an opted-in one is
+// refused.
+var ErrMovedRepository = errors.New("the repository is not where the engine found it")
+
 // ConfigSource loads and validates the project config, resolved against
 // the convention packs available to it.
 type ConfigSource interface {
@@ -97,8 +105,9 @@ type Repository interface {
 	Tracked(ctx context.Context, rev, path string) (bool, error)
 	// Supported reports why the repository cannot be checked safely here,
 	// such as a version control tool too old for the protections Changes
-	// relies on, or nil. Tracked works either way, so whether a repository
-	// is opted in can always be told.
+	// relies on, or one that takes the repository from elsewhere (an error
+	// that wraps ErrMovedRepository), or nil. Tracked works either way, so
+	// whether a repository is opted in can always be told.
 	Supported() error
 }
 

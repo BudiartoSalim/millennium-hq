@@ -16,6 +16,7 @@ import (
 	"os"
 	"slices"
 
+	"millennium-code-qc/internal/application/port"
 	"millennium-code-qc/internal/application/usecase"
 	"millennium-code-qc/internal/domain"
 )
@@ -92,10 +93,16 @@ type ToolGuard interface {
 	Execute(ctx context.Context, call domain.ToolCall) domain.GuardDecision
 }
 
-// StopChecker decides whether an agent may stop; usecase.StopCheck
-// implements it.
+// StopChecker runs the gates a Stop runs; usecase.StopCheck implements it.
 type StopChecker interface {
-	Execute(ctx context.Context, key string) (usecase.StopVerdict, error)
+	Execute(ctx context.Context) (domain.Report, error)
+}
+
+// StopCounter counts an agent's Stops in a row and decides each from the
+// gates' report; usecase.StopAttempts implements it.
+type StopCounter interface {
+	Start(key string) (usecase.StopAttempt, error)
+	Finish(attempt usecase.StopAttempt, report domain.Report, problem error) (usecase.StopVerdict, error)
 }
 
 // ScopeChecker checks a branch against its work package; usecase.CheckScope
@@ -209,6 +216,18 @@ func (a *App) withDepsIn(ctx context.Context, dir string, use func(Deps) error) 
 	return use(deps)
 }
 
+// refuseMoved refuses an opted-in repository that git takes from somewhere
+// other than where the engine found it (port.ErrMovedRepository), as the
+// config does for the gates: the commands that use no config would act on
+// a tree git does not check. Any other problem with the config is the
+// command's own: `config apply` replaces a broken one.
+func refuseMoved(ctx context.Context, deps Deps) error {
+	if _, _, err := deps.Config.Execute(ctx); errors.Is(err, port.ErrMovedRepository) {
+		return err
+	}
+	return nil
+}
+
 // App is the command-line application.
 type App struct {
 	version string
@@ -219,12 +238,22 @@ type App struct {
 	// terminal reports whether stdin is an interactive terminal, where
 	// `config apply` may ask for confirmation.
 	terminal func() bool
+	// attempts counts Stops; it needs no repository, so a Stop is counted
+	// before the dependencies are built (see stopEvent).
+	attempts StopCounter
 }
 
 // New returns the application. Text reports go to stderr, where Claude Code
 // hooks pick them up; JSON reports go to stdout; hook events arrive on stdin.
 func New(version string, stdin io.Reader, stdout, stderr io.Writer, deps DepsFactory) *App {
 	return &App{version: version, stdin: stdin, stdout: stdout, stderr: stderr, deps: deps, terminal: func() bool { return isTerminal(stdin) }}
+}
+
+// WithStopAttempts sets where the Stop hooks count an agent's Stops. A
+// Stop is blocked without one.
+func (a *App) WithStopAttempts(attempts StopCounter) *App {
+	a.attempts = attempts
+	return a
 }
 
 // isTerminal reports whether r is a character device, such as a terminal.

@@ -89,12 +89,17 @@ func TestGoForeignCoverageAtTheRoot(t *testing.T) {
 
 // A source that cannot be read could lend anything, so what the directory
 // lends is unknown: an error, which the tests gate turns into a finding on
-// the files it judges there.
+// the files it judges there. So is a directory reached through a link,
+// which the one opener does not follow.
 func TestGoForeignCoverageFailsOnWhatItCannotRead(t *testing.T) {
 	root := treeWith(t, map[string]string{"p/a.go": "package p\n"})
 	symlink(t, "gone.go", filepath.Join(root, "p", "dangling.go"))
 	if _, err := NewSources(root).GoForeignCoverage("p"); err == nil || !strings.Contains(err.Error(), "dangling.go") {
 		t.Fatalf("GoForeignCoverage = %v, want an error naming dangling.go", err)
+	}
+	symlink(t, "p", filepath.Join(root, "linked"))
+	if _, err := NewSources(root).GoForeignCoverage("linked"); err == nil || !strings.Contains(err.Error(), "must be a directory, found a symlink") {
+		t.Fatalf("GoForeignCoverage(linked) = %v, want the link refused: it is listed through strictfile (SR-20a)", err)
 	}
 	for _, dir := range []string{"missing", "../p", "/p", ""} {
 		if _, err := NewSources(root).GoForeignCoverage(dir); err == nil {

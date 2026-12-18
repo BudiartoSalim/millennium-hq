@@ -24,6 +24,9 @@ func (a *App) applyConfig(ctx context.Context, args []string) int {
 		return exitBlocked
 	}
 	err := a.withDeps(ctx, func(deps Deps) error {
+		if err := refuseMoved(ctx, deps); err != nil {
+			return err
+		}
 		path := filepath.Join(deps.Root, usecase.ProposalFile)
 		if flags.NArg() == 1 {
 			path = flags.Arg(0)

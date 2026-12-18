@@ -29,12 +29,20 @@ const projectDirVariable = "CLAUDE_PROJECT_DIR"
 // agentFolders collects the folders agents can write.
 type agentFolders struct {
 	files *osFiles
-	// around are the folders addAround found already, and listings the
-	// worktree records of each common git directory read already, by its
-	// real path. paths are the folders found, in the order found.
-	around   map[string]bool
+	// anchors are the repositories addAround found already, by their
+	// folder, and listings the worktree records of each common git
+	// directory read already, by its real path. paths are the folders
+	// found, in the order found.
+	anchors  map[string]anchor
 	listings map[string]*worktreeListing
 	paths    []toolpath.Folder
+	// here is the repository around the directory a hook or command runs
+	// in, start, and project the one around CLAUDE_PROJECT_DIR,
+	// projectDir, both as named, absolute and clean; project is the zero
+	// anchor when the variable names no absolute path (see target).
+	here, project     anchor
+	start, projectDir string
+	ids               identities
 }
 
 // add adds path, which counts for the reason origin gives, if any, with
@@ -63,31 +71,38 @@ func sessionFolders(files *osFiles, dir string) (*agentFolders, error) {
 	if err != nil {
 		return nil, fmt.Errorf("find the directory %s names: %w", dir, err)
 	}
-	a := &agentFolders{files: files, around: map[string]bool{}, listings: map[string]*worktreeListing{}}
-	a.addAround(start)
+	a := &agentFolders{files: files, anchors: map[string]anchor{}, listings: map[string]*worktreeListing{}, start: filepath.Clean(start), ids: fileIdentity}
+	a.here = a.addAround(start)
 	if own, err := os.Getwd(); err == nil { // one that is gone holds no tool
 		a.addAround(own)
 	}
 	if project := os.Getenv(projectDirVariable); filepath.IsAbs(project) {
+		a.projectDir = filepath.Clean(project)
 		a.add(project, "")
-		a.addAround(project)
+		a.project = a.addAround(project)
 	}
 	return a, nil
 }
 
 // addAround adds the nearest folder at or above dir, its links followed,
 // that has a `.git` entry of any kind, and the worktrees of the repository
-// that entry leads to. dir need not exist.
-func (a *agentFolders) addAround(dir string) {
+// that entry leads to, and returns that repository as the engine finds it
+// (see anchor). dir need not exist.
+func (a *agentFolders) addAround(dir string) anchor {
 	nearest, err := nearestRepository(a.files, dir)
-	if err != nil || nearest == "" || a.around[nearest] {
-		return
+	if err != nil || nearest == "" {
+		return anchor{err: err, ids: a.ids}
 	}
-	a.around[nearest] = true
+	if found, seen := a.anchors[nearest]; seen {
+		return found
+	}
+	found := anchorAt(a.files, nearest, a.ids)
+	a.anchors[nearest] = found
 	a.add(nearest, "")
-	if common, err := commonDirOf(a.files, nearest); err == nil {
-		a.addWorktrees(common)
+	if found.commonDir != "" {
+		a.addWorktrees(found.commonDir)
 	}
+	return found
 }
 
 // nearestRepository is the nearest folder at or above dir, an absolute path
@@ -159,14 +174,10 @@ func (a *agentFolders) addWorktrees(common string) *worktreeListing {
 	return listing
 }
 
-// commonDirOf is the common git directory of the working tree at folder,
-// as git finds it: the git directory, or where its `commondir` file leads,
-// which a linked worktree's has.
-func commonDirOf(files *osFiles, folder string) (string, error) {
-	gitDir, err := gitDirOf(files, folder)
-	if err != nil {
-		return "", err
-	}
+// commonDirIn is the common git directory of the git directory gitDir, as
+// git finds it: gitDir itself, or where its `commondir` file leads, which
+// a linked worktree's has.
+func commonDirIn(files *osFiles, gitDir string) (string, error) {
 	commondir := filepath.Join(gitDir, "commondir")
 	content, err := strictfile.ReadRegular(commondir, maxGitdirSize)
 	if errors.Is(err, fs.ErrNotExist) {

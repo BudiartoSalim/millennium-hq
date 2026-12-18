@@ -48,8 +48,9 @@ type Repository struct {
 	// records, or nil (see OtherWorktrees).
 	worktrees *worktreeListing
 	// unsupported says why the git Open found cannot run the working-tree
-	// diffs safely, or is nil (see Supported).
-	unsupported error
+	// diffs safely, or is nil, and moved how git takes the repository from
+	// elsewhere than the engine found it, or is nil (see Supported).
+	unsupported, moved error
 	// listed makes filterEnv once, for both working-tree diffs (see
 	// diffWorkingTree).
 	listed    sync.Once
@@ -89,41 +90,49 @@ func Open(ctx context.Context, dir string) (*Repository, error) {
 		}
 		return nil, fmt.Errorf("git, which the engine needs to find the repository, cannot be run: %w", err)
 	}
-	repo, err := locateRepository(ctx, gitCall{tools: tools, dir: dir})
+	at, ran := folders.target(dir)
+	repo, err := locateRepository(ctx, gitCall{tools: tools, dir: ran}, at)
 	if err != nil {
 		return nil, err
 	}
+	// The root is the anchor's folder, counted already; git's own answer
+	// is never added, so core.worktree naming /usr/bin refuses no tool
+	// there (SR-23d).
 	before := len(folders.paths)
-	folders.add(repo.root, "")
 	repo.worktrees = folders.addWorktrees(repo.commonDir)
 	tools.RefuseFolders(folders.paths[before:]...)
 	return repo, nil
 }
 
 // locateRepository asks git, run by in, where the repository is, and
-// whether that git supports the working-tree diffs.
-func locateRepository(ctx context.Context, in gitCall) (*Repository, error) {
+// whether that git supports the working-tree diffs, and pins what git
+// found as the repository at, the one the engine found, allows (see
+// anchor.adopt).
+func locateRepository(ctx context.Context, in gitCall, at anchor) (*Repository, error) {
 	unsupported := gitSupport(ctx, in)
 	locate := locateAbsolute
 	if unsupported != nil {
 		locate = locateFromTop
 	}
-	repo, err := locate(ctx, in)
+	found, err := locate(ctx, in, at)
 	if err != nil {
 		return nil, err
 	}
+	repo := at.adopt(found, in.dir)
 	repo.tools, repo.unsupported = in.tools, unsupported
 	return repo, nil
 }
 
-// openError says why git could not find a repository in dir. Only a dir
-// that is not there at all, looked at without following a final symlink,
-// is ErrNoDirectory: a file, a dangling symlink, or a directory git cannot
-// enter or use stays an error of its own.
-func openError(dir string, err error) error {
+// openError says why git could not find a repository in dir, near which
+// the engine found at. Git saying it is in none is decided as
+// anchor.notARepository says. Only a dir that is not there at all, looked
+// at without following a final symlink, is ErrNoDirectory: a file, a
+// dangling symlink, or a directory git cannot enter or use stays an error
+// of its own.
+func (a anchor) openError(dir string, err error) error {
 	var gitErr *gitError
 	if errors.As(err, &gitErr) && strings.Contains(gitErr.stderr, "not a git repository") {
-		return fmt.Errorf("%s: %w", dir, ErrNotRepository)
+		return a.notARepository(dir, err)
 	}
 	if _, statErr := os.Lstat(dir); errors.Is(statErr, fs.ErrNotExist) {
 		return fmt.Errorf("%s: %w", dir, ErrNoDirectory)
@@ -241,11 +250,17 @@ func (r *Repository) hasCommit(ctx context.Context, rev string) (bool, error) {
 	return true, nil
 }
 
-// Supported reports why the git installed cannot check this repository
-// safely, or nil: a git older than 2.31 cannot keep the working-tree diffs
-// from running the programs the config names for filters. Only an opted-in
-// repository needs them, so only one is refused.
-func (r *Repository) Supported() error { return r.unsupported }
+// Supported reports why this repository cannot be checked safely here, or
+// nil: git takes it from elsewhere than the engine found it (an error that
+// wraps port.ErrMovedRepository), or a git older than 2.31 cannot keep the
+// working-tree diffs from running the programs the config names for
+// filters. Only an opted-in repository needs them, so only one is refused.
+func (r *Repository) Supported() error {
+	if r.moved != nil {
+		return r.moved
+	}
+	return r.unsupported
+}
 
 // git runs a command that reads objects, refs, the index or the worktree
 // records, and no file through a filter: it needs no filter listing, so a

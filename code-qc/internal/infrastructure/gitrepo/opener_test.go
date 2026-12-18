@@ -25,17 +25,21 @@ var unguardedOpeners = map[string][]string{
 // The packages that decide before git runs, gitrepo and toolpath, read
 // files and folders where agents can write (the repository, its `.git`,
 // worktree records and the folders they name) through strictfile alone,
-// which neither follows a final link nor waits on a pipe: no other call in
-// them opens, lists or reads one (SR-20a, U-20). None needs an exception:
-// neither reads a path agents cannot write.
+// which never waits on a pipe and follows no final link unless the caller
+// asks to, as go build does: no other call in them opens, lists or reads
+// one (SR-20a, U-20). Nor do goanalyzer, which reads go.mod and Go sources
+// in the gates, and packs, which lists the conventions folder (U-23). None
+// needs an exception: none reads a path agents cannot write, but packs'
+// built-in packs, which it reads from the engine's embedded files through
+// their own methods, no opener of the file system.
 func TestOnlyTheOneOpenerReadsFiles(t *testing.T) {
-	for _, root := range []string{".", filepath.Join("..", "toolpath")} {
+	for _, root := range []string{".", filepath.Join("..", "toolpath"), filepath.Join("..", "goanalyzer"), filepath.Join("..", "packs")} {
 		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
 				return err
 			}
 			for _, call := range unguardedCalls(t, p) {
-				t.Errorf("%s calls %s: read files and folders through strictfile (ReadRegular, ReadDir)", call.at, call.name)
+				t.Errorf("%s calls %s: read files and folders through strictfile (ReadRegular, ReadFollowed, ReadDir)", call.at, call.name)
 			}
 			return nil
 		})

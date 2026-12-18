@@ -85,6 +85,8 @@ type harness struct {
 	explain        *fakeExplain
 	guard          *fakeGuard
 	stop           *fakeStop
+	attempts       *memoryAttempts
+	noAttempts     bool
 	scope          *fakeScope
 	applier        *fakeApplier
 	discover       *fakeDiscover
@@ -136,6 +138,12 @@ func (h *harness) run(t *testing.T, args ...string) int {
 			OtherWorktrees: func(context.Context) ([]string, error) { return h.worktrees, nil }, ResolvePath: resolveAsNamed, ResolveLocation: locateAsNamed}, h.depsErr
 	}
 	app := New("1.2.3", &h.stdin, &h.stdout, &h.stderr, deps)
+	if h.attempts == nil {
+		h.attempts = &memoryAttempts{}
+	}
+	if !h.noAttempts {
+		app.WithStopAttempts(usecase.NewStopAttempts(h.attempts))
+	}
 	app.terminal = func() bool { return h.terminal }
 	return app.Run(t.Context(), args)
 }

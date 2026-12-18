@@ -40,17 +40,20 @@ func (a *App) hook(ctx context.Context) int {
 		fmt.Fprintf(a.stderr, "millennium-code-qc: %v\n", err)
 		return exitBlocked
 	}
-	err = a.withHookDeps(ctx, in.Cwd, func(deps Deps) error {
-		switch in.Event {
-		case "PreToolUse":
-			return a.preToolUse(ctx, deps, in)
-		case "Stop", "SubagentStop":
-			return a.stopHook(ctx, deps, in)
-		case "SessionStart", "SubagentStart":
-			return a.brief(ctx, deps, in.Event)
-		}
-		return nil
-	})
+	switch in.Event {
+	case "Stop", "SubagentStop":
+		err = a.stopEvent(ctx, in)
+	default:
+		err = a.withHookDeps(ctx, in.Cwd, func(deps Deps) error {
+			switch in.Event {
+			case "PreToolUse":
+				return a.preToolUse(ctx, deps, in)
+			case "SessionStart", "SubagentStart":
+				return a.brief(ctx, deps, in.Event)
+			}
+			return nil
+		})
+	}
 	if errors.Is(err, ErrNoRepository) {
 		return exitPass
 	}
@@ -165,11 +168,43 @@ func stringField(fields map[string]any, name string) string {
 	return value
 }
 
-func (a *App) stopHook(ctx context.Context, deps Deps, in hookInput) error {
-	verdict, err := deps.Stop.Execute(ctx, in.SessionID+"/"+in.AgentID)
+// stopEvent decides a Stop. It is counted before anything else, so a Stop
+// that never answers still counts (SR-22f); then the gates run, and
+// dependencies that cannot be built are a problem like a gate run that
+// cannot decide: the agent is sent back, and let go with the user told once
+// usecase.MaxStopAttempts Stops in a row did not pass.
+func (a *App) stopEvent(ctx context.Context, in hookInput) error {
+	if a.attempts == nil {
+		return errors.New("this engine was built without a place to count Stop attempts (an engine bug), so the Stop is blocked")
+	}
+	attempt, err := a.attempts.Start(in.SessionID + "/" + in.AgentID)
 	if err != nil {
 		return err
 	}
+	report, problem := a.stopReport(ctx, in.Cwd)
+	verdict, err := a.attempts.Finish(attempt, report, problem)
+	if err != nil {
+		return err
+	}
+	return a.answerStop(verdict)
+}
+
+// stopReport is the report of the gates a Stop runs in the repository of
+// the event's cwd: none outside any repository, where nothing is checked.
+func (a *App) stopReport(ctx context.Context, cwd string) (domain.Report, error) {
+	var report domain.Report
+	err := a.withHookDeps(ctx, cwd, func(deps Deps) (err error) {
+		report, err = deps.Stop.Execute(ctx)
+		return err
+	})
+	if errors.Is(err, ErrNoRepository) {
+		return domain.Report{}, nil
+	}
+	return report, err
+}
+
+// answerStop tells the harness the verdict: nothing for a pass.
+func (a *App) answerStop(verdict usecase.StopVerdict) error {
 	switch {
 	case verdict.Block:
 		return a.writeHookJSON(map[string]any{"decision": "block", "reason": stopMessage(verdict, "fix them before stopping")})

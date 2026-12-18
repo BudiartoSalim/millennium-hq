@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -165,5 +166,24 @@ func TestApplyShowsTheProposedPacks(t *testing.T) {
 	if !strings.Contains(h.stderr.String(), "Convention flat, its rules (pack.json; its guide.md has 22 characters):\n{\"name\": \"flat\"}") ||
 		strings.Contains(h.stderr.String(), "The config it applies") || h.applier.gotDir != root {
 		t.Fatalf("dir %q, stderr:\n%s", h.applier.gotDir, h.stderr.String())
+	}
+}
+
+// SR-23e: `config apply` and `discover` read no config, so they refuse an
+// opted-in repository git takes from elsewhere themselves, as the config
+// does for the gates; a config that is only broken is apply's to replace.
+func TestCommandsWithoutAConfigRefuseAMovedRepository(t *testing.T) {
+	moved := fmt.Errorf("this repository is opted in, but cannot be checked here: core.worktree: %w", port.ErrMovedRepository)
+	for _, args := range [][]string{{"config", "apply", "--confirm", "abc123def456"}, {"discover"}} {
+		h, _ := applyHarness(t, loosening, false)
+		h.config = fakeConfig{err: moved}
+		if code := h.run(t, args...); code != 2 || h.applier.applied || !strings.Contains(h.stderr.String(), "core.worktree") {
+			t.Errorf("%q in a moved repository: exit %d, applied %v, stderr %q; want it refused", args, code, h.applier.applied, h.stderr.String())
+		}
+	}
+	h, _ := applyHarness(t, loosening, false)
+	h.config = fakeConfig{err: errors.New("load config: bad json")}
+	if code := h.run(t, "config", "apply", "--confirm", "abc123def456"); code != 0 || !h.applier.applied {
+		t.Fatalf("a broken config: exit %d, stderr %q; want the proposal applied", code, h.stderr.String())
 	}
 }
