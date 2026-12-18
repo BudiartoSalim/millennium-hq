@@ -411,14 +411,14 @@ func TestThePicksAnswerIsChecked(t *testing.T) {
 		return string(data)
 	}
 	for _, tt := range []struct{ name, pick, want string }{
-		{"a missing key", `{"GOROOT": "` + outside + `"}`, "without all of GOROOT and GOVERSION"},
-		{"another key", `{"GOROOT": "` + outside + `", "GOVERSION": "go1.99.0", "C\u00e9\u001b": "x"}`, `with "C\u00e9\x1b", which it was not asked for`},
-		{"a key twice", `{"GOROOT": "` + outside + `", "GOROOT": "/x", "GOVERSION": "go1.99.0"}`, `with "GOROOT", which it was not asked for or printed twice`},
-		{"extra output", pick(outside, "go1.99.0") + "\ngo: switching", "more after its JSON object"},
-		{"not JSON", "go1.99.0", `go env printed "go1.99.0", not a JSON object`},
-		{"not JSON, escaped once", "\x1b[31m", `go env printed "\x1b[31m", not a JSON object`},
-		{"a long output, cut by characters", strings.Repeat("\u00e9", 300), `go env printed "` + strings.Repeat(`\u00e9`, 200) + `"..., not a JSON object`},
-		{"a value that is no string", `{"GOROOT": 1, "GOVERSION": "go1.99.0"}`, `the value of "GOROOT": json: cannot unmarshal`},
+		{"a missing key", `{"GOROOT": "` + outside + `"}`, `"}": it does not hold all of GOROOT and GOVERSION`},
+		{"another key", `{"GOROOT": "` + outside + `", "GOVERSION": "go1.99.0", "C\u00e9\u001b": "x"}`, `: it holds "C\u00e9\x1b", which go env was not asked for`},
+		{"a key twice", `{"GOROOT": "` + outside + `", "GOROOT": "/x", "GOVERSION": "go1.99.0"}`, `: it holds "GOROOT", which go env was not asked for or printed twice`},
+		{"extra output", pick(outside, "go1.99.0") + "\ngo: switching", `\ngo: switching": it has more after its JSON object`},
+		{"not JSON", "go1.99.0", `printed "go1.99.0": it is not a JSON object`},
+		{"not JSON, escaped once", "\x1b[31m", `printed "\x1b[31m": it is not a JSON object`},
+		{"a long output, cut by characters", strings.Repeat("\u00e9", 700), `printed "` + strings.Repeat(`\u00e9`, 600) + `"...: it is not a JSON object`},
+		{"a value that is no string", `{"GOROOT": 1, "GOVERSION": "go1.99.0"}`, `: the value of "GOROOT": json: cannot unmarshal`},
 		{"a relative path", pick("goroot", "go1.99.0"), `GOROOT "goroot", which is not an absolute path`},
 		{"a newline", pick(outside+"\n/x", "go1.99.0"), "which holds a control character"},
 		{"an unclean path", pick(outside+"/../x", "go1.99.0"), "which is not a clean path"},

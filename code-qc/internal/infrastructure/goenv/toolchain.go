@@ -100,7 +100,7 @@ func (c *Toolchains) pick(ctx context.Context, dir string, run domain.GoRun) (do
 	}
 	picked, err := decodeExactly(out, "GOROOT", "GOVERSION")
 	if err != nil {
-		return domain.GoToolchain{}, errors.New(domain.GoPickUnreadable(dir, err.Error()))
+		return domain.GoToolchain{}, errors.New(domain.GoPickUnreadable(dir, string(out), err.Error()))
 	}
 	toolchain := domain.GoToolchain{Root: picked["GOROOT"], Version: picked["GOVERSION"]}
 	if message, bad := domain.GoToolchainProblem(toolchain, dir); bad {
@@ -173,33 +173,33 @@ func withoutVariables(env, names []string, goos string) []string {
 }
 
 // decodeExactly reads a JSON object of exactly names, each once, each a
-// string, and nothing after it. Its errors show what go env printed, and
-// any name in it, quoted and escaped (see goOutputShown), so a message may
-// show them as they are.
+// string, and nothing after it. Its errors say what is wrong with data
+// without showing it; a name of data they show is quoted and escaped (see
+// domain.QuoteUntrusted).
 func decodeExactly(data []byte, names ...string) (map[string]string, error) {
 	dec := json.NewDecoder(strings.NewReader(string(data)))
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
-		return nil, fmt.Errorf("go env printed %s, not a JSON object", goOutputShown(data))
+		return nil, errors.New("it is not a JSON object")
 	}
 	values := map[string]string{}
 	for dec.More() {
 		name, value, err := nameAndValue(dec)
 		if err != nil {
-			return nil, fmt.Errorf("go env printed %s: %w", goOutputShown(data), err)
+			return nil, err
 		}
 		if _, seen := values[name]; seen || !slices.Contains(names, name) {
-			return nil, fmt.Errorf("go env printed %s, with %s, which it was not asked for or printed twice", goOutputShown(data), domain.QuoteUntrusted(name, maxShown))
+			return nil, fmt.Errorf("it holds %s, which go env was not asked for or printed twice", domain.QuoteUntrusted(name, maxShown))
 		}
 		values[name] = value
 	}
 	if _, err := dec.Token(); err != nil {
-		return nil, fmt.Errorf("go env printed %s: %w", goOutputShown(data), err)
+		return nil, err
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("go env printed %s, with more after its JSON object", goOutputShown(data))
+		return nil, errors.New("it has more after its JSON object")
 	}
 	if len(values) != len(names) {
-		return nil, fmt.Errorf("go env printed %s, without all of %s", goOutputShown(data), strings.Join(names, " and "))
+		return nil, fmt.Errorf("it does not hold all of %s", strings.Join(names, " and "))
 	}
 	return values, nil
 }
@@ -218,13 +218,8 @@ func nameAndValue(dec *json.Decoder) (string, string, error) {
 	return name, value, nil
 }
 
-// maxShown is how many characters of a value or of go env's output an
-// error shows.
+// maxShown is how many characters of a value an error shows.
 const maxShown = 200
-
-// goOutputShown is go env's output as an error shows it: quoted, escaped
-// and shortened (see domain.QuoteUntrusted).
-func goOutputShown(data []byte) string { return domain.QuoteUntrusted(string(data), maxShown) }
 
 // PinnedEnvironment is what a go call of toolchain adds to its
 // environment: GOTOOLCHAIN=local, so it switches to no other toolchain, and

@@ -83,22 +83,23 @@ func TestTypeCheckWritesNothingTsconfigNames(t *testing.T) {
 	}
 }
 
-// buildInfoFiles are the build-info files in the private place under
-// data.
-func buildInfoFiles(t *testing.T, data string) []string {
+// buildInfoFolders are what the private place under data holds of tsc's
+// build-info files.
+func buildInfoFolders(t *testing.T, data string) []os.DirEntry {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(data, "typescript", "tsbuildinfo", "*", "tsbuildinfo"))
+	entries, err := os.ReadDir(filepath.Join(data, "typescript", "tsbuildinfo"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return files
+	return entries
 }
 
-// SR-6, SR-12 (U-16): tsc's build-info file is kept in the private place of
-// the copy, never in the temporary directory, and the next run reuses it
-// and still reports the type error.
-func TestTypeCheckKeepsItsBuildInfoFileInThePrivatePlace(t *testing.T) {
-	root := tsProject(t, nil, map[string]string{"web/src/a.ts": "export const s: string = 1;\n"})
+// SR-12, SR-12a (U-16, U-19): tsc's build-info file is the engine's, made
+// in the private place of the copy for one run and removed after it, never
+// in the temporary directory. A composite project cannot be checked
+// without one, so tsc writes it on each of the two runs.
+func TestTypeCheckLeavesNoBuildInfoFile(t *testing.T) {
+	root := tsProject(t, map[string]any{"incremental": true, "composite": true}, map[string]string{"web/src/a.ts": "export const s: string = 1;\n"})
 	data, tmp := t.TempDir(), t.TempDir()
 	t.Setenv("CLAUDE_PLUGIN_DATA", data)
 	t.Setenv("TMPDIR", tmp)
@@ -107,8 +108,8 @@ func TestTypeCheckKeepsItsBuildInfoFileInThePrivatePlace(t *testing.T) {
 		if err != nil || len(issues) != 1 || issues[0].Code != "TS2322" {
 			t.Fatalf("run %d: TypeCheck = %+v, %v", run, issues, err)
 		}
-		if files := buildInfoFiles(t, data); len(files) != 1 {
-			t.Fatalf("run %d: build-info files %q; want one, in the private place", run, files)
+		if left := buildInfoFolders(t, data); len(left) != 0 {
+			t.Fatalf("run %d left %v in the private place; want nothing", run, left)
 		}
 	}
 	if entries, err := os.ReadDir(tmp); err != nil || len(entries) != 0 {
@@ -140,33 +141,39 @@ func TestTypeCheckWithoutAPrivatePlaceBlocks(t *testing.T) {
 	}
 }
 
-// TypeScript 4 stops at a build-info file it cannot read, and does not
-// write it anew: tsc runs once more without it, and the type error is
-// reported.
-func TestTypeCheckRunsAgainWithoutABuildInfoFileItCannotRead(t *testing.T) {
-	oldest := os.Getenv("MILLENNIUM_TYPESCRIPT_OLDEST")
-	if oldest == "" {
-		t.Skip("MILLENNIUM_TYPESCRIPT_OLDEST is not set; see tests/acceptance/README.md for the oldest TypeScript fixture")
-	}
-	root := tsProjectWith(t, oldest, nil, map[string]string{"web/src/a.ts": "export const s: string = 1;\n"})
-	data := t.TempDir()
-	t.Setenv("CLAUDE_PLUGIN_DATA", data)
-	if _, err := newTools(t, root, toolpathtest.Trusted(root)).TypeCheck(t.Context(), "web"); err != nil {
-		t.Fatal(err)
-	}
-	files := buildInfoFiles(t, data)
-	if len(files) != 1 {
-		t.Fatalf("build-info files %q; want one", files)
-	}
-	if err := os.WriteFile(files[0], []byte("garbage{"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	issues, err := newTools(t, root, toolpathtest.Trusted(root)).TypeCheck(t.Context(), "web")
-	if err != nil || len(issues) != 1 || issues[0].Code != "TS2322" {
-		t.Fatalf("TypeCheck with a damaged build-info file = %+v, %v", issues, err)
-	}
-	if data, err := os.ReadFile(files[0]); err != nil || string(data) == "garbage{" {
-		t.Fatalf("the damaged build-info file was kept: %v", err)
+// SR-12a (U-19, SEC-1r2): no type check depends on what an earlier run
+// left. c.ts imports a.ts only through b.ts's re-export, so with
+// assumeChangesOnlyAffectDirectDependencies a build-info file kept from the
+// first run would hide the type error a change to a.ts makes in c.ts on
+// every run after; it is reported on the second run, on the newest and the
+// oldest listed release.
+func TestTypeCheckDependsOnNoEarlierRun(t *testing.T) {
+	for _, release := range []struct{ name, fixture string }{
+		{"newest", typeScriptFixture(t)},
+		{"oldest", os.Getenv("MILLENNIUM_TYPESCRIPT_OLDEST")},
+	} {
+		t.Run(release.name, func(t *testing.T) {
+			if release.fixture == "" {
+				t.Skip("MILLENNIUM_TYPESCRIPT_OLDEST is not set; see tests/acceptance/README.md for the oldest TypeScript fixture")
+			}
+			options := map[string]any{"assumeChangesOnlyAffectDirectDependencies": true, "incremental": true, "composite": true, "declarationMap": true}
+			root := tsProjectWith(t, release.fixture, options, map[string]string{
+				"web/src/a.ts": "export function a(): number { return 1; }\n",
+				"web/src/b.ts": "export * from './a';\n",
+				"web/src/c.ts": "import { a } from './b';\n\n\nexport function c(): number { return a(); }\n",
+			})
+			t.Setenv("CLAUDE_PLUGIN_DATA", t.TempDir())
+			if issues, err := newTools(t, root, toolpathtest.Trusted(root)).TypeCheck(t.Context(), "web"); err != nil || len(issues) != 0 {
+				t.Fatalf("the first run: TypeCheck = %+v, %v; want a pass", issues, err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "web", "src", "a.ts"), []byte("export function a(): string { return 'a'; }\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			issues, err := newTools(t, root, toolpathtest.Trusted(root)).TypeCheck(t.Context(), "web")
+			if err != nil || len(issues) != 1 || issues[0].File != "web/src/c.ts" || issues[0].Line != 4 || issues[0].Code != "TS2322" {
+				t.Fatalf("the second run: TypeCheck = %+v, %v; want TS2322 on web/src/c.ts:4", issues, err)
+			}
+		})
 	}
 }
 

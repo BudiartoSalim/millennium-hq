@@ -309,9 +309,9 @@ works. Copies of versions you no longer use stay until you delete them;
 the engine makes a deleted one again. The scripts node runs for the engine
 (the analyzer helper and the runner of `tsc`) are kept beside the copies,
 in `typescript/scripts/<sha256>.js`, and node runs a script only when its
-bytes match the hash the engine gives it. `tsc`'s build-info files are
-kept there too (see [`build`](#build)). Each of these is written only
-when it is missing or has changed.
+bytes match the hash the engine gives it. Each of these is written only
+when it is missing or has changed. `tsc`'s build-info file is made there
+too, new for each run and removed after it (see [`build`](#build)).
 
 `node` is a trusted tool (see
 [The programs the engine runs](#the-programs-the-engine-runs)), and runs
@@ -408,18 +408,23 @@ genuine listed release from the project's `node_modules`, or a parent's in
 a workspace that hoists it (see
 [Genuine TypeScript only](#genuine-typescript-only)). `tsc` runs as
 `tsc --noEmit --pretty false -p . --incremental --tsBuildInfoFile <file>
---generateTrace null`, where `<file>` is the engine's build-info file of
-the project, and `--generateTrace` is left out on TypeScript 4.0, which
-does not know it. The file is kept in the private place of the copy (see
+--generateTrace null`, where `<file>` is a build-info file of the engine's
+for this run alone, and `--generateTrace` is left out on TypeScript 4.0,
+which does not know it. `tsc` keeps no state between runs: every check
+starts from the files as they are, and none rests on what an earlier run
+recorded, which could hide an error (with
+`assumeChangesOnlyAffectDirectDependencies`, a build-info file kept from an
+earlier run hides a type error in a file that imports the changed one only
+indirectly). The file is made in a new folder of its own, readable by you
+only, in the private place of the copy (see
 [The engine's copy](#the-engines-copy)), never in a temporary folder:
-`typescript/tsbuildinfo/<folder>/tsbuildinfo`, one folder per project
-folder, readable by you only, made when it is missing and reused by the
-next runs, so `tsc` checks again only what changed, and only `tsc` writes
-there. Making a project's folder removes the folders of other projects
-that `tsc` has not written for 30 days (worktrees come and go), so the
-place holds one folder per project checked lately. When `tsc` cannot read
-its build-info file (TypeScript 4 stops at a damaged one), it runs once
-more without it. Options on the command line win over `tsconfig.json`, so
+`typescript/tsbuildinfo/run-<random>/tsbuildinfo`, and the folder is
+removed when `tsc` is done. `tsc` runs with a build-info file at all
+because a project that sets `composite` refuses to run without one, and
+turning `composite` off would change what `tsc` reports. A run that is
+stopped before it ends (a hook timeout) can leave its folder behind;
+nothing reads it, and deleting it is safe. Options on the command line win
+over `tsconfig.json`, so
 `tsc` writes no file at a place `tsconfig.json` names (its
 `tsBuildInfoFile` or `generateTrace`), and reads no build-info file
 (`.tsbuildinfo`) from the repository: one forged to say that a project has

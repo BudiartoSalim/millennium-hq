@@ -46,11 +46,13 @@ decisions and evidence are in
   `--tsBuildInfoFile` naming the engine's own file and with
   `--generateTrace null`, so it writes nothing where `tsconfig.json`'s
   `tsBuildInfoFile` or `generateTrace` point, and a `.tsbuildinfo` in the
-  repository is never read. The engine's file is kept beside its copy of
-  TypeScript, one owner-only folder per project folder
-  (`typescript/tsbuildinfo/`), never in a temporary folder, and reused from
-  run to run; folders `tsc` has not written for 30 days are removed when a
-  new one is made.
+  repository is never read. The engine's file is new for each run, in an
+  owner-only folder of its own beside its copy of TypeScript
+  (`typescript/tsbuildinfo/`), never in a temporary folder, and removed
+  after the run: `tsc` keeps no state between runs, so no type check rests
+  on what an earlier one recorded, which with
+  `assumeChangesOnlyAffectDirectDependencies` would hide errors in files
+  that import a changed file only indirectly. Each check is a full one.
 - **mypy runs in the full tier only.** It imports the plugins its config
   names, which are the project's code, so the hooks' fast tier no longer
   runs it; every fast-tier report says `not run: mypy` (`notRun` in JSON),
