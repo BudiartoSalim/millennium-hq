@@ -16,10 +16,12 @@ as untrusted.
 |---|---|
 | `SessionStart`, `SubagentStart` | In an opted-in repository, tells the session, and every subagent as it starts, how its work is checked, so agents do not discover the gates by tripping over them. The briefing includes the guide of each convention the repository uses (see [Convention guides](#convention-guides)). |
 | `PreToolUse` (file edits, reads, searches, shell) | Guards the call (below). A denial reaches the agent with the reason. If the hook itself fails, times out or cannot start, the tool call is blocked (`onFailure: "block"`). |
-| `Stop`, `SubagentStop` | Runs the **fast tier** of `millennium-code-qc gate` in the agent's working directory (an engineer's worktree for a subagent). While anything fails, the agent is sent back with the findings, up to 3 times in a row; after that the turn ends with a warning to you that the work is **not** done. The gates are never passed. |
+| `Stop`, `SubagentStop` | Runs the **fast tier** of `millennium-code-qc gate` in the agent's working directory (an engineer's worktree for a subagent). While anything fails, the agent is sent back with the findings, up to 3 times in a row; after that the turn ends with a warning to you that the work is **not** done. The gates are never passed. A Stop whose repository cannot be opened or checked at all (git fails or hits its deadline, the config cannot be read) is sent back the same way, with the reason. |
 
-The counter of blocked stops is kept per session and agent in the plugin's
-data directory, where sandboxed agents cannot write. `MILLENNIUM_STATE_DIR`
+Each Stop counts as an attempt when it starts, so a Stop that the harness
+kills at its time budget, or that crashes, still counts toward the 3, and the next Stop after 3 that did not pass
+escalates. The counter of blocked stops is kept per session and agent in
+the plugin's data directory, where sandboxed agents cannot write. `MILLENNIUM_STATE_DIR`
 sets another folder (see
 [Where the engine keeps its state](configuration.md#where-the-engine-keeps-its-state)).
 
@@ -269,12 +271,24 @@ the link it leads through, or remove a linked worktree you no longer need
 A worktree whose root reaches nothing is not looked at, and one whose
 root cannot be resolved otherwise blocks every write (see below).
 
-The guard acts only for a session whose own checkout is opted in (it has a
-config, in the repository or a local one). A session in a checkout that is
-not is not guarded at all, even when that checkout lies inside or beside
-an opted-in one: a worktree checked out at a commit from before the
-repository opted in, a submodule, or a nested repository. From such a
-session a file tool can write the opted-in checkout's
+The guard and the Stop gate act for the project's repository, the one
+`CLAUDE_PROJECT_DIR` names, as well as the working directory's. A
+repository whose working tree lies inside the project's and that is not
+the project's own (not the project's repository, one of its worktrees or
+one of its submodules), such as one an agent made with `git init nested`,
+does not move them: from there, Stop runs the project's gates and the
+guard guards the project's rules. When that nested repository is opted in
+too, its own gates run as well, each report named by its repository, and
+its rules are protected too: a Stop passes only when both pass, and a
+tool call either guard denies is denied. One Stop counts once toward the
+3, whichever blocked it.
+
+Otherwise the guard acts only for a session whose own checkout is opted in
+(it has a config, in the repository or a local one). A session in a
+checkout that is not is not guarded: a worktree checked out at a commit
+from before the repository opted in, a submodule that is not opted in, or,
+without `CLAUDE_PROJECT_DIR` (pi does not set it), a nested repository.
+From such a session a file tool can write the opted-in checkout's
 `.millennium/config.json`, so the protection above holds for sessions in
 an opted-in checkout only. Start agents in an opted-in checkout.
 

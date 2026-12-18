@@ -28,14 +28,36 @@ func (f *fakeGuard) Execute(_ context.Context, call domain.ToolCall) domain.Guar
 }
 
 type fakeStop struct {
-	verdict usecase.StopVerdict
-	err     error
-	gotKey  string
+	report domain.Report
+	err    error
+	calls  int
 }
 
-func (f *fakeStop) Execute(_ context.Context, key string) (usecase.StopVerdict, error) {
-	f.gotKey = key
-	return f.verdict, f.err
+func (f *fakeStop) Execute(context.Context) (domain.Report, error) {
+	f.calls++
+	return f.report, f.err
+}
+
+// memoryAttempts is an attempt store in memory, which fails as told.
+type memoryAttempts struct {
+	counts             map[string]int
+	countErr, resetErr error
+}
+
+func (m *memoryAttempts) Increment(key string) (int, error) {
+	if m.countErr != nil {
+		return 0, m.countErr
+	}
+	if m.counts == nil {
+		m.counts = map[string]int{}
+	}
+	m.counts[key]++
+	return m.counts[key], nil
+}
+
+func (m *memoryAttempts) Reset(key string) error {
+	delete(m.counts, key)
+	return m.resetErr
 }
 
 type fakeScope struct {
@@ -135,25 +157,56 @@ func TestPreToolUsePaths(t *testing.T) {
 func TestStopHook(t *testing.T) {
 	failing := domain.Report{Enabled: true, Results: []domain.GateResult{{Gate: "hygiene", Findings: []domain.Finding{{Gate: "hygiene", Rule: "secret", Message: "a key"}}}}}
 	tests := []struct {
-		name    string
-		verdict usecase.StopVerdict
-		key     string
-		want    string
+		name   string
+		stop   *fakeStop
+		before int
+		key    string
+		want   string
 	}{
-		{"pass", usecase.StopVerdict{}, "", ""},
-		{"block", usecase.StopVerdict{Block: true, Attempt: 1, Report: failing}, "decision", "[hygiene/secret]"},
-		{"escalate", usecase.StopVerdict{Escalate: true, Attempt: 4, Report: failing}, "systemMessage", "the work is NOT done"},
-		{"problem", usecase.StopVerdict{Block: true, Attempt: 2, Problem: "config removed"}, "decision", "BLOCKED: config removed"},
+		{"pass", &fakeStop{report: passing}, 2, "", ""},
+		{"not opted in", &fakeStop{}, 1, "", ""},
+		{"block", &fakeStop{report: failing}, 0, "decision", "[hygiene/secret]"},
+		{"escalate", &fakeStop{report: failing}, usecase.MaxStopAttempts, "systemMessage", "the work is NOT done"},
+		{"problem", &fakeStop{err: errors.New("config removed")}, 1, "decision", "BLOCKED: config removed"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := &harness{stop: &fakeStop{verdict: tt.verdict}}
+			h := &harness{stop: tt.stop, attempts: &memoryAttempts{counts: map[string]int{"s/a1": tt.before}}}
 			code, out := runHook(t, h, map[string]any{"hook_event_name": "SubagentStop", "cwd": "/w", "session_id": "s", "agent_id": "a1"})
-			if code != 0 || h.stop.gotKey != "s/a1" {
-				t.Fatalf("exit %d, key %q", code, h.stop.gotKey)
+			if code != 0 || tt.stop.calls != 1 {
+				t.Fatalf("exit %d after %d gate runs", code, tt.stop.calls)
 			}
 			assertStopOutput(t, out, tt.key, tt.want)
+			if count := h.attempts.counts["s/a1"]; tt.key == "" && count != 0 || tt.key != "" && count != tt.before+1 {
+				t.Fatalf("attempts after the stop: %d (before %d)", count, tt.before)
+			}
 		})
+	}
+}
+
+// SR-22f: a Stop is counted before the dependencies are built, so a Stop
+// whose repository cannot even be opened (git hangs until its deadline, a
+// crash) counts like any other that does not pass: it is blocked, with the
+// reason, and after usecase.MaxStopAttempts the agent is let go with the
+// user told. Outside any repository a Stop passes and the count is reset.
+func TestStopHookCountsStopsWhoseDependenciesFail(t *testing.T) {
+	h := &harness{depsErr: errors.New("git rev-parse: timed out"), attempts: &memoryAttempts{}}
+	event := map[string]any{"hook_event_name": "Stop", "cwd": "/r", "session_id": "s"}
+	for attempt := 1; attempt <= usecase.MaxStopAttempts; attempt++ {
+		code, out := runHook(t, h, event)
+		if code != 0 || out["decision"] != "block" || !strings.Contains(fmt.Sprint(out["reason"]), "BLOCKED: git rev-parse: timed out") {
+			t.Fatalf("stop %d: exit %d, output %v; want it blocked with the reason", attempt, code, out)
+		}
+		h.stdout.Reset()
+	}
+	code, out := runHook(t, h, event)
+	if code != 0 || out["systemMessage"] == nil || !strings.Contains(fmt.Sprint(out["systemMessage"]), "the work is NOT done") {
+		t.Fatalf("stop %d: exit %d, output %v; want it escalated", usecase.MaxStopAttempts+1, code, out)
+	}
+	h.stdout.Reset()
+	h.depsErr = fmt.Errorf("wrapped: %w", ErrNoRepository)
+	if code, out := runHook(t, h, event); code != 0 || out != nil || h.attempts.counts["s/"] != 0 {
+		t.Fatalf("outside any repository: exit %d, output %v, count %d; want a silent pass that resets the count", code, out, h.attempts.counts["s/"])
 	}
 }
 
@@ -202,8 +255,10 @@ func TestHookFailures(t *testing.T) {
 		{"garbage", "not json", &harness{}, 2},
 		{"no event", `{"cwd":"/r"}`, &harness{}, 2},
 		{"outside any repository", `{"cwd":"/tmp","hook_event_name":"Stop"}`, &harness{depsErr: fmt.Errorf("wrapped: %w", ErrNoRepository)}, 0},
-		{"broken dependencies", `{"cwd":"/r","hook_event_name":"Stop"}`, &harness{depsErr: errors.New("packs broken")}, 2},
-		{"stop check fails", `{"cwd":"/r","hook_event_name":"Stop"}`, &harness{stop: &fakeStop{err: errors.New("disk full")}}, 2},
+		{"broken dependencies", `{"cwd":"/r","hook_event_name":"PreToolUse"}`, &harness{depsErr: errors.New("packs broken")}, 2},
+		{"stop not counted", `{"cwd":"/r","hook_event_name":"Stop"}`, &harness{attempts: &memoryAttempts{countErr: errors.New("disk full")}}, 2},
+		{"stop count not reset", `{"cwd":"/r","hook_event_name":"Stop"}`, &harness{attempts: &memoryAttempts{resetErr: errors.New("read-only")}}, 2},
+		{"stop without a counter", `{"cwd":"/r","hook_event_name":"Stop"}`, &harness{noAttempts: true}, 2},
 		{"unknown event", `{"cwd":"/r","hook_event_name":"Notification"}`, &harness{}, 0},
 	}
 	for _, tt := range tests {
@@ -461,7 +516,7 @@ func TestHookWalksABoundedNumberOfParents(t *testing.T) {
 	}
 	tree := &vanishedTree{missing: missingEverywhere}
 	var stdout, stderr bytes.Buffer
-	stdin := strings.NewReader(hookEvent(map[string]any{"hook_event_name": "Stop", "cwd": cwd}))
+	stdin := strings.NewReader(hookEvent(map[string]any{"hook_event_name": "PreToolUse", "cwd": cwd, "tool_name": "Bash"}))
 	code := New("1.2.3", stdin, &stdout, &stderr, tree.deps).Run(t.Context(), []string{"hook"})
 	if code != 2 || len(tree.visited) != maxVanishedLevels+1 || !strings.Contains(stderr.String(), "nearest parents") {
 		t.Fatalf("exit %d after %d directories, stderr %q", code, len(tree.visited), stderr.String())

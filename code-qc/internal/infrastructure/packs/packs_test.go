@@ -137,6 +137,22 @@ func TestReadDirBounds(t *testing.T) {
 	}
 }
 
+// The conventions folder is where agents can write, so a link in its
+// place is refused, not followed: it could lead to packs the repository
+// does not hold (H-7, SR-20a).
+func TestReadDirRefusesALinkedFolder(t *testing.T) {
+	dir := t.TempDir()
+	writePack(t, dir, "flat", validPack, "Keep it flat.")
+	link := filepath.Join(t.TempDir(), "conventions")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skipf("symlinks unavailable here: %v", err)
+	}
+	packs, err := ReadDir(link, domain.PackProject)
+	if err == nil || !strings.Contains(err.Error(), "must be a directory, found a symlink") {
+		t.Fatalf("ReadDir(a link) = %+v, %v; want the link refused", packs, err)
+	}
+}
+
 func TestReadFolderRefusesSymlinksAndBadFiles(t *testing.T) {
 	dir := t.TempDir()
 	writePack(t, dir, "flat", validPack, "Keep it flat.")

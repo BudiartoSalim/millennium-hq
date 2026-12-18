@@ -17,9 +17,28 @@ import (
 func elsewhere(t *testing.T) string {
 	t.Helper()
 	dir := resolvedTempDir(t)
+	assertInNoRepository(t, dir)
 	t.Chdir(dir)
 	t.Setenv(projectDirVariable, "")
 	return dir
+}
+
+// assertInNoRepository fails, saying why, when a folder above dir, outside
+// the test's own folders, has a `.git` entry of any kind: the engine counts
+// that folder as one agents can write, rightly, and the tests that need a
+// directory in no repository cannot show anything there. A sandbox can
+// put such an entry, a device, in the temporary directory's parents while
+// other commands run.
+func assertInNoRepository(t *testing.T, dir string) {
+	t.Helper()
+	for p := filepath.Dir(dir); ; p = filepath.Dir(p) {
+		if info, err := os.Lstat(filepath.Join(p, ".git")); err == nil {
+			t.Fatalf("%s has a .git entry (%s), so %s is in a repository the environment made, not in none as this test needs; run the tests where no parent of the temporary directory has one", p, info.Mode().Type(), dir)
+		}
+		if filepath.Dir(p) == p {
+			return
+		}
+	}
 }
 
 // sessionPaths are the folders agents can write around dir, each once.

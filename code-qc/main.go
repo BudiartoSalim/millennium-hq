@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -47,18 +48,45 @@ var version = "dev"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := cli.New(version, os.Stdin, os.Stdout, os.Stderr, buildDeps).Run(ctx, os.Args[1:])
+	code := newApp(os.Stdin, os.Stdout, os.Stderr).Run(ctx, os.Args[1:])
 	stop()
 	// No program outlives the engine, after SIGINT or SIGTERM too (SR-22c).
 	starter.KillAll()
 	os.Exit(code)
 }
 
+// newApp builds the application: the commands over the dependencies of the
+// repository each runs in, and the Stop counter, which needs none, so a
+// Stop is counted before the repository is opened (SR-22f).
+func newApp(stdin io.Reader, stdout, stderr io.Writer) *cli.App {
+	private := statestore.PrivateLocations()
+	attempts := usecase.NewStopAttempts(statestore.New(private.State, private.Place))
+	return cli.New(version, stdin, stdout, stderr, buildDeps).WithStopAttempts(attempts)
+}
+
+// buildDeps builds the dependencies of the repository dir is about and,
+// when dir lies in another repository nested in that one, of that one on
+// demand (SR-24).
 func buildDeps(ctx context.Context, dir string) (cli.Deps, error) {
-	repo, err := openRepository(ctx, dir)
+	repo, err := openRepository(ctx, dir, gitrepo.Open)
 	if err != nil {
 		return cli.Deps{}, err
 	}
+	deps, err := repositoryDeps(ctx, repo)
+	if err == nil && repo.OwnRepositoryElsewhere() {
+		deps.Nested = func(ctx context.Context) (cli.Deps, error) {
+			own, err := openRepository(ctx, dir, gitrepo.OpenOwn)
+			if err != nil {
+				return cli.Deps{}, err
+			}
+			return repositoryDeps(ctx, own)
+		}
+	}
+	return deps, err
+}
+
+// repositoryDeps builds the dependencies of repo.
+func repositoryDeps(ctx context.Context, repo *gitrepo.Repository) (cli.Deps, error) {
 	builtinPacks, err := packs.Builtin()
 	if err != nil {
 		return cli.Deps{}, fmt.Errorf("load the builtin convention packs (an engine bug): %w", err)
@@ -82,7 +110,7 @@ func buildDeps(ctx context.Context, dir string) (cli.Deps, error) {
 		Config:          loadConfig,
 		Explain:         usecase.NewExplainFile(loadConfig),
 		Guard:           usecase.NewGuardToolCall(loadConfig),
-		Stop:            usecase.NewStopCheck(runGates, statestore.New(private.State, private.Place)),
+		Stop:            usecase.NewStopCheck(runGates),
 		Scope:           usecase.NewCheckScope(loadConfig, repo),
 		Apply:           usecase.NewApplyConfig(configfile.Codec{}, files, writer),
 		Discover:        usecase.NewDiscover(repo, repo, files.Committed),
@@ -136,7 +164,7 @@ func newAnalyzers(ctx context.Context, root string, tools *toolpath.Tools, compi
 // openRepository opens the repository containing dir, the current directory
 // when dir is empty, and reports a directory outside any repository as
 // cli.ErrNoRepository and one that does not exist as cli.ErrNoDirectory.
-func openRepository(ctx context.Context, dir string) (*gitrepo.Repository, error) {
+func openRepository(ctx context.Context, dir string, open func(context.Context, string) (*gitrepo.Repository, error)) (*gitrepo.Repository, error) {
 	if dir == "" {
 		wd, err := os.Getwd()
 		if err != nil {
@@ -144,7 +172,7 @@ func openRepository(ctx context.Context, dir string) (*gitrepo.Repository, error
 		}
 		dir = wd
 	}
-	repo, err := gitrepo.Open(ctx, dir)
+	repo, err := open(ctx, dir)
 	switch {
 	case errors.Is(err, gitrepo.ErrNotRepository):
 		return nil, fmt.Errorf("%s: %w", dir, cli.ErrNoRepository)

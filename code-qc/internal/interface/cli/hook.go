@@ -40,17 +40,20 @@ func (a *App) hook(ctx context.Context) int {
 		fmt.Fprintf(a.stderr, "millennium-code-qc: %v\n", err)
 		return exitBlocked
 	}
-	err = a.withHookDeps(ctx, in.Cwd, func(deps Deps) error {
-		switch in.Event {
-		case "PreToolUse":
-			return a.preToolUse(ctx, deps, in)
-		case "Stop", "SubagentStop":
-			return a.stopHook(ctx, deps, in)
-		case "SessionStart", "SubagentStart":
-			return a.brief(ctx, deps, in.Event)
-		}
-		return nil
-	})
+	switch in.Event {
+	case "Stop", "SubagentStop":
+		err = a.stopEvent(ctx, in)
+	default:
+		err = a.withHookDeps(ctx, in.Cwd, func(deps Deps) error {
+			switch in.Event {
+			case "PreToolUse":
+				return a.preToolUse(ctx, deps, in)
+			case "SessionStart", "SubagentStart":
+				return a.brief(ctx, deps, in.Event)
+			}
+			return nil
+		})
+	}
 	if errors.Is(err, ErrNoRepository) {
 		return exitPass
 	}
@@ -132,26 +135,55 @@ func readHookInput(r io.Reader) (hookInput, error) {
 	return in, nil
 }
 
-// preToolUse decides a tool call: it locates the paths the call names as
-// far as the guard needs, keeps every agent out of the local configs, and
-// hands the call to the guard.
+// preToolUse decides a tool call: the guard of the repository deps are
+// for decides it, and when the working directory lies in another
+// repository nested in that one, that repository's guard too, so a call
+// either denies is denied (SR-24).
 func (a *App) preToolUse(ctx context.Context, deps Deps, in hookInput) error {
-	call := domain.ToolCall{Tool: in.ToolName, Role: domain.RoleOf(in.AgentType), Command: stringField(in.ToolInput, "command")}
-	named, err := toolPaths(in, hostPaths)
+	decision, err := guardCall(ctx, deps, in)
+	if err == nil && !decision.Deny && deps.Nested != nil {
+		decision, err = guardNested(ctx, deps, in)
+	}
 	if err != nil {
 		return err
 	}
-	if call, err = locate(ctx, deps, call, named); err != nil {
-		return err
-	}
-	if writesLocalConfig(deps, call) {
-		return a.deny("millennium-code-qc: local configs are protected: agents never change the rules they are checked against; the user changes them with `millennium-code-qc config apply --local`")
-	}
-	decision := deps.Guard.Execute(ctx, call)
 	if !decision.Deny {
 		return nil
 	}
 	return a.deny(decision.Reason)
+}
+
+// guardCall is the decision of the guard of the repository deps are for:
+// it locates the paths the call names as far as the guard needs, keeps
+// every agent out of the local configs, and hands the call to the guard.
+func guardCall(ctx context.Context, deps Deps, in hookInput) (domain.GuardDecision, error) {
+	call := domain.ToolCall{Tool: in.ToolName, Role: domain.RoleOf(in.AgentType), Command: stringField(in.ToolInput, "command")}
+	named, err := toolPaths(in, hostPaths)
+	if err != nil {
+		return domain.GuardDecision{}, err
+	}
+	if call, err = locate(ctx, deps, call, named); err != nil {
+		return domain.GuardDecision{}, err
+	}
+	if writesLocalConfig(deps, call) {
+		return domain.GuardDecision{Deny: true, Reason: "millennium-code-qc: local configs are protected: agents never change the rules they are checked against; the user changes them with `millennium-code-qc config apply --local`"}, nil
+	}
+	return deps.Guard.Execute(ctx, call), nil
+}
+
+// guardNested is the decision of the guard of the repository the working
+// directory lies in, nested in the one deps are for. One that cannot be
+// opened blocks, but for no repository at all.
+func guardNested(ctx context.Context, deps Deps, in hookInput) (domain.GuardDecision, error) {
+	nested, err := deps.Nested(ctx)
+	defer release(nested)
+	if errors.Is(err, ErrNoRepository) {
+		return domain.GuardDecision{}, nil
+	}
+	if err != nil {
+		return domain.GuardDecision{}, fmt.Errorf("the working directory's own repository, inside %s: %w", domain.QuoteUntrusted(deps.Root, maxRootShown), err)
+	}
+	return guardCall(ctx, nested, in)
 }
 
 func (a *App) deny(reason string) error {
@@ -165,11 +197,87 @@ func stringField(fields map[string]any, name string) string {
 	return value
 }
 
-func (a *App) stopHook(ctx context.Context, deps Deps, in hookInput) error {
-	verdict, err := deps.Stop.Execute(ctx, in.SessionID+"/"+in.AgentID)
+// stopEvent decides a Stop. It is counted before anything else, so a Stop
+// that never answers still counts (SR-22f); then the gates run, and
+// dependencies that cannot be built are a problem like a gate run that
+// cannot decide: the agent is sent back, and let go with the user told once
+// usecase.MaxStopAttempts Stops in a row did not pass.
+func (a *App) stopEvent(ctx context.Context, in hookInput) error {
+	if a.attempts == nil {
+		return errors.New("this engine was built without a place to count Stop attempts (an engine bug), so the Stop is blocked")
+	}
+	attempt, err := a.attempts.Start(in.SessionID + "/" + in.AgentID)
 	if err != nil {
 		return err
 	}
+	verdict, err := a.attempts.Finish(attempt, a.stopRuns(ctx, in.Cwd))
+	if err != nil {
+		return err
+	}
+	return a.answerStop(verdict)
+}
+
+// stopRuns are the runs of the gates a Stop makes in the repository of the
+// event's cwd: none outside any repository, where nothing is checked.
+func (a *App) stopRuns(ctx context.Context, cwd string) []usecase.StopRun {
+	var runs []usecase.StopRun
+	err := a.withHookDeps(ctx, cwd, func(deps Deps) error {
+		runs = repositoryRuns(ctx, deps)
+		return nil
+	})
+	switch {
+	case errors.Is(err, ErrNoRepository):
+		return nil
+	case err != nil:
+		return []usecase.StopRun{{Problem: err}}
+	}
+	return runs
+}
+
+// repositoryRuns runs the gates of the repository deps are for and, when
+// the working directory lies in another repository nested in it that is
+// opted in, that one's too, each named then (SR-24).
+func repositoryRuns(ctx context.Context, deps Deps) []usecase.StopRun {
+	report, err := deps.Stop.Execute(ctx)
+	run := usecase.StopRun{Report: report, Problem: err}
+	if deps.Nested == nil {
+		return []usecase.StopRun{run}
+	}
+	nested, ok := nestedRun(ctx, deps)
+	if !ok {
+		return []usecase.StopRun{run}
+	}
+	run.Repository = repositoryName(deps.Root)
+	return []usecase.StopRun{run, nested}
+}
+
+// nestedRun is the run of the gates of the repository the working
+// directory lies in, nested in the one deps are for, and whether it is one
+// to report: not when that repository is not opted in.
+func nestedRun(ctx context.Context, deps Deps) (usecase.StopRun, bool) {
+	nested, err := deps.Nested(ctx)
+	defer release(nested)
+	switch {
+	case errors.Is(err, ErrNoRepository):
+		return usecase.StopRun{}, false
+	case err != nil:
+		return usecase.StopRun{Repository: "the working directory's own repository, inside " + repositoryName(deps.Root), Problem: err}, true
+	}
+	report, err := nested.Stop.Execute(ctx)
+	run := usecase.StopRun{Repository: repositoryName(nested.Root), Report: report, Problem: err}
+	return run, err != nil || report.Enabled
+}
+
+// maxRootShown bounds a repository's root in a message.
+const maxRootShown = 200
+
+// repositoryName names the repository at root in a Stop's answer.
+func repositoryName(root string) string {
+	return "the repository at " + domain.QuoteUntrusted(root, maxRootShown)
+}
+
+// answerStop tells the harness the verdict: nothing for a pass.
+func (a *App) answerStop(verdict usecase.StopVerdict) error {
 	switch {
 	case verdict.Block:
 		return a.writeHookJSON(map[string]any{"decision": "block", "reason": stopMessage(verdict, "fix them before stopping")})
@@ -180,12 +288,19 @@ func (a *App) stopHook(ctx context.Context, deps Deps, in hookInput) error {
 	return nil
 }
 
+// stopMessage is each run's report, or the problem that kept it from
+// running, headed by the repository's name when there are more than one.
 func stopMessage(v usecase.StopVerdict, ending string) string {
 	var body bytes.Buffer
-	if v.Problem != "" {
-		fmt.Fprintf(&body, "millennium-code-qc: BLOCKED: %s\n", v.Problem)
-	} else {
-		writeText(&body, v.Report, "changed files")
+	for _, run := range v.Runs {
+		if run.Repository != "" {
+			fmt.Fprintf(&body, "millennium-code-qc: in %s:\n", run.Repository)
+		}
+		if run.Problem != nil {
+			fmt.Fprintf(&body, "millennium-code-qc: BLOCKED: %v\n", run.Problem)
+		} else {
+			writeText(&body, run.Report, "changed files")
+		}
 	}
 	return fmt.Sprintf("%smillennium-code-qc gates (attempt %d): %s.", body.String(), v.Attempt, ending)
 }

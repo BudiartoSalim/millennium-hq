@@ -213,7 +213,7 @@ func TestPinnedRepository(t *testing.T) {
 	abs := func(name string) string { return t.TempDir() + "/" + name }
 	gitDir, common, top := abs(".git"), abs("common"), abs("top")
 	repo, err := pinnedRepository([]byte(gitDir + "\n" + common + "\n" + top + "\n"))
-	if err != nil || repo.gitDir != gitDir || repo.commonDir != common || repo.Root() != top {
+	if err != nil || repo.gitDir != gitDir || repo.commonDir != common || repo.top != top {
 		t.Fatalf("pinnedRepository = %+v, %v", repo, err)
 	}
 	for name, out := range map[string]string{
@@ -245,7 +245,7 @@ func TestPinnedFromTop(t *testing.T) {
 	}
 	for _, tt := range tests {
 		repo, err := pinnedFromTop(top, []byte(tt.out))
-		if err != nil || repo.Root() != top || repo.gitDir != tt.wantGit || repo.commonDir != tt.wantCommon {
+		if err != nil || repo.gitDir != tt.wantGit || repo.commonDir != tt.wantCommon {
 			t.Errorf("%s: pinnedFromTop = %+v, %v; want %s and %s", tt.name, repo, err, tt.wantGit, tt.wantCommon)
 		}
 	}

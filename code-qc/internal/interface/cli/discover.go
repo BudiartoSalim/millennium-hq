@@ -26,6 +26,9 @@ func (a *App) discover(ctx context.Context, args []string) int {
 	}
 	var result usecase.DiscoverResult
 	err := a.withDeps(ctx, func(deps Deps) (err error) {
+		if err := refuseMoved(ctx, deps); err != nil {
+			return err
+		}
 		result, err = deps.Discover.Execute(ctx)
 		return err
 	})

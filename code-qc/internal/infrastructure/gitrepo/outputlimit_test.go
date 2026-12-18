@@ -83,8 +83,8 @@ func TestOpenIsBounded(t *testing.T) {
 		t.Fatal("Open succeeded with every rev-parse refused")
 	}
 	for name, locate := range map[string]func() error{
-		"git 2.31 or later": func() error { _, err := locateAbsolute(t.Context(), in); return err },
-		"an older git":      func() error { _, err := locateFromTop(t.Context(), in); return err },
+		"git 2.31 or later": func() error { _, err := locateAbsolute(t.Context(), in, anchor{}); return err },
+		"an older git":      func() error { _, err := locateFromTop(t.Context(), in, anchor{}); return err },
 	} {
 		if err := locate(); err == nil || !strings.Contains(err.Error(), "printed more than 2 bytes") {
 			t.Fatalf("%s: err = %v; want rev-parse refused", name, err)

@@ -53,19 +53,26 @@ func Builtin() ([]domain.Pack, error) {
 	return loadFS(builtin, "builtin")
 }
 
-func loadFS(files fs.FS, root string) ([]domain.Pack, error) {
-	entries, err := fs.ReadDir(files, root)
+// packFS is what the built-in packs are read from: the files embedded in
+// the engine, or a test's. Neither is a place agents can write.
+type packFS interface {
+	ReadDir(name string) ([]fs.DirEntry, error)
+	ReadFile(name string) ([]byte, error)
+}
+
+func loadFS(files packFS, root string) ([]domain.Pack, error) {
+	entries, err := files.ReadDir(root)
 	if err != nil {
 		return nil, fmt.Errorf("list the built-in packs: %w", err)
 	}
 	var out []domain.Pack
 	for _, entry := range entries {
 		dir := root + "/" + entry.Name()
-		pack, err := fs.ReadFile(files, dir+"/"+PackFile)
+		pack, err := files.ReadFile(dir + "/" + PackFile)
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", dir, err)
 		}
-		guide, err := fs.ReadFile(files, dir+"/"+GuideFile)
+		guide, err := files.ReadFile(dir + "/" + GuideFile)
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", dir, err)
 		}
@@ -80,17 +87,19 @@ func loadFS(files fs.FS, root string) ([]domain.Pack, error) {
 
 // ReadDir reads every pack folder in dir. A missing dir holds no packs;
 // anything else in it that is not a pack folder is an error, so a broken or
-// planted pack never goes unnoticed.
+// planted pack never goes unnoticed. dir is where agents can write, so it
+// is listed through strictfile (SR-20a): a link in its place is refused,
+// not followed, and more than maxPacks entries are refused without being
+// listed whole.
 func ReadDir(dir string, origin domain.PackOrigin) ([]domain.Pack, error) {
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
+	entries, err := strictfile.ReadDir(dir, maxPacks)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		return nil, nil
-	}
-	if err != nil {
+	case errors.Is(err, strictfile.ErrTooManyEntries):
+		return nil, fmt.Errorf("%s holds more than %d entries; at most %d packs are read", dir, maxPacks, maxPacks)
+	case err != nil:
 		return nil, fmt.Errorf("list %s: %w", dir, err)
-	}
-	if len(entries) > maxPacks {
-		return nil, fmt.Errorf("%s holds %d entries; at most %d packs are read", dir, len(entries), maxPacks)
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	var out []domain.Pack

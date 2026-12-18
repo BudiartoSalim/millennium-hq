@@ -106,6 +106,23 @@ decisions and evidence are in
   elsewhere: every write blocks until you remove the record, then run
   `git worktree prune`. A named pipe, a folder or another special file
   there blocks at once instead of holding git and the hook.
+- **A repository git takes from elsewhere blocks when it is opted in.**
+  With `core.worktree` (in `.git/config`, or in `config.worktree` with
+  `extensions.worktreeConfig`), `GIT_DIR` or `GIT_WORK_TREE` set, git
+  would check another tree than the one agents change, such as a clean
+  copy, so a Stop would pass while the real tree fails. Every hook and
+  command now checks the folder whose `.git` it found itself, and in an
+  opted-in repository blocks with a message naming the setting, its file
+  and how to remove it; a repository that is not opted in passes as
+  before. Start Claude Code or pi without `GIT_DIR` and `GIT_WORK_TREE`
+  (`env -u GIT_DIR -u GIT_WORK_TREE claude`). When `GIT_DIR`,
+  `GIT_CEILING_DIRECTORIES` or a mount boundary makes git find no
+  repository where a working tree holds `.millennium/config.json`, the
+  hooks block instead of passing. See docs/checks.md.
+- **A Stop whose repository cannot be opened is a block, counted.** It
+  was a hook error (exit 2); it now sends the agent back with the reason,
+  like a gate run that cannot decide, and after 3 such Stops in a row the
+  turn ends with a warning to you. See docs/hooks.md.
 
 ### Engine
 
@@ -161,6 +178,21 @@ decisions and evidence are in
   follow. See docs/checks.md and docs/hooks.md.
 - **A refused folder is shown quoted**, cut to 200 characters, in every
   message that names one.
+- **A repository nested in the project no longer moves Stop or turns the
+  guard off.** With `CLAUDE_PROJECT_DIR` set, a session working in a
+  repository of its own inside the project (`git init nested`) is checked
+  against the project's repository: Stop runs the project's gates and the
+  guard guards the project. When the nested repository is opted in, its
+  own gates run as well and its rules are protected too. The project's
+  worktrees and submodules are checked as their own repositories, as
+  before. See docs/hooks.md.
+- **Stops that never answer still escalate.** A Stop is counted when it
+  starts, so a Stop killed by the harness, cut off by its time budget or
+  crashed counts toward the 3, and the next one escalates.
+- **`go.mod`, the Go files beside changed code and the convention-pack
+  folders are read strictly**: a named pipe or a device there is refused
+  at once, a `go.mod` or a pack folder that is a link is refused, and a Go
+  file may still be a link to a regular file, as `go build` reads it.
 
 ### Release and CI
 

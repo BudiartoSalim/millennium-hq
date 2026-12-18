@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"millennium-code-qc/internal/application/port"
 )
 
 // plantGit writes a git in dir that leaves a marker, puts dir first on PATH
@@ -77,15 +79,17 @@ func TestOpenWithTheSessionStartedInTheRoot(t *testing.T) {
 }
 
 // Nor does a root that is git's own answer count, while the repository's
-// main checkout still does (SR-1).
+// main checkout still does (SR-1). Git's answer is never the root: with no
+// `.git` around the cwd, the root is where git ran, and the repository is
+// one git takes from the environment (SR-23d, U-26).
 func TestOpenDoesNotCountARootGitAnswers(t *testing.T) {
 	outside := elsewhere(t)
 	main, _, _ := worktreeRepo(t)
 	t.Setenv("GIT_DIR", filepath.Join(main, ".git"))
 	t.Setenv("GIT_WORK_TREE", "/")
 	repo := open(t, outside)
-	if repo.Root() != "/" {
-		t.Fatalf("git answered %s, so this test shows nothing", repo.Root())
+	if repo.Root() != outside || !errors.Is(repo.Supported(), port.ErrMovedRepository) {
+		t.Fatalf("git answered /: Root() = %s, Supported() = %v; want %s, and the repository reported as taken from elsewhere", repo.Root(), repo.Supported(), outside)
 	}
 	if err := repo.Tools().Check(outside); err != nil {
 		t.Errorf("Check(%s) = %v", outside, err)

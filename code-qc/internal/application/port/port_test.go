@@ -3,6 +3,7 @@ package port
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -126,5 +127,18 @@ func TestAnalyzeRuntime(t *testing.T) {
 				t.Fatalf("AnalyzeRuntime = %+v, %v; want path %q, known runtime %v, error %v", facts, err, tt.wantPath, tt.wantKnown, tt.wantErr)
 			}
 		})
+	}
+}
+
+// The use cases tell a repository taken from elsewhere from a missing
+// config by these sentinels, so neither may match the other, wrapped or
+// not.
+func TestSentinelsAreDistinct(t *testing.T) {
+	moved := fmt.Errorf("git takes it from core.worktree: %w", ErrMovedRepository)
+	if errors.Is(moved, ErrConfigNotFound) || !errors.Is(moved, ErrMovedRepository) {
+		t.Fatalf("a moved repository: errors.Is says %v for ErrConfigNotFound, %v for ErrMovedRepository", errors.Is(moved, ErrConfigNotFound), errors.Is(moved, ErrMovedRepository))
+	}
+	if errors.Is(fmt.Errorf("load: %w", ErrConfigNotFound), ErrMovedRepository) {
+		t.Fatal("a missing config counts as a moved repository")
 	}
 }

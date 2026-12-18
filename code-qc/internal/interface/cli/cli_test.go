@@ -85,6 +85,8 @@ type harness struct {
 	explain        *fakeExplain
 	guard          *fakeGuard
 	stop           *fakeStop
+	attempts       *memoryAttempts
+	noAttempts     bool
 	scope          *fakeScope
 	applier        *fakeApplier
 	discover       *fakeDiscover
@@ -95,6 +97,7 @@ type harness struct {
 	terminal       bool
 	config         fakeConfig
 	depsErr        error
+	nested         *nestedRepository
 	gotDir         string
 	stdin          bytes.Buffer
 	stdout, stderr bytes.Buffer
@@ -133,11 +136,40 @@ func (h *harness) run(t *testing.T, args ...string) int {
 		h.gotDir = dir
 		return Deps{Gates: h.gates, Audit: h.audit, Config: h.config, Explain: h.explain, Guard: h.guard,
 			Stop: h.stop, Scope: h.scope, Apply: h.applier, Discover: h.discover, Conventions: h.conventions, Root: h.root, LocalConfigDir: h.localDir, RepoPath: repoPath, ReadProposal: readProposalFile,
-			OtherWorktrees: func(context.Context) ([]string, error) { return h.worktrees, nil }, ResolvePath: resolveAsNamed, ResolveLocation: locateAsNamed}, h.depsErr
+			OtherWorktrees: func(context.Context) ([]string, error) { return h.worktrees, nil }, ResolvePath: resolveAsNamed, ResolveLocation: locateAsNamed,
+			Nested: h.nested.deps()}, h.depsErr
 	}
 	app := New("1.2.3", &h.stdin, &h.stdout, &h.stderr, deps)
+	if h.attempts == nil {
+		h.attempts = &memoryAttempts{}
+	}
+	if !h.noAttempts {
+		app.WithStopAttempts(usecase.NewStopAttempts(h.attempts))
+	}
 	app.terminal = func() bool { return h.terminal }
 	return app.Run(t.Context(), args)
+}
+
+// nestedRepository is the repository the working directory lies in,
+// nested in the one a harness's dependencies are for (Deps.Nested).
+type nestedRepository struct {
+	guard  *fakeGuard
+	stop   *fakeStop
+	root   string
+	err    error
+	closed int
+}
+
+// deps is the Deps.Nested of n: nil without a nested repository.
+func (n *nestedRepository) deps() func(context.Context) (Deps, error) {
+	if n == nil {
+		return nil
+	}
+	return func(context.Context) (Deps, error) {
+		return Deps{Guard: n.guard, Stop: n.stop, Root: n.root, Config: fakeConfig{}, RepoPath: repoPath,
+			OtherWorktrees: func(context.Context) ([]string, error) { return nil, nil }, ResolvePath: resolveAsNamed, ResolveLocation: locateAsNamed,
+			Close: func() { n.closed++ }}, n.err
+	}
 }
 
 // readProposalFile stands in for the strict reader main wires in, which
