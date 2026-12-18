@@ -142,7 +142,6 @@ func TestTypeScriptHelperLoadsTheEnginesCopy(t *testing.T) {
 	root := repoWith(t, map[string]string{"web/package.json": "{}"})
 	linkTypeScript(t, filepath.Join(root, "web"), fixture)
 	compilers := tsrelease.New(root, toolpathtest.Trusted(root))
-	t.Cleanup(func() { _ = compilers.Close() })
 	api, err := (&typeScriptAPIs{root: root, compilers: compilers, loaded: map[string]bool{}}).api("web/src/a.ts")
 	if err != nil {
 		t.Fatal(err)

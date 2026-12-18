@@ -80,34 +80,21 @@ func TestCopyIsNeverKeptWhereAgentsWrite(t *testing.T) {
 	}
 }
 
-// AC-2, SR-4: with neither private place, the copy is in a fresh temporary
-// folder, its owner's only, removed by Close. One in a temporary directory
-// agents write is refused.
-func TestCopyWithoutAPrivatePlaceIsTemporary(t *testing.T) {
+// AC-2, SR-12 (U-16): with neither private place, no copy is made: the
+// error says why each place could not be used and what to set, and the
+// temporary directory holds nothing.
+func TestCopyWithoutAPrivatePlaceIsNotMade(t *testing.T) {
 	privateEnv(t, false, false)
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
-	c, root := testCompiler(t)
-	if err := c.place(testBytes()); err != nil {
-		t.Fatal(err)
+	t.Setenv("TMP", tmp)
+	c, _ := testCompiler(t)
+	_, cacheErr := os.UserCacheDir()
+	assertNoPlace(t, c.place(testBytes()), "CLAUDE_PLUGIN_DATA is not set", "the user cache directory is not known: "+cacheErr.Error())
+	if c.dir != "" {
+		t.Fatalf("the compiler runs from %s", c.dir)
 	}
-	if !inside(c.dir, tmp) {
-		t.Fatalf("the copy is at %s, want it in %s", c.dir, tmp)
-	}
-	assertCopy(t, c.dir)
-	if info, err := os.Stat(c.dir); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
-		t.Fatalf("the temporary copy: %v, %v; want mode 0700", info.Mode(), err)
-	}
-	if err := c.owner.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(c.dir); err == nil {
-		t.Fatal("Close left the temporary copy")
-	}
-	t.Setenv("TMPDIR", filepath.Join(root, "tmp"))
-	if err := c.place(testBytes()); err == nil || !strings.Contains(err.Error(), "the temporary directory") {
-		t.Fatalf("a temporary directory in the repository: %v", err)
-	}
+	assertEmpty(t, tmp, "with no private place")
 }
 
 // SR-4: before each run the copy is hashed again, and an entry that is not
@@ -151,29 +138,40 @@ func TestReadyMakesADamagedCopyAnew(t *testing.T) {
 	}
 }
 
-// SR-4: a copy that cannot be made anew where it was is replaced by a fresh
-// temporary one; a package that changed since fails instead.
-func TestReadyFallsBackToATemporaryCopy(t *testing.T) {
+// SR-4, SR-12: a copy that cannot be made anew where it was is made in the
+// next private place; with none left, Ready fails and makes nothing in the
+// temporary directory. A package that changed since fails too.
+func TestReadyMovesTheCopyToTheNextPlace(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a folder its owner cannot write")
 	}
-	data, _ := privateEnv(t, true, false)
-	t.Setenv("TMPDIR", t.TempDir())
+	data, cache := privateEnv(t, true, true)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
 	c, _ := testCompiler(t)
 	if err := c.place(testBytes()); err != nil {
 		t.Fatal(err)
 	}
+	for _, place := range []string{filepath.Join(data, "typescript"), filepath.Join(cache, "millennium")} {
+		mkdir(t, place)
+		if err := os.Chmod(place, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(place, 0o700) })
+	}
 	changeByte(t, filepath.Join(c.dir, "lib", "_tsc.js"))
-	place := filepath.Join(data, "typescript")
-	if err := os.Chmod(place, 0o500); err != nil {
+	if err := c.Ready(); err == nil || !strings.Contains(err.Error(), "no private place can be used") {
+		t.Fatalf("Ready with neither place writable: %v", err)
+	}
+	assertEmpty(t, tmp, "with neither place writable")
+	if err := os.Chmod(filepath.Join(cache, "millennium"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(place, 0o700) })
 	if err := c.Ready(); err != nil {
 		t.Fatal(err)
 	}
-	if !inside(c.dir, os.Getenv("TMPDIR")) {
-		t.Fatalf("the copy is at %s, want a temporary one", c.dir)
+	if !inside(c.dir, cache) {
+		t.Fatalf("the copy is at %s, want it in the user cache directory %s", c.dir, cache)
 	}
 	assertCopy(t, c.dir)
 	changeByte(t, filepath.Join(c.dir, "lib", "_tsc.js"))

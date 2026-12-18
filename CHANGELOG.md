@@ -22,7 +22,9 @@ decisions and evidence are in
   on `PATH` runs instead; when there is none, the gate blocks with
   `tool-missing`, naming where the ignored copy is, and for `git` every
   hook blocks. A Python found only in the repository's `.venv` blocks:
-  install Python 3.10 or newer outside the repository. Relative and empty
+  install Python 3.10 or newer outside the repository, and at least as new
+  as the Python syntax your project uses: the helper parses with that
+  Python, never a newer one in a repository virtualenv. Relative and empty
   `PATH` entries are ignored. Test suites, mypy and `npm` still run with
   your `PATH`, a virtualenv's included. See docs/checks.md.
 - **Only genuine TypeScript releases run.** The TypeScript checks run only
@@ -34,15 +36,21 @@ decisions and evidence are in
   package and the version it claims; `npm ci` restores a genuine one. The
   engine runs its own copy of the release, kept in the plugin's data
   directory (`$CLAUDE_PLUGIN_DATA/typescript`) or the user cache directory
-  (`millennium/typescript`), up to about 19 MB per version. See
-  docs/checks.md.
-- **`tsc` reuses no build-info file.** It runs with a new private
-  `--tsBuildInfoFile` and `--generateTrace null`, so it writes nothing
-  where `tsconfig.json`'s `tsBuildInfoFile` or `generateTrace` point, and
-  every type check is a full one: `incremental` saves no time in the gates.
-  The file's folder is made in the temporary directory only when that lies
-  outside the folders agents can write; a `TMPDIR` inside the repository
-  blocks with `tool-failed`, saying to set it elsewhere.
+  (`millennium/typescript`), up to about 19 MB per version, and never in a
+  temporary folder: when neither place can be used (unset, inside the
+  repository or reached through it, not writable), every TypeScript check
+  blocks with one message naming each place, why it could not be used and
+  what to set (`CLAUDE_PLUGIN_DATA`, or the user cache directory, to a
+  folder outside the repository). See docs/checks.md.
+- **`tsc` reuses no build-info file of the project.** It runs with
+  `--tsBuildInfoFile` naming the engine's own file and with
+  `--generateTrace null`, so it writes nothing where `tsconfig.json`'s
+  `tsBuildInfoFile` or `generateTrace` point, and a `.tsbuildinfo` in the
+  repository is never read. The engine's file is kept beside its copy of
+  TypeScript, one owner-only folder per project folder
+  (`typescript/tsbuildinfo/`), never in a temporary folder, and reused from
+  run to run; folders `tsc` has not written for 30 days are removed when a
+  new one is made.
 - **mypy runs in the full tier only.** It imports the plugins its config
   names, which are the project's code, so the hooks' fast tier no longer
   runs it; every fast-tier report says `not run: mypy` (`notRun` in JSON),
@@ -113,7 +121,10 @@ decisions and evidence are in
   `.pth` files and an editable install's `sitecustomize.py` do not run.
 - **node runs the compiler behind a module guard**: it loads only Node's
   own modules and the copy's files, without `NODE_OPTIONS`, `NODE_PATH`,
-  `NODE_ENV` and `TS_ETW_MODULE_PATH`, and without a compile cache; a plain
+  `NODE_ENV`, `TS_ETW_MODULE_PATH`, `NODE_COMPILE_CACHE` and
+  `NODE_COMPILE_CACHE_PORTABLE`, and with Node's compile cache off
+  (`NODE_DISABLE_COMPILE_CACHE=1`): nothing checks what a cache holds, and
+  a planted entry would run as code node read from the copy; a plain
   `--max-old-space-size` from `NODE_OPTIONS` is kept.
 - **Files read for analysis refuse a named pipe at once**, even one put in
   a file's place after it was looked at, as do the reads of worktree

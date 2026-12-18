@@ -12,8 +12,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
+	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/strictfile"
 )
 
@@ -90,14 +90,14 @@ func (p pkg) release(version string) (Release, error) {
 	}
 	if laterMajor.MatchString(version) {
 		return Release{}, fmt.Errorf("typescript %s in %s has no classic compiler API (TypeScript 7 replaced it); millennium's TypeScript checks need TypeScript 6 or older",
-			shown(version), p.display)
+			domain.QuoteUntrusted(version, maxShown), p.display)
 	}
 	newest, err := Newest()
 	if err != nil {
 		return Release{}, err
 	}
 	return Release{}, fmt.Errorf("%s claims TypeScript %s, which is not a release millennium runs: it runs only the stable releases from 4.0 to %s, as published, "+
-		"never a pre-release, a patched compiler or a release newer than the engine; install a listed release (%s)", p.display, shown(version), newest, fix)
+		"never a pre-release, a patched compiler or a release newer than the engine; install a listed release (%s)", p.display, domain.QuoteUntrusted(version, maxShown), newest, fix)
 }
 
 // read reads the files release lists from p, each opened without following
@@ -109,7 +109,7 @@ func (p pkg) read(release Release) (map[string][]byte, error) {
 		data, err := readListed(filepath.Join(p.path, filepath.FromSlash(f.Name)), f)
 		if err != nil {
 			return nil, fmt.Errorf("%s claims TypeScript %s, but its %s is not that release's: %v; reinstall the package (%s)",
-				p.display, shown(release.Version), f.Name, err, fix)
+				p.display, domain.QuoteUntrusted(release.Version, maxShown), f.Name, err, fix)
 		}
 		files[f.Name] = data
 	}
@@ -140,14 +140,4 @@ func readListed(path string, f File) ([]byte, error) {
 		return nil, errors.New("its content differs")
 	}
 	return data, nil
-}
-
-// shown is a claimed version as a message shows it: quoted, with every
-// byte that is not printable ASCII escaped, and shortened.
-func shown(version string) string {
-	if utf8.RuneCountInString(version) <= maxShown {
-		return strconv.QuoteToASCII(version)
-	}
-	cut := []rune(version)[:maxShown]
-	return strconv.QuoteToASCII(string(cut)) + "..."
 }

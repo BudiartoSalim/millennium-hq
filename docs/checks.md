@@ -20,7 +20,7 @@ How each language is read:
 |---|---|---|
 | Go | The Go standard library, inside the engine | Nothing extra |
 | TypeScript | The engine's own copy of the project's TypeScript compiler, through a small helper run with `node` (see [Genuine TypeScript only](#genuine-typescript-only)) | The project's dependencies installed (`npm ci`), with a genuine stable TypeScript release from 4.0 to 6.0.3: TypeScript 7 no longer ships the compiler API the helper uses, and blocks with a message saying so |
-| Python | Python's `ast` module, through a small helper | Python 3.10 or newer, installed outside the repository |
+| Python | Python's `ast` module, through a small helper | Python 3.10 or newer, installed outside the repository, and at least as new as the Python syntax the project uses: the helper parses with that Python, never a newer one in a repository virtualenv, so newer syntax is `analysis-failed` |
 | Shell | Line by line, for comments and risky constructs; `bash -n` and shellcheck in the `shell` gate | `bash`, and `shellcheck` unless `"shell": {"lint": "off"}` |
 
 Shell scripts are `.sh` and `.bash` files, and extensionless files whose
@@ -272,34 +272,37 @@ characters):
 | `<package> claims TypeScript "<version>", but its lib/tsc.js is not that release's: its content differs` (or `its size differs`, `it is missing`, `it is a symlink, not a regular file`) | A file the engine runs or reads is not the release's: a patched compiler (`patch-package`, an edited file), a partial install, a link. | Reinstall the project's dependencies (`npm ci`), which restores the genuine release byte for byte. A patched TypeScript cannot be approved. |
 | `typescript "<version>" in <package> has no classic compiler API (TypeScript 7 replaced it)` | TypeScript 7 or later. | Use TypeScript 6 or older for the checks. |
 | `it is in none of "<folder>", ..., and millennium looks for it only inside the repository` | No `node_modules/typescript` was found. | Install the project's dependencies (`npm ci`) inside the repository. |
-| `the engine could not keep its copy of TypeScript <version>` | No place for the copy could be used (see below). | Fix what the message names after it, such as a full disk or a plugin data directory inside the repository. |
+| `millennium runs TypeScript only from its own copy, which it keeps, with the scripts node runs and tsc's build-info files, in a private place, never in the repository or a temporary folder, and no private place can be used: <each place and why>` | Neither private place (see below) could be used: `CLAUDE_PLUGIN_DATA` and the user cache directory are unset, not absolute, inside the repository or reached through it, or cannot be written. No TypeScript check runs: `structure` reports it as `analysis-failed`, `build` as `tool-failed`. | Set `CLAUDE_PLUGIN_DATA`, or the user cache directory (`XDG_CACHE_HOME`, else `~/.cache`, on Linux; `~/Library/Caches` on macOS; `%LocalAppData%` on Windows), to a folder outside the repository that you can write. Claude Code sets `CLAUDE_PLUGIN_DATA` for its hooks. |
 | `millennium runs no script but its own, and <file> is not the one the engine wrote` | The file node was given changed after the engine wrote it. | Run the check again. |
 
 ### The engine's copy
 
-The engine keeps its copy of a release in the first of these where it is,
-or can be made, whole:
+The engine keeps its copy of a release in the first of these private
+places where it is, or can be made, whole:
 
 1. `$CLAUDE_PLUGIN_DATA/typescript/<version>`, the plugin's data
    directory, which sandboxed agents cannot write;
 2. `millennium/typescript/<version>` in the user cache directory
-   (`~/.cache` on Linux, `~/Library/Caches` on macOS, `%LocalAppData%` on
-   Windows);
-3. a fresh temporary folder readable by you only, removed when the run
-   ends.
+   (`$XDG_CACHE_HOME`, else `~/.cache`, on Linux; `~/Library/Caches` on
+   macOS; `%LocalAppData%` on Windows).
 
 A place that is not absolute, or lies in or is reached through a folder
-agents can write, is skipped. A copy holds the listed files under `lib/`
-and nothing else (19 MB for 6.0.3). It is built beside its place and
-renamed into it, and hashed again before every run, where an entry that is
-not listed fails it too; a copy that fails is made anew once from the
-project's package, read and checked again, and then replaced by a temporary
-one. Copies of versions you no longer use stay until you delete them; the
-engine makes a deleted one again. The scripts node runs for the engine
+agents can write, is skipped. There is no third place: never a temporary
+folder, since a hook may inherit the sandbox's `TMPDIR`, which agents
+write. When neither place can be used, every TypeScript check blocks with
+one message that names each place, why it could not be used and what to
+set (see the table above). A copy holds the listed files under `lib/` and
+nothing else (19 MB for 6.0.3). It is built beside its place and renamed
+into it, and hashed again before every run, where an entry that is not
+listed fails it too; a copy that fails is made anew once from the
+project's package, read and checked again, in the first place where that
+works. Copies of versions you no longer use stay until you delete them;
+the engine makes a deleted one again. The scripts node runs for the engine
 (the analyzer helper and the runner of `tsc`) are kept beside the copies,
-in `typescript/scripts/<sha256>.js`, or in a fresh temporary folder
-readable by you only, and node runs a script only when its bytes match the
-hash the engine gives it.
+in `typescript/scripts/<sha256>.js`, and node runs a script only when its
+bytes match the hash the engine gives it. `tsc`'s build-info files are
+kept there too (see [`build`](#build)). Each of these is written only
+when it is missing or has changed.
 
 `node` is a trusted tool (see
 [The programs the engine runs](#the-programs-the-engine-runs)), and runs
@@ -307,9 +310,11 @@ the copy with a module guard: whatever the environment says, it loads no
 module but Node's own and the copy's files, so the modules a compiler asks
 for on its own (`source-map-support`, `@microsoft/typescript-etw`) are not
 loaded from the repository. It runs without `NODE_OPTIONS`, `NODE_PATH`,
-`NODE_ENV` and `TS_ETW_MODULE_PATH`, and with
-`NODE_DISABLE_COMPILE_CACHE=1`, so no compile cache feeds it code it did
-not read from the copy. A plain `--max-old-space-size=<n>` in
+`NODE_ENV`, `TS_ETW_MODULE_PATH`, `NODE_COMPILE_CACHE` and
+`NODE_COMPILE_CACHE_PORTABLE`, and with `NODE_DISABLE_COMPILE_CACHE=1`:
+Node's compile cache stays off, since nothing checks what a cache holds,
+and a planted entry would run as the code of a file node read from the
+copy. A plain `--max-old-space-size=<n>` in
 `NODE_OPTIONS` is passed on as an argument (the last one), so a large
 project keeps the heap it needs.
 
@@ -383,7 +388,7 @@ Runs each language's own tools on the modules and projects a change touches.
 | `tsconfig-weakened` | The effective tsconfig, with `extends` resolved by `tsc --showConfig`, does not set `"strict": true`, or switches an option of the strict family (`strictNullChecks`, `noImplicitAny`, ...) back off. | Restore strict mode. |
 | `tsconfig-missing` | A TypeScript file has no `tsconfig.json` at or above it inside its component. | Add one. |
 | `go-module-outside-component` | A changed Go file has no `go.mod` that is a regular file at or above it inside its component, but one above the component in the repository (component `svc/pkg`, `go.mod` in `svc`). The gates build and test only modules inside a component, so neither `go vet` nor `go test` would run on it. A `go.mod` that is not a regular file, such as a link, does not count, and the other gates report it too. One finding per file. A Go file with no `go.mod` anywhere is `structure`'s `analysis-failed` instead. | Make the component's path the module's folder or one above it (`svc`), or give the component its own `go.mod` as a regular file. |
-| `tool-failed` | A tool could not run or failed without output the engine can read; for `go vet`, also when no Go toolchain may run in its module (`go vet: <why>`, see [Go toolchains](#go-toolchains)); for `tsc`, also when the temporary directory, where its build-info file goes, lies in a folder agents can write. | The message carries the tool's own output, or says what to change. |
+| `tool-failed` | A tool could not run or failed without output the engine can read; for `go vet`, also when no Go toolchain may run in its module (`go vet: <why>`, see [Go toolchains](#go-toolchains)); for `tsc`, also when no private place can be used (see [The engine's copy](#the-engines-copy)). | The message carries the tool's own output, or says what to change. |
 | `go-cache` | The go command cannot write the build cache it would use, so no Go tool ran (see [Go caches](#go-caches)). | Run the line the message gives, then run the gate again. |
 | `goflags` | `GOFLAGS` holds a flag off the allowlist, so no Go tool ran (see [GOFLAGS](#goflags)). | Run the line the message gives: it keeps the allowed flags and drops the rest. |
 | `goenv-file` | The GOENV file (`go env -w`) sets a setting that chooses a program the go command runs, or its flags, to something other than its default, so no Go tool ran (see [Go settings that choose programs](#go-settings-that-choose-programs)). | Run the `go env -u` line the message gives, or set the value in the environment if you chose it. |
@@ -394,19 +399,22 @@ genuine listed release from the project's `node_modules`, or a parent's in
 a workspace that hoists it (see
 [Genuine TypeScript only](#genuine-typescript-only)). `tsc` runs as
 `tsc --noEmit --pretty false -p . --incremental --tsBuildInfoFile <file>
---generateTrace null`, where `<file>` is a new file in a private
-temporary folder of the engine's, removed after the run, and
-`--generateTrace` is left out on TypeScript 4.0, which does not know it.
-That folder is made in the temporary directory (`TMPDIR`, `TMP` on
-Windows) only when it lies in, and is reached through, no folder agents
-can write; otherwise `tsc` does not run, and `build` blocks with
-`tool-failed`, saying to set `TMPDIR` to a folder outside the repository.
-Options on the command line win over `tsconfig.json`, so `tsc` writes no
-file at a place `tsconfig.json` names (its `tsBuildInfoFile` or
-`generateTrace`), and reads no build-info file
+--generateTrace null`, where `<file>` is the engine's build-info file of
+the project, and `--generateTrace` is left out on TypeScript 4.0, which
+does not know it. The file is kept in the private place of the copy (see
+[The engine's copy](#the-engines-copy)), never in a temporary folder:
+`typescript/tsbuildinfo/<folder>/tsbuildinfo`, one folder per project
+folder, readable by you only, made when it is missing and reused by the
+next runs, so `tsc` checks again only what changed, and only `tsc` writes
+there. Making a project's folder removes the folders of other projects
+that `tsc` has not written for 30 days (worktrees come and go), so the
+place holds one folder per project checked lately. When `tsc` cannot read
+its build-info file (TypeScript 4 stops at a damaged one), it runs once
+more without it. Options on the command line win over `tsconfig.json`, so
+`tsc` writes no file at a place `tsconfig.json` names (its
+`tsBuildInfoFile` or `generateTrace`), and reads no build-info file
 (`.tsbuildinfo`) from the repository: one forged to say that a project has
-no errors hides none. Every type check is a full one, so `incremental` in
-`tsconfig.json` saves no time in the gates. An error in a declaration of
+no errors hides none. An error in a declaration of
 the compiler's library (`lib.dom.d.ts`) is reported under the project's
 `node_modules/typescript/lib/`, never under the engine's copy.
 `tsc --showConfig -p .`, which `tsconfig-weakened` reads, runs from the same

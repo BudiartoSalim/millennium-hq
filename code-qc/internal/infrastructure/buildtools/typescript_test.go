@@ -2,7 +2,6 @@ package buildtools
 
 import (
 	"encoding/json"
-	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -84,29 +83,90 @@ func TestTypeCheckWritesNothingTsconfigNames(t *testing.T) {
 	}
 }
 
-// tsc's build-info file goes in a fresh folder of the temporary directory
-// only where that lies in no folder agents can write, where one could swap
-// the file between runs: with TMPDIR in the repository, the type check is
-// refused, saying what to set, and nothing is made there (CR-3).
-func TestTypeCheckRefusesATemporaryDirectoryAgentsCanWrite(t *testing.T) {
-	root := tsProject(t, nil, nil)
-	trusted := toolpathtest.Trusted(root)
-	tools := newTools(t, root, trusted)
-	if _, err := tools.TypeCheck(t.Context(), "web"); err != nil {
-		t.Fatalf("TypeCheck with the usual TMPDIR: %v", err)
+// buildInfoFiles are the build-info files in the private place under
+// data.
+func buildInfoFiles(t *testing.T, data string) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(data, "typescript", "tsbuildinfo", "*", "tsbuildinfo"))
+	if err != nil {
+		t.Fatal(err)
 	}
+	return files
+}
+
+// SR-6, SR-12 (U-16): tsc's build-info file is kept in the private place of
+// the copy, never in the temporary directory, and the next run reuses it
+// and still reports the type error.
+func TestTypeCheckKeepsItsBuildInfoFileInThePrivatePlace(t *testing.T) {
+	root := tsProject(t, nil, map[string]string{"web/src/a.ts": "export const s: string = 1;\n"})
+	data, tmp := t.TempDir(), t.TempDir()
+	t.Setenv("CLAUDE_PLUGIN_DATA", data)
+	t.Setenv("TMPDIR", tmp)
+	for run := range 2 {
+		issues, err := newTools(t, root, toolpathtest.Trusted(root)).TypeCheck(t.Context(), "web")
+		if err != nil || len(issues) != 1 || issues[0].Code != "TS2322" {
+			t.Fatalf("run %d: TypeCheck = %+v, %v", run, issues, err)
+		}
+		if files := buildInfoFiles(t, data); len(files) != 1 {
+			t.Fatalf("run %d: build-info files %q; want one, in the private place", run, files)
+		}
+	}
+	if entries, err := os.ReadDir(tmp); err != nil || len(entries) != 0 {
+		t.Fatalf("the temporary directory holds %v, %v; want nothing made there", entries, err)
+	}
+}
+
+// AC-2, SR-12 (U-16, QT-3): with neither private place usable, the type
+// check blocks, naming each place, why and what to set, and makes no folder
+// in the temporary directory.
+func TestTypeCheckWithoutAPrivatePlaceBlocks(t *testing.T) {
+	root := tsProject(t, nil, nil)
 	temporary := filepath.Join(root, "tmp")
 	if err := os.Mkdir(temporary, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("CLAUDE_PLUGIN_DATA", filepath.Join(root, "pd"))
+	for _, name := range []string{"XDG_CACHE_HOME", "HOME", "LocalAppData"} {
+		t.Setenv(name, filepath.Join(root, "xc"))
+	}
 	t.Setenv("TMPDIR", temporary)
-	_, err := tools.TypeCheck(t.Context(), "web")
-	if err == nil || !strings.Contains(err.Error(), "the temporary directory, "+fmt.Sprintf("%q", temporary)) ||
-		!strings.Contains(err.Error(), "leads through "+root) || !strings.Contains(err.Error(), "set TMPDIR (TMP on Windows) to a folder outside the repository") {
-		t.Fatalf("TypeCheck with TMPDIR in the repository: %v; want it refused, naming the folder and what to set", err)
+	_, err := newTools(t, root, toolpathtest.Trusted(root)).TypeCheck(t.Context(), "web")
+	if err == nil || !strings.Contains(err.Error(), "no private place can be used: CLAUDE_PLUGIN_DATA, ") ||
+		!strings.Contains(err.Error(), "is refused: its path leads through "+root) || !strings.Contains(err.Error(), "set CLAUDE_PLUGIN_DATA") {
+		t.Fatalf("TypeCheck with no private place: %v; want it blocked, naming each place, why and what to set", err)
 	}
 	if entries, err := os.ReadDir(temporary); err != nil || len(entries) != 0 {
-		t.Fatalf("the temporary directory in the repository holds %v, %v; want nothing made there", entries, err)
+		t.Fatalf("the temporary directory holds %v, %v; want nothing made there", entries, err)
+	}
+}
+
+// TypeScript 4 stops at a build-info file it cannot read, and does not
+// write it anew: tsc runs once more without it, and the type error is
+// reported.
+func TestTypeCheckRunsAgainWithoutABuildInfoFileItCannotRead(t *testing.T) {
+	oldest := os.Getenv("MILLENNIUM_TYPESCRIPT_OLDEST")
+	if oldest == "" {
+		t.Skip("MILLENNIUM_TYPESCRIPT_OLDEST is not set; see tests/acceptance/README.md for the oldest TypeScript fixture")
+	}
+	root := tsProjectWith(t, oldest, nil, map[string]string{"web/src/a.ts": "export const s: string = 1;\n"})
+	data := t.TempDir()
+	t.Setenv("CLAUDE_PLUGIN_DATA", data)
+	if _, err := newTools(t, root, toolpathtest.Trusted(root)).TypeCheck(t.Context(), "web"); err != nil {
+		t.Fatal(err)
+	}
+	files := buildInfoFiles(t, data)
+	if len(files) != 1 {
+		t.Fatalf("build-info files %q; want one", files)
+	}
+	if err := os.WriteFile(files[0], []byte("garbage{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	issues, err := newTools(t, root, toolpathtest.Trusted(root)).TypeCheck(t.Context(), "web")
+	if err != nil || len(issues) != 1 || issues[0].Code != "TS2322" {
+		t.Fatalf("TypeCheck with a damaged build-info file = %+v, %v", issues, err)
+	}
+	if data, err := os.ReadFile(files[0]); err != nil || string(data) == "garbage{" {
+		t.Fatalf("the damaged build-info file was kept: %v", err)
 	}
 }
 

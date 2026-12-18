@@ -113,7 +113,7 @@ func configFiles(root, localPath string, builtin []domain.Pack) usecase.ConfigFi
 }
 
 // newAnalyzers builds one analyzer per language and the function that stops
-// the helper processes, then removes the temporary TypeScript copies.
+// the helper processes.
 // Several gates read the same files; the cache parses each version once.
 func newAnalyzers(root string, tools *toolpath.Tools, compilers *tsrelease.Compilers) (map[domain.Language]port.Analyzer, func()) {
 	typeScript := helperanalyzer.TypeScript(root, tools, compilers)
@@ -127,9 +127,6 @@ func newAnalyzers(root string, tools *toolpath.Tools, compilers *tsrelease.Compi
 	return analyzers, func() {
 		typeScript.Close()
 		python.Close()
-		if err := compilers.Close(); err != nil {
-			fmt.Fprintf(os.Stderr, "millennium-code-qc: remove the temporary TypeScript copy: %v\n", err)
-		}
 	}
 }
 

@@ -7,32 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-
-	"millennium-code-qc/internal/infrastructure/toolpath"
 )
 
 // libDir is the one folder of a copy, as in the package: tsc finds the
 // declarations of the standard library beside itself.
 const libDir = "lib"
-
-// privatePlaces are the folders a copy, and the scripts node runs (see
-// placeScript), may be kept in, most private first: TypeScript in the
-// plugin's data directory (CLAUDE_PLUGIN_DATA), which Claude Code gives its
-// hooks and sandboxed agents cannot write, then in millennium's user cache
-// directory. One that is not absolute, or lies in or is reached through a
-// folder agents can write, as tools decides, is left out.
-func privatePlaces(tools *toolpath.Tools) []string {
-	var places []string
-	if dir := os.Getenv("CLAUDE_PLUGIN_DATA"); dir != "" {
-		places = append(places, filepath.Join(dir, "typescript"))
-	}
-	if dir, err := os.UserCacheDir(); err == nil {
-		places = append(places, filepath.Join(dir, "millennium", "typescript"))
-	}
-	return slices.DeleteFunc(places, func(place string) bool {
-		return !filepath.IsAbs(place) || tools.Check(place) != nil
-	})
-}
 
 // checkCopy returns an error unless dir holds exactly release's files: a
 // lib folder with each listed file, a regular file of the listed size and

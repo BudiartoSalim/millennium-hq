@@ -67,13 +67,7 @@ func testBytes() map[string][]byte {
 func testCompiler(t *testing.T) (*Compiler, string) {
 	t.Helper()
 	root, p := testPackage(t, "6.0.3")
-	owner := New(root, toolpathtest.Trusted(root))
-	t.Cleanup(func() {
-		if err := owner.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	return &Compiler{pkg: p, release: testRelease("6.0.3"), owner: owner}, root
+	return &Compiler{pkg: p, release: testRelease("6.0.3"), owner: New(root, toolpathtest.Trusted(root))}, root
 }
 
 // privateEnv points CLAUDE_PLUGIN_DATA and the user cache directory at new

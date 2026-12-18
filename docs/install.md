@@ -38,7 +38,9 @@ left alone.
   Ubuntu 22.04 ships git 2.34, Debian 12 2.39, Ubuntu 24.04 2.43.
 - **The toolchains of the languages you use**, because the gates run them:
   Go; `node` and the project's installed dependencies for TypeScript (a
-  genuine stable release from 4.0 to 6.0.3); Python 3.10 or newer; `bash`
+  genuine stable release from 4.0 to 6.0.3); Python 3.10 or newer, and at
+  least as new as the Python syntax your project uses, since the analyzer
+  helper never uses a newer Python from a repository virtualenv; `bash`
   and `shellcheck` for shell scripts (or `"shell": {"lint": "off"}` in the
   config). A gate whose tool is missing blocks rather than skipping, and
   says what to install. Install `git` and these tools outside your
@@ -399,7 +401,8 @@ pre-commit hook or CI turns it back into enforcement. See
 
 Set `MILLENNIUM_CODE_QC` to the absolute path of an engine binary, and the
 launcher runs that instead of downloading. It must be an executable regular
-file; in Git Bash `/c/...`, `C:/...` and `C:\...` all work. Anything else,
+file; in Git Bash `/c/...`, `C:/...` and `C:\...` all work. An empty value
+is treated as unset. Anything else,
 a bare name or a relative path included, exits 2 with a message saying so:
 the launcher never looks the value up on `PATH` or in the hook's working
 directory, which agents can write. Use this for an engine you built

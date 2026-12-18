@@ -463,13 +463,18 @@ The coverage profiles and test reports of a run go in a directory of their
 own under the plugin's data directory, the user cache directory or the
 temporary directory (see [Checks: test reports](checks.md#test-reports)).
 
-The engine's copies of the TypeScript releases your projects use, and the
-scripts it runs with node, go in `$CLAUDE_PLUGIN_DATA/typescript`, else in
-`millennium/typescript` in the user cache directory, else in a temporary
-folder removed when the run ends; a place inside the repository or another
-folder agents can write is never used. A copy takes up to about 19 MB
-per version; deleting the folder is safe, since the engine makes what it needs
-again (see [Checks: the engine's copy](checks.md#the-engines-copy)).
+The engine's copies of the TypeScript releases your projects use, the
+scripts it runs with node and `tsc`'s build-info files go in
+`$CLAUDE_PLUGIN_DATA/typescript`, else in `millennium/typescript` in the
+user cache directory, never in a temporary folder; a place inside the
+repository or another folder agents can write is never used. When neither
+can be used, the TypeScript checks block and say what to set: set
+`CLAUDE_PLUGIN_DATA` or the user cache directory (`XDG_CACHE_HOME` on
+Linux) to a folder outside the repository that you can write. A copy takes
+up to about 19 MB per version, and a build-info file one per project
+folder checked in the last 30 days; deleting the folder is safe, since the
+engine makes what it needs again (see
+[Checks: the engine's copy](checks.md#the-engines-copy)).
 `MILLENNIUM_STATE_DIR` does not move them.
 
 ## Removing the config

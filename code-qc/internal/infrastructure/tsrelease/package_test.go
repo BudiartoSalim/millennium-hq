@@ -86,16 +86,19 @@ func TestReleaseOfAVersionNotListed(t *testing.T) {
 	}
 }
 
-// AC-1: a claimed version is shown quoted, escaped and shortened.
-func TestShown(t *testing.T) {
+// AC-1: a claimed version is shown quoted, escaped and shortened to 40
+// characters, in the messages of an unlisted release and of a later major.
+func TestClaimedVersionIsShownQuoted(t *testing.T) {
+	_, p := testPackage(t, "x")
 	for version, want := range map[string]string{
-		"6.0.3":                     `"6.0.3"`,
-		"6.0.3\x1b]52;c;QUFB\x07\n": `"6.0.3\x1b]52;c;QUFB\a\n"`,
-		"6.0.3\u202e":               `"6.0.3\u202e"`,
-		strings.Repeat("A", 500):    `"` + strings.Repeat("A", maxShown) + `"...`,
+		"6.0.3\x1b]52;c;QUFB\x07\n":    `"6.0.3\x1b]52;c;QUFB\a\n"`,
+		"6.0.3\u202e":                  `"6.0.3\u202e"`,
+		strings.Repeat("A", 500):       `"` + strings.Repeat("A", 40) + `"...`,
+		"7." + strings.Repeat("9", 60): `"7.` + strings.Repeat("9", 38) + `"...`,
 	} {
-		if got := shown(version); got != want {
-			t.Errorf("shown(%q) = %s, want %s", version, got, want)
+		_, err := p.release(version)
+		if err == nil || !strings.Contains(err.Error(), " "+want+" ") && !strings.Contains(err.Error(), " "+want+",") {
+			t.Errorf("release(%q) = %v; want it to show %s", version, err, want)
 		}
 	}
 }
