@@ -463,7 +463,8 @@ list of what did not run, and pi's handling of an engine failure on Stop
   blocks before its timeout, naming the program).
 - SR-22a: Each hook has a budget below its harness timeout: `PreToolUse`
   20 s, `Stop` and `SubagentStop` 540 s, `SessionStart` and
-  `SubagentStart` 100 s. Every program's context ends at the budget, and a
+  `SubagentStart` 100 s. Every program's context ends at the budget less a 5 s
+  reserve, so the hook can still give its own findings, and a
   watchdog independent of that context kills every live child group and
   gives exactly one blocking answer at the budget, even when the engine is
   stuck in its own work. Outside hooks (the CLI) each trusted program has a
@@ -506,8 +507,10 @@ list of what did not run, and pi's handling of an engine failure on Stop
   bounded), the deadline, and any special file (named pipe, device,
   socket) found with Lstat alone among `.git/HEAD`, `.git/config`,
   `.git/commondir`, `.git/index`, `.git/packed-refs`, `.git/info/exclude`,
-  the `.gitignore` and `.gitattributes` files on the changed paths, and the
-  files passed to the program. Test: unit (a FIFO `.git/HEAD`: the message
+  the `.gitignore` and `.gitattributes` files on the changed paths, the
+  files passed to the program, and, for a tool that loads whole packages or
+  modules (`go vet`, `go build`, `go test`, `tsc`, `mypy`), the entries of
+  the folders it loads (looked at only on a timeout, bounded). Test: unit (a FIFO `.git/HEAD`: the message
   names it); the acceptance cases of SR-22 assert the path appears.
 - SR-23: The repository root git reports (`--show-toplevel`) is accepted
   only when it is, by identity, the folder holding the nearest `.git`
