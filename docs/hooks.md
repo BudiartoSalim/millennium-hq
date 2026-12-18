@@ -37,7 +37,32 @@ worktrees comes from the same reading), several at a time, and writing
 nothing; nothing is kept between runs. It starts each tool by its absolute
 path with a `PATH` of the folders that are left. When `git` is found only there, every hook blocks
 with a message saying where it is; for the other tools the gate blocks
-with `tool-missing`. A Go toolchain that `go.mod`, `go.work` or
+with `tool-missing`.
+
+A worktree record (`.git/worktrees/<name>/gitdir`) is a file anyone who
+can write the repository can change, so a folder counts as a worktree only
+when it is one, as git itself checks: the main checkout when its `.git` is
+the repository's git directory, and a linked worktree when its `.git` file,
+followed if it is a link, names that record, by an absolute path or one
+relative to the worktree. A record naming `/usr/bin`, or a folder whose
+`.git` is missing, is a directory or names another record, adds nothing.
+A worktree inside a folder that counts already, such as
+`.claude/worktrees/<name>` in the main checkout, counts without that look,
+unless a link lies on the way. A `.git` that cannot be read (no permission,
+a named pipe, which is never waited on, a device, a file too large or
+holding a NUL byte, or no `gitdir:` line) keeps its folder counted. When a
+tool is refused because of a folder that only a record names, the message
+names the record and the fix: `git worktree remove --force <path>` for a
+worktree you no longer need, or delete the record and run
+`git worktree prune`.
+
+Each record is read on every hook, before git may run, since nothing is
+kept between runs. On a Linux or macOS file system that costs little; on a
+Windows drive under WSL (drvfs), where each file look is a round trip to
+Windows, it costs about 0.75 ms per worktree record, more for a linked
+worktree outside the main checkout, whose `.git` is read too. Remove the
+worktrees you no longer need (`git worktree remove <path>`, and
+`git worktree prune` for ones whose folder is gone) to keep hooks quick. A Go toolchain that `go.mod`, `go.work` or
 `GOTOOLCHAIN` asks for runs only from outside those folders, and is
 downloaded only with its checksum checked against sum.golang.org; the
 guard runs no go at all. TypeScript runs only as a genuine release, from

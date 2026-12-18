@@ -9,15 +9,18 @@ import (
 	"strings"
 
 	"millennium-code-qc/internal/infrastructure/strictfile"
+	"millennium-code-qc/internal/infrastructure/toolpath"
 )
 
 // Git is the first program a hook runs, and the one that says where the
 // repository is. So the folders agents can write are first worked out from
 // files alone, the way git finds a repository: otherwise a git planted in
-// the repository would answer for it. What cannot be read is skipped here:
-// it takes nothing away from the folders found, and the guard's own listing
-// (OtherWorktrees) still blocks writes while a worktree record is
-// unreadable.
+// the repository would answer for it. A worktree record that cannot be
+// read is skipped here: it takes nothing away from the folders found, and
+// the guard's own listing (OtherWorktrees) still blocks writes while one
+// is unreadable. A worktree a record names counts only when it is one (see
+// recordCounts), so a forged record cannot make /usr/bin a folder agents
+// can write.
 
 // projectDirVariable names the folder the session started in, which Claude
 // Code sets for hooks. The event's cwd follows the agent, out of the
@@ -29,10 +32,26 @@ type agentFolders struct {
 	files *osFiles
 	// around are the folders addAround found already, and listings the
 	// worktree records of each common git directory read already, by its
-	// real path.
+	// real path. paths are the folders found, in the order found.
 	around   map[string]bool
 	listings map[string]*worktreeListing
-	paths    []string
+	paths    []toolpath.Folder
+}
+
+// add adds path, which counts for the reason origin gives, if any, with
+// what tells which folder it is when the walks read that already (see
+// toolpath.Folder).
+func (a *agentFolders) add(path, origin string) {
+	a.paths = append(a.paths, toolpath.Folder{Path: path, Origin: origin, Info: a.files.knownDirectory(path)})
+}
+
+// known are the paths of the folders found so far.
+func (a *agentFolders) known() []string {
+	paths := make([]string, len(a.paths))
+	for i, folder := range a.paths {
+		paths[i] = folder.Path
+	}
+	return paths
 }
 
 // sessionFolders are the folders agents can write in a session: the
@@ -51,7 +70,7 @@ func sessionFolders(files *osFiles, dir string) (*agentFolders, error) {
 		a.addAround(own)
 	}
 	if project := os.Getenv(projectDirVariable); filepath.IsAbs(project) {
-		a.paths = append(a.paths, project)
+		a.add(project, "")
 		a.addAround(project)
 	}
 	return a, nil
@@ -66,7 +85,7 @@ func (a *agentFolders) addAround(dir string) {
 		return
 	}
 	a.around[nearest] = true
-	a.paths = append(a.paths, nearest)
+	a.add(nearest, "")
 	if common, err := commonDirOf(a.files, nearest); err == nil {
 		a.addWorktrees(common)
 	}
@@ -113,9 +132,10 @@ func outsideRepositories(files *osFiles, dir string) bool {
 }
 
 // addWorktrees adds the main checkout and every linked worktree of the
-// repository whose common git directory is common, reading each repository
-// once, and returns what it read: nil when common cannot be resolved. A
-// record that cannot be read adds nothing.
+// repository whose common git directory is common that count (see
+// mainCounts and recordCounts), reading each repository once, and returns
+// what it read: nil when common cannot be resolved. A record that cannot
+// be read adds nothing.
 func (a *agentFolders) addWorktrees(common string) *worktreeListing {
 	real, err := resolvePath(a.files, common)
 	if err != nil {
@@ -124,17 +144,17 @@ func (a *agentFolders) addWorktrees(common string) *worktreeListing {
 	if listing, seen := a.listings[real]; seen {
 		return listing
 	}
-	listing, err := readListing(a.files, real)
+	listing, err := readListing(a.files, real, a.known())
 	a.listings[real] = listing
 	if err != nil {
 		return nil
 	}
-	if listing.named {
-		a.paths = append(a.paths, listing.main)
+	if listing.mainCounts {
+		a.add(listing.main, "")
 	}
-	for _, r := range listing.readings {
-		if r.err == nil && r.listed {
-			a.paths = append(a.paths, r.root)
+	for i, r := range listing.readings {
+		if r.counts {
+			a.add(r.root, recordOrigin(filepath.Join(listing.recordsDir, listing.records[i].Name()), r.root))
 		}
 	}
 	return listing

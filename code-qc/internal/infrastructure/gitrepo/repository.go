@@ -81,7 +81,8 @@ func Open(ctx context.Context, dir string) (*Repository, error) {
 	if err != nil {
 		return nil, err
 	}
-	tools := toolpath.New(resolver, folders.paths...)
+	tools := toolpath.New(resolver)
+	tools.RefuseFolders(folders.paths...)
 	if _, err := tools.Find("git"); err != nil {
 		if outsideRepositories(resolver.files, dir) {
 			return nil, fmt.Errorf("%s: %w", dir, ErrNotRepository)
@@ -92,9 +93,10 @@ func Open(ctx context.Context, dir string) (*Repository, error) {
 	if err != nil {
 		return nil, err
 	}
-	folders.paths = []string{repo.root}
+	before := len(folders.paths)
+	folders.add(repo.root, "")
 	repo.worktrees = folders.addWorktrees(repo.commonDir)
-	tools.Refuse(folders.paths...)
+	tools.RefuseFolders(folders.paths[before:]...)
 	return repo, nil
 }
 
