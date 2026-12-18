@@ -1,7 +1,6 @@
 package gitrepo
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,7 +10,7 @@ import (
 	"strings"
 	"syscall"
 
-	"millennium-code-qc/internal/infrastructure/strictfile"
+	"millennium-code-qc/internal/domain"
 )
 
 // A worktree record, and a common directory's main checkout, count as
@@ -102,79 +101,92 @@ func plainBelow(files fileSystem, dir, rel string) bool {
 // `.git`: links followed, it is a gitfile that names the record directory
 // record, or it cannot be read (unreadable, special, oversized, holding a
 // NUL or not a gitfile at all). It does not count when it is missing,
-// reaches nothing, is a directory (a repository of its own) or names
-// anything else. A pipe is never opened, so it cannot hold the hook.
+// reaches nothing, goes through a per-process path (see unwalkedCounts),
+// is a directory (a repository of its own) or names anything else. A pipe
+// is never opened, so it cannot hold the hook.
 func gitfileCounts(files fileSystem, record, root string) bool {
-	dotGit, err := resolvePath(files, filepath.Join(root, ".git"))
+	gitfile := filepath.Join(root, ".git")
+	dotGit, err := resolvePath(files, gitfile)
 	if err != nil {
-		return !errors.As(err, new(*nothingThere))
+		return unwalkedCounts(gitfile, err)
 	}
 	kind, err := files.kind(dotGit)
 	switch {
 	case err != nil:
 		return true
 	case kind == entryFile:
-		return readGitfile(files, dotGit, record, root)
+		return gitfileNamesRecord(files, dotGit, record, root)
 	}
 	return false
 }
 
-// readGitfile reads the gitfile at dotGit, of the worktree at root, and
-// reports whether it names record or cannot be read.
-func readGitfile(files fileSystem, dotGit, record, root string) bool {
-	content, err := strictfile.ReadRegular(dotGit, maxGitdirSize)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+// unwalkedCounts reports whether the worktree counts whose gitfile, at
+// gitfile, the walk failed to follow with err. It does not when the path
+// goes through a per-process path, which the engine would follow in its
+// own process (SR-20), or reaches nothing. Otherwise the OS tells: it does
+// not when nothing is there, and counts when something is, or that cannot
+// be told.
+func unwalkedCounts(gitfile string, err error) bool {
+	if errors.As(err, new(*perProcessPath)) || errors.As(err, new(*nothingThere)) {
 		return false
 	}
-	if err != nil || bytes.IndexByte(content, 0) >= 0 {
-		return true
-	}
-	return namesRecord(files, record, root, string(content), hostSyntax)
+	_, err = os.Stat(gitfile)
+	return !absent(err)
 }
 
-// namesRecord reports whether the gitfile content of the worktree at root
-// names record, or what it names cannot be told. Git reads a gitfile as
-// `gitdir: <path>` with its line end removed, the path relative to the
-// worktree unless absolute, and compares where it leads, its links
-// followed, with the record's real path. Here the walk first follows both
-// from what it read already, which a gitfile that names its record by the
-// record's own path, as git writes it, leaves at one more look; when the
-// two do not meet, the OS follows them and compares them by identity. A
-// path syntax reads as neither absolute nor plainly relative, on Windows
-// `/mnt/d/x` or `D:x`, cannot be told (see gitdirPath).
-func namesRecord(files fileSystem, record, root, content string, syntax pathSyntax) bool {
-	named, ok := strings.CutPrefix(content, "gitdir: ")
-	named = strings.TrimRight(named, "\r\n")
-	if !ok || named == "" {
+// absent reports whether err, from looking at a path, says that nothing is
+// there: the path is missing, or goes on below a file.
+func absent(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
+// gitfileNamesRecord reads the gitfile at dotGit, of the worktree at root,
+// and reports whether it names record, or what it names cannot be told
+// (see readGitfile). A relative path is taken from root, as git takes it.
+func gitfileNamesRecord(files fileSystem, dotGit, record, root string) bool {
+	named, kind, err := readGitfile(dotGit, hostSyntax)
+	switch {
+	case absent(err):
+		return false
+	case err != nil || kind == pathUnknown:
 		return true
-	}
-	if !syntax.isAbs(named) {
-		if syntax.volumeName(named) != "" || syntax.isSeparator(named[0]) {
-			return true
-		}
+	case kind == pathRelative:
 		named = root + string(filepath.Separator) + named
 	}
-	return walksToRecord(files, named, record) || sameAsRecord(named, record)
+	return namesRecord(files, named, record)
 }
 
-// walksToRecord reports whether named and record, absolute paths, lead to
-// the same directory as the walk follows them, a `..` taken from where the
-// links before it lead. It is only ever a shortcut to yes: a walk that
-// fails or ends elsewhere leaves the answer to sameAsRecord.
-func walksToRecord(files fileSystem, named, record string) bool {
+// namesRecord reports whether named, the absolute path a gitfile names,
+// leads to record, or that cannot be told. Git compares where it leads,
+// its links followed, with the record's real path. Here the walk first
+// follows both from what it read already, which a gitfile that names its
+// record by the record's own path, as git writes it, leaves at one more
+// look; when the two do not meet, the OS follows them and compares them by
+// identity. A path through a per-process path names nothing (SR-20).
+func namesRecord(files fileSystem, named, record string) bool {
 	at, err := (&walker{files: files, dangling: danglingUnknown}).resolve(named)
-	if err != nil || at.kind != entryDir {
+	switch {
+	case errors.As(err, new(*perProcessPath)):
 		return false
+	case err == nil && at.kind == entryDir && walksTo(files, record, at.path):
+		return true
 	}
+	return sameAsRecord(named, record)
+}
+
+// walksTo reports whether the walk follows record, an absolute path, to
+// dir. It is only ever a shortcut to yes: a walk that fails or ends
+// elsewhere leaves the answer to sameAsRecord.
+func walksTo(files fileSystem, record, dir string) bool {
 	recorded, err := (&walker{files: files, dangling: danglingUnknown}).resolve(record)
-	return err == nil && recorded.path == at.path
+	return err == nil && recorded.path == dir
 }
 
 // sameAsRecord reports whether named, as the OS follows it, is the
 // directory record, or that cannot be told.
 func sameAsRecord(named, record string) bool {
 	target, err := os.Stat(named)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+	if absent(err) {
 		return false
 	}
 	recorded, recordErr := os.Stat(record)
@@ -184,8 +196,14 @@ func sameAsRecord(named, record string) bool {
 	return os.SameFile(target, recorded)
 }
 
+// maxPathShown is how many characters of a path a message shows.
+const maxPathShown = 200
+
 // recordOrigin is why the worktree root counts that record names, with the
-// way out for one that should not (see toolpath.Folder).
+// way out for one that should not (see toolpath.Folder). Both paths come
+// from files agents can write, so they are shown quoted, escaped and
+// bounded.
 func recordOrigin(record, root string) string {
-	return fmt.Sprintf("the worktree record %s names it as a worktree of the repository; if it is not a worktree you use, remove it (`git worktree remove --force %s`, or delete the record and run `git worktree prune`)", record, root)
+	return fmt.Sprintf("the worktree record %s names it as a worktree of the repository; if it is not a worktree you use, remove it (`git worktree remove --force %s`, or delete the record and run `git worktree prune`)",
+		domain.QuoteUntrusted(record, maxPathShown), domain.QuoteUntrusted(root, maxPathShown))
 }

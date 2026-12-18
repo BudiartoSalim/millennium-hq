@@ -44,24 +44,6 @@ func TestAWorktreeWithAnUnreadableGitfileCounts(t *testing.T) {
 	}
 }
 
-// A gitfile path the walk will not follow, such as one through
-// /proc/self, is followed by the OS, which tells whether it names the
-// record (SR-17).
-func TestNamesRecordWhereTheWalkStops(t *testing.T) {
-	if _, err := os.Stat("/proc/self/cwd"); err != nil {
-		t.Skipf("no /proc/self here: %v", err)
-	}
-	record := resolvedTempDir(t)
-	t.Chdir(filepath.Dir(record))
-	through := "gitdir: /proc/self/cwd/" + filepath.Base(record)
-	if !namesRecord(newOSFiles(), record, "/", through, hostSyntax) {
-		t.Errorf("%q does not name %s", through, record)
-	}
-	if namesRecord(newOSFiles(), record, "/", through+"x", hostSyntax) {
-		t.Errorf("%q names %s", through+"x", record)
-	}
-}
-
 // chmod sets the mode of p, and gives it back its owner's rights when the
 // test ends, so that the test's folders can be removed.
 func chmod(t *testing.T, p string, mode os.FileMode) {

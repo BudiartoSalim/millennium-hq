@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"millennium-code-qc/internal/infrastructure/strictfile"
 )
 
 // maxWorktreeList bounds `git worktree list` output: a few hundred bytes a
@@ -103,44 +103,22 @@ func (l *worktreeListing) countedMain() string {
 
 // worktreeRecords lists the entries of git's worktree records directory,
 // and whether it exists: when it does not, the repository has no linked
-// worktree. Anything else that is not a directory there is an error, and
-// so are more than maxWorktreeRecords entries. Lstat decides, not
-// ReadDir: on Windows, reading a file as a directory reports the path as
-// not found, which would pass for "no worktrees".
+// worktree. Anything else there, a link or a named pipe included, is an
+// error, and so are more than maxWorktreeRecords entries. It is listed
+// through strictfile.ReadDir, which looks before it opens, so on Windows a
+// file there, which a plain listing reports as not found, does not pass
+// for "no worktrees"; and a pipe swapped in cannot hold the hook.
 func worktreeRecords(dir string) ([]fs.DirEntry, bool, error) {
-	info, err := os.Lstat(dir)
-	if errors.Is(err, fs.ErrNotExist) {
+	records, err := strictfile.ReadDir(dir, maxWorktreeRecords)
+	switch {
+	case err == nil:
+		return records, true, nil
+	case errors.Is(err, fs.ErrNotExist):
 		return nil, false, nil
+	case errors.Is(err, strictfile.ErrTooManyEntries):
+		return nil, true, fmt.Errorf("read the repository's worktree records: %s holds more than %d entries, more worktree records than the engine reads; remove the worktrees you no longer need (`git worktree remove`, then `git worktree prune`)", dir, maxWorktreeRecords)
 	}
-	if err == nil && !info.IsDir() {
-		err = fmt.Errorf("%s is not a directory", dir)
-	}
-	if err != nil {
-		return nil, true, fmt.Errorf("read the repository's worktree records: %w", err)
-	}
-	records, err := readDirBounded(dir, maxWorktreeRecords)
-	if err != nil {
-		return nil, true, fmt.Errorf("read the repository's worktree records: %w", err)
-	}
-	return records, true, nil
-}
-
-// readDirBounded is the entries of dir, at most limit of them: more is an
-// error, found without reading them all.
-func readDirBounded(dir string, limit int) ([]fs.DirEntry, error) {
-	f, err := os.Open(dir)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	entries, err := f.ReadDir(limit + 1)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("list %s: %w", dir, err)
-	}
-	if len(entries) > limit {
-		return nil, fmt.Errorf("%s holds more than %d entries, more worktree records than the engine reads; remove the worktrees you no longer need (`git worktree remove`, then `git worktree prune`)", dir, limit)
-	}
-	return entries, nil
+	return nil, true, fmt.Errorf("read the repository's worktree records: %w", err)
 }
 
 // listWorktrees asks git for the worktrees, for a common directory not

@@ -195,12 +195,12 @@ func (t *Tools) environ() []string {
 }
 
 // trustedEntries are the entries Check accepts, in their order. They are
-// checked several at a time (see eachInParallel): WSL appends the Windows
+// checked several at a time (see EachInParallel): WSL appends the Windows
 // PATH, often a dozen folders or more on a Windows drive, where following
 // each name takes milliseconds.
 func (t *Tools) trustedEntries(entries []string) []string {
 	refused := make([]error, len(entries))
-	eachInParallel(len(entries), func(i int) { refused[i] = t.checkEntry(entries[i], entries[i]) })
+	EachInParallel(len(entries), func(i int) { refused[i] = t.checkEntry(entries[i], entries[i]) })
 	var kept []string
 	for i, entry := range entries {
 		if refused[i] == nil {

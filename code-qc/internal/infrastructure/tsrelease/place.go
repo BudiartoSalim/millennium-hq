@@ -1,6 +1,7 @@
 package tsrelease
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -67,14 +68,15 @@ func (p *place) judge(tools *toolpath.Tools) {
 	}
 }
 
-// programClaim ends what toolpath says of a path that leads through a
-// folder agents can write, which is about a program; a place is a folder.
-const programClaim = ", so it may not be the program it claims to be"
-
-// folderReason is why tools.Check refused a folder.
+// folderReason is why tools.Check refused a folder: toolpath's own words
+// speak of a program, so a path that leads through a folder agents can
+// write is told here.
 func folderReason(err error) string {
-	reason, _ := strings.CutSuffix(err.Error(), programClaim)
-	return reason
+	var writable *toolpath.WritableError
+	if !errors.As(err, &writable) {
+		return err.Error()
+	}
+	return fmt.Sprintf("its path leads through %s, where agents can write", writable.Folder) + writable.Because()
 }
 
 // inPrivatePlace calls keep with the folder of each usable private place in

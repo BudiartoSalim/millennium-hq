@@ -109,3 +109,57 @@ func TestOtherWorktreesRefusesAnIrregularGitdirWhereGitLists(t *testing.T) {
 		})
 	}
 }
+
+// swappingFolder puts a named pipe in the place of the directory at p and
+// back, over and over, until the test ends: a listing that looks at the
+// directory and then opens it plainly soon opens the pipe, and waits for a
+// writer that never comes.
+func swappingFolder(t *testing.T, p string) {
+	t.Helper()
+	aside := filepath.Join(t.TempDir(), "aside")
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				_ = os.Remove(p)
+				_ = os.Rename(aside, p)
+				return
+			default:
+			}
+			// A failed step leaves what is at p, and the next one goes on.
+			_ = os.Rename(p, aside)
+			_ = syscall.Mkfifo(p, 0o644)
+			_ = os.Remove(p)
+			_ = os.Rename(aside, p)
+		}
+	}()
+	t.Cleanup(func() { close(stop); <-stopped })
+}
+
+// The worktree records directory swapped for a named pipe is refused at
+// once, and so is one swapped in after the directory was inspected: the
+// folders agents can write are found, and the repository opened, without
+// waiting (SR-20a, SEC-4r2).
+func TestWorktreeRecordsNeverWaitOnAPipeSwappedIn(t *testing.T) {
+	elsewhere(t)
+	main, common, _, _ := worktreeRepoIn(t, dotGit)
+	records := filepath.Join(common, "worktrees")
+	aside := filepath.Join(t.TempDir(), "records")
+	if err := os.Rename(records, aside); err != nil {
+		t.Fatal(err)
+	}
+	makeFifo(t, records)
+	var err error
+	assertPrompt(t, func() { _, err = Open(t.Context(), main) })
+	if err != nil {
+		t.Fatalf("Open with a pipe for %s: %v", records, err)
+	}
+	removeAll(t, records)
+	if err := os.Rename(aside, records); err != nil {
+		t.Fatal(err)
+	}
+	swappingFolder(t, records)
+	assertNeverWaits(t, func() { _, _ = sessionFolders(newOSFiles(), main) }) // only the wait is under test
+}

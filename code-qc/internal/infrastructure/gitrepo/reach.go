@@ -105,6 +105,17 @@ var errBelowFile = &nothingThere{"not a directory, so nothing lies below it"}
 // nothing through it, so nothing can be created there either.
 var errTooManyLinks = &nothingThere{fmt.Sprintf("more than %d links one after another, more than the OS follows in one path, so it may loop", maxLinks)}
 
+// perProcessPath is the error of a path through one of perProcessPaths:
+// where it leads for the process that opens it is unknown. A worktree
+// record, `commondir` or gitfile that names one makes no folder count (see
+// gitfileCounts), since the engine would follow it in its own process,
+// where /proc/self/root/usr/bin is /usr/bin.
+type perProcessPath struct{ path string }
+
+func (e *perProcessPath) Error() string {
+	return fmt.Sprintf("resolve %s: it leads somewhere else for each process that opens it, so where it leads for the one that does is unknown", e.path)
+}
+
 // perProcessPaths lead somewhere else for each process that opens a path
 // through them, so the engine would resolve them in its own process rather
 // than in the one that opens the path, such as pi loading its extensions.
@@ -190,7 +201,7 @@ func (w *walker) step(dir, part string) (reached, error) {
 	}
 	next := filepath.Join(dir, part)
 	if perProcess(next) {
-		return reached{}, fmt.Errorf("resolve %s: it leads somewhere else for each process that opens it, so where it leads for the one that does is unknown", next)
+		return reached{}, &perProcessPath{next}
 	}
 	kind, err := w.files.kind(next)
 	if err != nil {
@@ -311,7 +322,7 @@ func splitPath(p string) []string {
 // most of their paths, and the file system is taken to hold still for that
 // long. It is safe for concurrent use, since a hook reads the worktree
 // records, and checks the PATH folders, several at a time (see
-// eachInParallel).
+// toolpath.EachInParallel).
 type osFiles struct {
 	mu    sync.Mutex
 	kinds map[string]entryKind

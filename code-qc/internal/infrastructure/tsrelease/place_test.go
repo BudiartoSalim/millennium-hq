@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"millennium-code-qc/internal/infrastructure/toolpath"
 	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
 )
 
@@ -92,6 +93,29 @@ func TestNoPlaceInTheRepository(t *testing.T) {
 		}
 	}
 	assertEmpty(t, tmp, "with both places in the repository")
+}
+
+// AC-2, SR-21 (MR-5): a place in a folder that counts because of a worktree
+// record is refused with why the folder counts, still without calling the
+// folder a program.
+func TestNoPlaceInAFolderARecordNames(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CLAUDE_PLUGIN_DATA", filepath.Join(root, "pd"))
+	setCache(t, filepath.Join(root, "xc"))
+	tools := toolpathtest.Trusted()
+	tools.RefuseFolders(toolpath.Folder{Path: root, Origin: "the worktree record r names it"})
+	_, err := inPrivatePlace(tools, func(string) error { return errors.New("kept where agents write") })
+	leads := "is refused: its path leads through " + root + ", where agents can write; " + root + " counts because the worktree record r names it"
+	assertNoPlace(t, err,
+		"CLAUDE_PLUGIN_DATA, "+strconv.QuoteToASCII(filepath.Join(root, "pd", "typescript"))+", "+leads,
+		"the user cache directory, "+strconv.QuoteToASCII(cachePlace(t))+", "+leads)
+}
+
+// A refusal that is not of a folder agents can write is given as it is.
+func TestFolderReasonOfAnotherRefusal(t *testing.T) {
+	if got := folderReason(errors.New("resolve /x: unknown")); got != "resolve /x: unknown" {
+		t.Errorf("folderReason = %q, want the error as it is", got)
+	}
 }
 
 // AC-2: a place that is not absolute is not used.
