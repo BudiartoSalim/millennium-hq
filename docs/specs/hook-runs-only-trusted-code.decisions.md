@@ -234,3 +234,37 @@ Fix round 2, integration (eed14c7 F5, a7ee3a7 F6; 2026-12-18):
 - F5's spike: with no build-info file, a composite project fails on both 4.0.8 and 6.0.3 (TS6379 with composite on, and a build-info file is still written outside the repository; with `--composite false`, TS5069 for a valid declarationMap and TS6307 lost). So tsc gets a fresh build-info folder per run in the private place, removed after; a failed removal blocks. Stop with one TypeScript change on ext4: base 961 ms, after 1077 ms (+116, within +300). The F3 notes above on the per-project file and the TypeScript 4 retry no longer hold.
 - F6: one opener (strictfile.open, ReadDir) for files and folders; per-process paths never count; one gitfile reader; WritableError exported; the opener allowlist is empty. Not done, outside its paths: quoting the refused folder in WritableError (MR-6), which changes text tests in goenv, buildtools and tsrelease check; to F7.
 - Round-2 dispositions closed: SEC-1r2 (F5), CR-4r2, SEC-4r2, MR-5, MR-7, MR-8 (F6), MR-9 (F5), SEC-2r2 (docs), MR-6 (partly F6, rest F7).
+
+Integrated state 1c2405a: gate `--base 0e6359e --tier full` passed (177 files); acceptance 439/439.
+
+Threat-model pass on SR-22 and SR-23 (threat-modeler, at 1c2405a; 2026-12-18):
+
+| threat | origin | mitigation | residual |
+|---|---|---|---|
+| T1 a grandchild keeps the pipe open after the kill; Wait never returns; the harness timeout fires | pre-existing | SR-22c, SR-22a watchdog | Windows (U-24, next change); test-suite daemons that call setsid |
+| T2 a deadline kill read as an answer (exit -1, Windows exit 1, stderr matching); a killed mypy passes today | worsened | SR-22b | none if one runner decides |
+| T3 the total outruns the harness while no program hits its cap | introduced | SR-22a, SR-22d | time spent before main (launcher) is covered by a fixed margin |
+| T4 every Stop blocks at the budget with no escalation | introduced | SR-22f | three slow rounds before escalation |
+| T5 an honest slow run times out (monorepo, drvfs, cold caches) | introduced | SR-22a values; docs give the way out | the user runs `gate` from a terminal |
+| T6 the guard locks the session while git hangs | introduced (fail closed by design) | SR-22g names the special file and the fix | the user acts by hand |
+| T7 pi settles on an engine exit 2 at Stop | pre-existing | next change (U-27) | open until then |
+| T8 children outlive the engine | introduced by process groups | SR-22c | SIGKILL of the engine on macOS and under pi |
+| T9 signalling a reused process-group id | introduced | SR-22c | - |
+| T10 memory runs out before a deadline (`.go` or `tsconfig.json` linked to `/dev/zero`) | pre-existing | next change, with H-3 | open |
+| T11 `core.worktree` or `GIT_WORK_TREE` moves the gates, the guard's protected paths or `gate --tier full` | pre-existing, high | SR-23 to SR-23e | - |
+| T12 SR-23's first "or CLAUDE_PROJECT_DIR" clause accepts a moved root | introduced by the spec text | SR-23 as amended, SR-23b | - |
+| T13 SR-23 blocks a repository not opted in | introduced | SR-23c | - |
+| T14 SR-23 blocks legitimate setups (vcsh, GIT_DIR from a git hook, core.worktree naming a subfolder or the parent) | introduced | SR-23f lists what passes; U-26 blocks the rest with a message | documented limit |
+| T15 identity satisfied, the path retargeted later | introduced | SR-23d: the walked folder is the root | under pi the agent can rename the project folder |
+| T16 identity unreliable (file index 0, FAT, some SMB) | introduced | SR-23g | low |
+| T17 a nested repository at the working directory moves Stop and turns the guard off (proven: Stop passed from `nested/` while the project failed) | pre-existing, high | SR-24 (U-25) | - |
+| T18 a user's GIT_DIR, GIT_CEILING_DIRECTORIES or a mount boundary makes git say "not a repository", so hooks pass | pre-existing, medium | SR-23h | - |
+
+Other pre-existing items from the pass, for the next change: unbounded `bytes.Buffer` output in buildtools, shelltools and testrunner (with H-3); memory caps for children (T10).
+
+User decisions on the pass (2026-12-18):
+
+- U-24: the core of SR-22 in this change (one starter; process groups and wait delay on Linux and macOS, wait delay only on Windows; a timeout never an answer; hook budgets 20 s, 540 s, 100 s with a watchdog; Stop attempts counted at the start; the message); Windows job objects, the list of what did not run, and pi in the next change.
+- U-25: the nested-repository bypass (T17) is fixed in this change (SR-24).
+- U-26: GIT_DIR or GIT_WORK_TREE set by the user blocks in an opted-in repository, with a message.
+- U-27: pi's settle on an engine failure (SR-22h, Q3) is the next change's.

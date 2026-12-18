@@ -185,6 +185,34 @@ takes the small follow-ups F2-1 and VER-1
 - `CLAUDE_PROJECT_DIR` is the folder the session started in; the event's
   `cwd` follows the agent and can be outside the repository. Agents' shells
   and pi may not set the variable.
+- Hook timeouts (`plugin/hooks/hooks.json`, and `pi/src/engine.ts` for pi):
+  `PreToolUse` 30 s with `onFailure: block` (Claude Code before 2.1.295
+  lets a timed-out call proceed); `Stop` and `SubagentStop` 600 s, where a
+  timeout is a non-blocking error and the agent stops unchecked;
+  `SessionStart` and `SubagentStart` 120 s. pi kills the launcher, which
+  `exec`s the engine, with SIGKILL. pi on Stop: an engine failure warns and
+  settles; only a `decision: block` reply blocks.
+- Go: `CommandContext` kills only the direct child and, without a wait
+  delay, `Wait` waits for every holder of the pipes; a killed child is an
+  `ExitError` with code -1 on Unix. On Windows `Kill` is `TerminateProcess`
+  with exit code 1 and kills only the direct child; Git for Windows'
+  `cmd\git.exe` and `bin\bash.exe`, `py.exe` and `go` start further
+  processes. Under WSL2 an interop `.exe` killed from Linux may leave its
+  Windows process running.
+- Timings: `git status --porcelain=v2 -uall` on drvfs for this repository
+  (688 files) takes 1.9 s, about 2.7 ms a file. The guard on drvfs takes
+  about 0.07 s; Stop on ext4 with one changed Go file about 0.53 s.
+- git 2.53 and the work tree: `core.worktree` comes from the repository
+  config and from `config.worktree` with `extensions.worktreeConfig`, not
+  from `include.path`; a relative one is taken from the git directory; the
+  printed top level has links resolved; with `GIT_DIR` set and no work
+  tree, the top level is the working directory; `core.worktree` naming a
+  missing folder makes git refuse every command; git stops at a mount
+  boundary unless `GIT_DISCOVERY_ACROSS_FILESYSTEM` is set. A submodule's
+  git directory holds `core.worktree=../../../<name>`.
+- File identity: device and inode on Linux and macOS (drvfs gives stable
+  NTFS file ids); volume serial and file index on Windows, which some SMB,
+  FAT and exFAT shares report as 0 or unstable.
 - Agents' shells: inside the sandbox, home read-only, `TMPDIR` writable.
 - pi: no sandbox; same-user agents can write anything the user can.
 - `npm run`, `npx` and active virtualenvs put repository folders first on
@@ -422,24 +450,127 @@ From the [threat model](hook-runs-only-trusted-code.decisions.md).
 
 ### Hooks never wait without end (hunt of round 2)
 
+Scope (U-24): the core below is in this change; Windows job objects, the
+list of what did not run, and pi's handling of an engine failure on Stop
+(SR-22h, U-27) are the next change's.
+
 - SR-22: Every program the engine starts from a hook or a gate (git, go,
   gofmt, node for tsc and the helper, bash, shellcheck, python for the
-  helper) runs with a deadline, and the whole process group is ended when
-  it passes; a run that hits it is a finding that blocks and names the
-  program, its arguments and the deadline, with what usually holds it (a
-  named pipe in the tree or in `.git`). The guard's git calls finish well
-  inside the `PreToolUse` timeout, and a whole Stop run inside the `Stop`
-  timeout; test suites keep their own limit (U-21). Test: unit (a program
-  that never exits: the finding, no process left); acceptance (a FIFO
-  `.gitignore`, a FIFO `.gitattributes` with a changed tracked file, a FIFO
-  `.go` file in a changed module: Stop blocks before its timeout).
+  helper, the project tools of the full tier) runs through one starter
+  (SR-22d) with a deadline; a run that hits it is a finding that blocks
+  (U-21). Test: acceptance (a FIFO `.gitignore`, a FIFO `.gitattributes`
+  with a changed tracked file, a FIFO `.go` file in a changed module: Stop
+  blocks before its timeout, naming the program).
+- SR-22a: Each hook has a budget below its harness timeout: `PreToolUse`
+  20 s, `Stop` and `SubagentStop` 540 s, `SessionStart` and
+  `SubagentStart` 100 s. Every program's context ends at the budget, and a
+  watchdog independent of that context kills every live child group and
+  gives exactly one blocking answer at the budget, even when the engine is
+  stuck in its own work. Outside hooks (the CLI) each trusted program has a
+  cap of 10 minutes; test suites keep their 15 minutes. Test: unit (a test
+  that reads `plugin/hooks/hooks.json` and `pi/src/engine.ts` and asserts
+  each budget is at most the harness timeout minus 10 s, 60 s and 20 s; a
+  fake git that never exits gives a `PreToolUse` deny before 20 s plus the
+  wait delay; an engine step blocked outside any program still answers at
+  the budget).
+- SR-22b: A timeout is never an answer. One runner decides that the
+  deadline was reached, from the context or the watchdog, before it reads
+  any exit status or stderr; a child ended by a signal (code -1), or one
+  the engine killed (status 1 on Windows), is an error, never an exit
+  status. Test: unit (a fake git that prints `fatal: not a git repository`
+  and then sleeps: the hook blocks; a fake mypy that SIGKILLs itself:
+  `tool-failed`, which fails at the base).
+- SR-22c: On Linux and macOS every child gets its own process group, a
+  cancel that kills the whole group, and a wait delay of about 2 s; Linux
+  also sets a parent-death signal. On SIGTERM, SIGINT and the watchdog,
+  every live group is killed before exit, and a group is signalled only
+  while its leader is not yet reaped. On Windows children get the wait
+  delay only, and a grandchild may outlive a kill: a documented limit until
+  the next change. Test: unit (`sh -c 'sleep 600 & exec sleep 600'`
+  returns within deadline plus wait delay, and no process of the group is
+  left; removing the wait delay or the group kill fails it).
+- SR-22d: Every program the engine starts goes through the one starter;
+  the helpers are started with the hook's context, not
+  `context.Background()`, and a helper request's limit is the smaller of
+  60 s and what is left of the budget. No child gets the engine's stdin,
+  stdout or stderr; stdin is the null device. Test: unit (fails when a
+  package other than the starter calls `exec.Command` or
+  `exec.CommandContext`, or `helperanalyzer` uses `context.Background()`;
+  the starter's commands have no inherited stdio).
+- SR-22f: A Stop attempt is counted when the Stop starts and reset on a
+  pass, so a Stop that hits the budget, a harness kill or a crash still
+  escalates after the existing number of blocked Stops. Test: unit (three
+  Stops whose git never exits: the third escalates).
+- SR-22g: The timeout finding names the program, its arguments (quoted and
+  bounded), the deadline, and any special file (named pipe, device,
+  socket) found with Lstat alone among `.git/HEAD`, `.git/config`,
+  `.git/commondir`, `.git/index`, `.git/packed-refs`, `.git/info/exclude`,
+  the `.gitignore` and `.gitattributes` files on the changed paths, and the
+  files passed to the program. Test: unit (a FIFO `.git/HEAD`: the message
+  names it); the acceptance cases of SR-22 assert the path appears.
 - SR-23: The repository root git reports (`--show-toplevel`) is accepted
-  only when it is, by identity, the folder holding the `.git` entry the
-  engine found itself at or above the event's working directory, or above
-  `CLAUDE_PROJECT_DIR`; otherwise every hook blocks with a message naming
-  `core.worktree`, `GIT_WORK_TREE` and the two folders (U-22). Test: unit
-  (`core.worktree` naming a clean copy: the Stop gate blocks and does not
-  check the copy; naming a system folder: no tool there is refused).
+  only when it is, by identity, the folder holding the nearest `.git`
+  entry at or above the directory git ran in (the event's working
+  directory, or the existing parent the engine fell back to);
+  `CLAUDE_PROJECT_DIR`'s folder is no alternative (U-22). Test: unit, real
+  git (`core.worktree` naming a clean copy: the Stop gate and
+  `gate --tier full` block and do not check the copy; naming a system
+  folder: no tool there is refused and no git call runs there; a nested
+  repository N inside P with `core.worktree=P`, working directory N,
+  `CLAUDE_PROJECT_DIR=P`: blocks).
+- SR-23b: git's `--absolute-git-dir` and common directory must be, by
+  identity, those that folder's `.git` leads to. Test: unit (`GIT_DIR`
+  naming another repository's git directory blocks and names `GIT_DIR`;
+  the submodule and linked-worktree cases pass).
+- SR-23c: A mismatch blocks only a repository that is opted in, judged
+  without its working tree: its committed config at HEAD or its local
+  config; otherwise the hook exits 0 as not opted in. Test: unit (a
+  repository not opted in with `core.worktree` elsewhere passes every
+  hook; with the config committed, it blocks).
+- SR-23d: The check runs right after the first git call, before any other
+  git call (the older-git path's second call included), before the root is
+  added to the refused folders and before any read of the root; from then
+  on the root is the folder the engine walked itself, passed as
+  `GIT_WORK_TREE` on every call. Test: unit (`core.worktree=/usr/bin` with
+  a fake git that records its working directory: no call runs in
+  `/usr/bin`, on both git paths).
+- SR-23e: The same check applies to the CLI (`gate`, `audit`, `scope`,
+  `config explain`, `config apply`, `discover`). The message names
+  `core.worktree` and its file (the config, or `config.worktree` with
+  `extensions.worktreeConfig`), `GIT_WORK_TREE` and `GIT_DIR`, and both
+  folders, quoted and bounded; it says that git refuses every command,
+  `git config` included, while `core.worktree` names a missing folder.
+  `GIT_DIR` or `GIT_WORK_TREE` set by the user in an opted-in repository
+  blocks with a message saying how to start the session without them
+  (U-26). Test: unit (`gate --tier full` with `core.worktree` naming a
+  clean copy exits 2 naming `core.worktree`; a path holding a newline and
+  ESC is quoted).
+- SR-23f: These pass, each a unit test with real git: a submodule (a
+  gitfile into `../.git/modules/x` with `core.worktree=../../../x`); a
+  linked worktree elsewhere and `.claude/worktrees/x`; `.git` a link to a
+  directory; a working directory reached through a linked checkout;
+  `core.worktree` naming the same folder through a link; a working
+  directory spelled in another letter case on a case-insensitive file
+  system (macOS or Windows CI).
+- SR-23g: Identity is device and inode, or volume and file index; on
+  Windows a file index of 0 is no identity and blocks. Test: unit with a
+  fake stat.
+- SR-23h: When the engine found a `.git` entry at or above the working
+  directory but git says it is not a repository (`GIT_DIR`,
+  `GIT_CEILING_DIRECTORIES`, a mount boundary), the hook blocks if that
+  folder's working tree holds the committed config file (read with the
+  opener of SR-20a); otherwise it passes as today. Test: unit
+  (`GIT_DIR=nope` in an opted-in repository blocks; in one not opted in it
+  passes).
+- SR-24: The Stop gate and the guard's opt-in decision are anchored on
+  `CLAUDE_PROJECT_DIR`'s repository as well as the working directory's: a
+  repository whose working tree lies inside the project's, and that is
+  neither the project's repository, one of its worktrees nor one of its
+  submodules, does not move them; Stop checks the project's repository,
+  and the guard guards it (U-25). Test: unit and acceptance (`git init
+  nested` inside an opted-in project with a failing change, working
+  directory `nested`: Stop blocks naming the project's finding; a write to
+  the project's `.millennium/` from `nested` is denied).
 
 ## Re-checks
 
