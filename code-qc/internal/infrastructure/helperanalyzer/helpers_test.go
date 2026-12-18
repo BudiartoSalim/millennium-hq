@@ -100,5 +100,5 @@ func linkTypeScript(t *testing.T, project, fixture string) {
 // the trusted tools and compilers of its own.
 func newTypeScript(t *testing.T, root string, tools *toolpath.Tools) *Analyzer {
 	t.Helper()
-	return TypeScript(root, tools, tsrelease.New(root, tools))
+	return TypeScript(t.Context(), root, tools, tsrelease.New(root, tools))
 }

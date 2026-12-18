@@ -146,7 +146,21 @@ decisions and evidence are in
   `gitdir:` already did.
 - **Files read for analysis refuse a named pipe at once**, even one put in
   a file's place after it was looked at, as do the reads of worktree
-  records.
+  records. So do the reads of `go.mod` and the lcov report in the full
+  tier's tests.
+- **No program the engine runs waits without end.** Each runs until a
+  deadline, 10 minutes, or sooner when the run has less time left (test
+  suites keep 15 minutes), and is then stopped, on Linux and macOS with
+  every process it started, and blocks with `tool-failed`, naming the
+  program, its arguments, the deadline and any named pipe, device or
+  socket where it reads. A program a signal ended, or one the engine
+  stopped, is an error too, whatever it printed or its status says: a
+  `mypy` killed while it ran no longer passes. No program gets the
+  engine's stdin, stdout or stderr. On Windows only the program itself is
+  stopped. The git calls of the hooks, and the hooks' own time budgets,
+  follow. See docs/checks.md and docs/hooks.md.
+- **A refused folder is shown quoted**, cut to 200 characters, in every
+  message that names one.
 
 ### Release and CI
 

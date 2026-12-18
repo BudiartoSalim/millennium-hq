@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"millennium-code-qc/internal/domain"
 )
 
 // agentFolder is a folder agents can write, known by what it is rather
@@ -42,8 +44,16 @@ var errNotAbsolute = errors.New("its PATH entry is not an absolute path, so it n
 type WritableError struct{ Folder, Origin string }
 
 func (e *WritableError) Error() string {
-	return fmt.Sprintf("its path leads through %s, where agents can write, so it may not be the program it claims to be", e.Folder) + e.Because()
+	return fmt.Sprintf("its path leads through %s, where agents can write, so it may not be the program it claims to be", e.Shown()) + e.Because()
 }
+
+// Shown is Folder as messages show it: quoted and bounded (see
+// domain.QuoteUntrusted), since a record agents can write may name it
+// (MR-6).
+func (e *WritableError) Shown() string { return domain.QuoteUntrusted(e.Folder, maxFolderShown) }
+
+// maxFolderShown is how many characters of a folder a message shows.
+const maxFolderShown = 200
 
 // Because says why Folder counts, worded to end a sentence about the path:
 // "; <Folder> counts because <Origin>", or "" when Origin is.
@@ -51,7 +61,7 @@ func (e *WritableError) Because() string {
 	if e.Origin == "" {
 		return ""
 	}
-	return "; " + e.Folder + " counts because " + e.Origin
+	return "; " + e.Shown() + " counts because " + e.Origin
 }
 
 // IgnoredError is the error of a trusted tool that PATH offers only where

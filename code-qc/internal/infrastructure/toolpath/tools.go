@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/starter"
 )
 
 // Walker follows paths as the OS opens them. gitrepo.Resolver implements
@@ -89,22 +90,45 @@ func (t *Tools) Find(name string) (string, error) {
 	return "", &exec.Error{Name: name, Err: exec.ErrNotFound}
 }
 
-// Command is the command that runs the trusted tool name with args in dir,
-// "" for the engine's own directory. Its environment is the
-// engine's with a PATH of the folders Check accepts (see environ), and PWD
-// naming dir, as exec sets it when the environment is left to it; a caller
-// may add to cmd.Env, where the last value of a variable wins.
+// Program is the command that runs the trusted tool name with args in
+// dir, "" for the engine's own directory, through the starter (see
+// starter.Command): until its Limit or its context's deadline. Its
+// environment is the engine's with a PATH of the folders Check accepts
+// (see environ), and PWD naming dir, as exec sets it when the environment
+// is left to it; a caller may add to cmd.Env, where the last value of a
+// variable wins.
+func (t *Tools) Program(ctx context.Context, dir, name string, args ...string) (*starter.Cmd, error) {
+	path, err := t.Find(name)
+	if err != nil {
+		return nil, err
+	}
+	cmd := starter.Command(ctx, path, args...)
+	cmd.Dir, cmd.Env = dir, t.environIn(dir)
+	return cmd, nil
+}
+
+// Command is Program as a plain *exec.Cmd, which runs with no deadline
+// but its context's and whose outcome no runner decides. It is gitrepo's
+// gitCall's alone, until F9 moves gitCall to Program; nothing else may
+// call it.
 func (t *Tools) Command(ctx context.Context, dir, name string, args ...string) (*exec.Cmd, error) {
 	path, err := t.Find(name)
 	if err != nil {
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Dir, cmd.Env = dir, t.environ()
-	if dir != "" && runtime.GOOS != "windows" {
-		cmd.Env = append(cmd.Env, "PWD="+dir)
-	}
+	cmd.Dir, cmd.Env = dir, t.environIn(dir)
 	return cmd, nil
+}
+
+// environIn is environ for a tool run in dir: with PWD naming dir, as
+// exec sets it when the environment is left to it.
+func (t *Tools) environIn(dir string) []string {
+	env := t.environ()
+	if dir != "" && runtime.GOOS != "windows" {
+		env = append(env, "PWD="+dir)
+	}
+	return env
 }
 
 // pythonNames are the names Python 3 is found under, in preference order:

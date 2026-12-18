@@ -76,7 +76,7 @@ func folderReason(err error) string {
 	if !errors.As(err, &writable) {
 		return err.Error()
 	}
-	return fmt.Sprintf("its path leads through %s, where agents can write", writable.Folder) + writable.Because()
+	return fmt.Sprintf("its path leads through %s, where agents can write", writable.Shown()) + writable.Because()
 }
 
 // inPrivatePlace calls keep with the folder of each usable private place in

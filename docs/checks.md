@@ -103,7 +103,7 @@ with `tool-missing`, and the message says where the copy is and why it is
 not used:
 
 ```
-go is required because languages includes go, but it cannot be run: go is at /work/app/.venv/bin/go, which the engine does not run: its path leads through /work/app, where agents can write, so it may not be the program it claims to be; install go outside the repository, in a folder on PATH
+go is required because languages includes go, but it cannot be run: go is at /work/app/.venv/bin/go, which the engine does not run: its path leads through "/work/app", where agents can write, so it may not be the program it claims to be; install go outside the repository, in a folder on PATH
 ```
 
 For Python it says to install Python 3.10 or newer outside the repository:
@@ -121,6 +121,42 @@ mypy, which imports the plugins the project's mypy config names, and `npm`
 tech lead start, and they are found on and given your `PATH` as you set it,
 an active virtualenv's included: a full-tier run in the repository's
 virtualenv runs the Python suite with that virtualenv's Python.
+
+The folder a refusal names, and every path that comes from a file agents
+can write, is shown quoted and cut to 200 characters.
+
+### Programs that do not finish
+
+Every program the engine runs, trusted or project tool, runs until a
+deadline: 10 minutes each when you run the engine yourself (`gate`,
+`audit`), 15 minutes for a test suite, or sooner when the run has less
+time left. A program that reaches it is stopped, with every process it
+started on Linux and macOS, and its check blocks with `tool-failed`; so
+does one that a signal ended, or that the engine stopped because it was
+interrupted. What such a program printed, and its exit status, are never
+read as an answer: a `mypy` or `shellcheck` killed while it ran blocks,
+though its status could look like "findings" or "none". The message names
+the program, its arguments, the deadline, and any named pipe, device or
+socket found among the folder it ran in and the files it was given, the
+`.gitignore` and `.gitattributes` files on their way, and git's own files
+(`.git/HEAD`, `.git/config`, `.git/commondir`, `.git/index`,
+`.git/packed-refs`, `.git/info/exclude`): a program that reads such a
+file waits on it without end. Each value is quoted and cut to 200
+characters:
+
+```
+gofmt: gofmt could not run: "gofmt" did not finish within 10m0s, so the engine stopped it and what it checks was not checked; it ran as "gofmt" "-l" "/work/app/svc/a.go"; "/work/app/svc/a.go" is a named pipe: a program that reads such a file waits on it without end, so replace each with a regular file or remove it
+```
+
+Replace or remove each file it names. When it names none, the machine may
+have been busy: run the check again, and if it stops again, find what the
+program waits on (run it yourself with the arguments the message shows).
+The files are looked at without being opened, so the look itself never
+waits. On Windows only the program itself is stopped, not the processes it
+started, and the engine waits at most 2 more seconds for its output (see
+[Deadlines](hooks.md#deadlines)). The analyzer helpers serve a whole run;
+each file they analyze has its own limit of 60 seconds, or less when the
+run has less time left.
 
 What this does not cover:
 
@@ -408,7 +444,7 @@ Runs each language's own tools on the modules and projects a change touches.
 | `tsconfig-weakened` | The effective tsconfig, with `extends` resolved by `tsc --showConfig`, does not set `"strict": true`, or switches an option of the strict family (`strictNullChecks`, `noImplicitAny`, ...) back off. | Restore strict mode. |
 | `tsconfig-missing` | A TypeScript file has no `tsconfig.json` at or above it inside its component. | Add one. |
 | `go-module-outside-component` | A changed Go file has no `go.mod` that is a regular file at or above it inside its component, but one above the component in the repository (component `svc/pkg`, `go.mod` in `svc`). The gates build and test only modules inside a component, so neither `go vet` nor `go test` would run on it. A `go.mod` that is not a regular file, such as a link, does not count, and the other gates report it too. One finding per file. A Go file with no `go.mod` anywhere is `structure`'s `analysis-failed` instead. | Make the component's path the module's folder or one above it (`svc`), or give the component its own `go.mod` as a regular file. |
-| `tool-failed` | A tool could not run or failed without output the engine can read; for `go vet`, also when no Go toolchain may run in its module (`go vet: <why>`, see [Go toolchains](#go-toolchains)); for `tsc`, also when no private place can be used (see [The engine's copy](#the-engines-copy)). | The message carries the tool's own output, or says what to change. |
+| `tool-failed` | A tool could not run, did not finish within its deadline, was ended by a signal, or failed without output the engine can read (see [Programs that do not finish](#programs-that-do-not-finish)); for `go vet`, also when no Go toolchain may run in its module (`go vet: <why>`, see [Go toolchains](#go-toolchains)); for `tsc`, also when no private place can be used (see [The engine's copy](#the-engines-copy)). | The message carries the tool's own output, or says what to change. |
 | `go-cache` | The go command cannot write the build cache it would use, so no Go tool ran (see [Go caches](#go-caches)). | Run the line the message gives, then run the gate again. |
 | `goflags` | `GOFLAGS` holds a flag off the allowlist, so no Go tool ran (see [GOFLAGS](#goflags)). | Run the line the message gives: it keeps the allowed flags and drops the rest. |
 | `goenv-file` | The GOENV file (`go env -w`) sets a setting that chooses a program the go command runs, or its flags, to something other than its default, so no Go tool ran (see [Go settings that choose programs](#go-settings-that-choose-programs)). | Run the `go env -u` line the message gives, or set the value in the environment if you chose it. |

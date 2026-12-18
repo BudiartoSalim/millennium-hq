@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -15,6 +14,7 @@ import (
 	"sync"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/starter"
 	"millennium-code-qc/internal/infrastructure/toolpath"
 )
 
@@ -88,7 +88,7 @@ var switchVariables = []string{"GIT_HTTP_USER_AGENT", "GOTOOLCHAIN_INTERNAL_SWIT
 // clean, a release name, and a go command below it that lies in no folder
 // agents can write.
 func (c *Toolchains) pick(ctx context.Context, dir string, run domain.GoRun) (domain.GoToolchain, error) {
-	cmd, err := c.env.tools.Command(ctx, dir, "go", "env", "-json", "GOROOT", "GOVERSION")
+	cmd, err := c.env.tools.Program(ctx, dir, "go", "env", "-json", "GOROOT", "GOVERSION")
 	if err != nil {
 		return domain.GoToolchain{}, errors.New(domain.GoPickFailed(dir, err))
 	}
@@ -118,6 +118,10 @@ func (c *Toolchains) pick(ctx context.Context, dir string, run domain.GoRun) (do
 // it, a copy on PATH the engine does not run, and the fixes, which go
 // online only when GOTOOLCHAIN lets the go command download (SR-11f).
 func (c *Toolchains) unavailable(ctx context.Context, dir string, run domain.GoRun, err error) error {
+	if !exitedByItself(err) {
+		// A timeout or a signal is no answer, whatever go env printed.
+		return fmt.Errorf("go env, asked which Go toolchain to run in %s: %w; so no Go tool ran there", domain.QuoteUntrusted(dir, 200), err)
+	}
 	version, ok := domain.GoToolchainWanted(err.Error())
 	if !ok {
 		return errors.New(domain.GoPickFailed(dir, err))
@@ -234,8 +238,8 @@ func PinnedEnvironment(toolchain domain.GoToolchain) []string {
 // one, the PATH of the folders it trusts, and PinnedEnvironment.
 // tools is only asked for that environment: the trusted go it finds is not
 // what runs.
-func TrustedCommand(ctx context.Context, tools *toolpath.Tools, dir string, toolchain domain.GoToolchain, args ...string) (*exec.Cmd, error) {
-	cmd, err := tools.Command(ctx, dir, "go", args...)
+func TrustedCommand(ctx context.Context, tools *toolpath.Tools, dir string, toolchain domain.GoToolchain, args ...string) (*starter.Cmd, error) {
+	cmd, err := tools.Program(ctx, dir, "go", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -245,10 +249,11 @@ func TrustedCommand(ctx context.Context, tools *toolpath.Tools, dir string, tool
 }
 
 // UserCommand runs toolchain's go with args in dir as a project tool (go
-// test, which runs the project's code): by absolute path, with the
-// engine's environment, the user's PATH included, and PinnedEnvironment.
-func UserCommand(ctx context.Context, dir string, toolchain domain.GoToolchain, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, toolchain.Command, args...)
+// test, which runs the project's code), through the starter: by absolute
+// path, with the engine's environment, the user's PATH included, and
+// PinnedEnvironment.
+func UserCommand(ctx context.Context, dir string, toolchain domain.GoToolchain, args ...string) *starter.Cmd {
+	cmd := starter.Command(ctx, toolchain.Command, args...)
 	runExactly(cmd, toolchain.Command)
 	cmd.Dir, cmd.Env = dir, append(os.Environ(), PinnedEnvironment(toolchain)...)
 	if runtime.GOOS != "windows" {
@@ -261,7 +266,7 @@ func UserCommand(ctx context.Context, dir string, toolchain domain.GoToolchain, 
 // runExactly makes cmd run the file path, absolute, and no other: on
 // Windows exec would try the extensions PATHEXT lists after a path that is
 // missing (T-25).
-func runExactly(cmd *exec.Cmd, path string) {
+func runExactly(cmd *starter.Cmd, path string) {
 	cmd.Path, cmd.Err = path, nil
 	cmd.Args[0] = path
 }

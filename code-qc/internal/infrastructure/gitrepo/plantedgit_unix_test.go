@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -191,7 +192,7 @@ func TestOpenExplainsTheOnlyGitItMayNotRun(t *testing.T) {
 	m := plantGit(t, bin)
 	t.Setenv("PATH", bin)
 	_, err := Open(t.Context(), main)
-	assertErrorSays(t, err, filepath.Join(bin, "git"), main+", where agents can write", "install git outside the repository")
+	assertErrorSays(t, err, filepath.Join(bin, "git"), strconv.Quote(main)+", where agents can write", "install git outside the repository")
 	if errors.Is(err, ErrNotRepository) || errors.Is(err, ErrNoDirectory) {
 		t.Fatalf("err = %v passes for a directory without a repository", err)
 	}

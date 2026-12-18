@@ -117,7 +117,7 @@ func TestAWorktreeThatPointsBackCounts(t *testing.T) {
 			tt.gitfile(t)
 			assertCounts(t, main, w, true)
 			err := open(t, main).Tools().Check(filepath.Join(w, "bin"))
-			assertSays(t, err, w+", where agents can write", "the worktree record "+strconv.QuoteToASCII(record), "git worktree remove --force "+strconv.QuoteToASCII(w), "git worktree prune")
+			assertSays(t, err, strconv.QuoteToASCII(w)+", where agents can write", "the worktree record "+strconv.QuoteToASCII(record), "git worktree remove --force "+strconv.QuoteToASCII(w), "git worktree prune")
 		})
 	}
 }
