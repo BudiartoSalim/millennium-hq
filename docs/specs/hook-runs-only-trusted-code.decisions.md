@@ -268,3 +268,17 @@ User decisions on the pass (2026-12-18):
 - U-25: the nested-repository bypass (T17) is fixed in this change (SR-24).
 - U-26: GIT_DIR or GIT_WORK_TREE set by the user blocks in an opted-in repository, with a message.
 - U-27: pi's settle on an engine failure (SR-22h, Q3) is the next change's.
+
+F7 integration notes (merged 2d9ed81; scope and gate `--base bb6c8cd --tier full` passed, 50 files; engineer's acceptance run 439/439):
+- New package `infrastructure/starter`; `toolpath.Tools.Program` returns a `*starter.Cmd`. The static test's allowlist holds two entries, `gitrepo/repository.go` and `toolpath/tools.go`'s `Tools.Command`, both with the reason "F9 moves gitCall to the starter"; the test fails while an entry is unused, so F9 must remove both.
+- The analyzer helpers run with Limit 0: their context bounds them, and every request is limited to min(60 s, what is left of the context). Accepted: SR-22a's per-program cap is for programs that run once; a helper serves a whole run.
+- A program's leader exiting normally kills what is left of its group (no child outlives the run): accepted, in line with SR-22c.
+- The SR-22g probe gets the program's folder, arguments and the adapter's root; the gate adapters do not know the changed paths. F9 passes git's changed paths where it has them.
+- `testrunner/TestReportsAreNeverReadThroughAFIFOOrALink` fails under `-race` only ("took 1.01s, want within a second"), at bb6c8cd too: pre-existing timing margin, not in verify.sh; follow-up.
+- To F9: gitCall through `Tools.Program`, delete `Tools.Command`, linked worktrees' git-dir files in `Inputs.Paths`; add `./internal/infrastructure/starter/...` to the Windows workflow; AGENTS.md layout line; CHANGELOG line "the git calls of the hooks, and the hooks' own time budgets, follow" replaced.
+
+F8 round 1 (not merged; returned for round 2):
+- SR-24 replaced the working directory's repository with the project's when they differ, which drops an opted-in independent repository's gates when the session starts in a parent repository that is not opted in. SR-24 says "as well as": round 2 checks both (Stop) and guards when either is opted in.
+- Accepted: with CLAUDE_PROJECT_DIR=P, a nested N whose core.worktree is P is answered by checking P, not refused as moved; a dependency error during Stop is a block answer counted toward escalation (was exit 2, which never escalated and which pi settles); a submodule is recognised by a common directory under `<project common>/modules` (residual: an agent that could write there could pass a repository as a submodule; `.git` is guarded); the root is the folder the engine walked (backslash form on Windows, untested here); a moved repository's config only in its working tree means not opted in.
+- To F9: the watchdog's Stop answer uses the attempt number from `StopAttempts.Start`.
+- Watch: `gitrepo/worktreecount_linux_test.go` (TestAForgedRecord*, TestACommondirThroughProcSelf*, TestAWorktreeThatPointsBackCounts) failed twice for F8 while other sandboxed commands ran, with /tmp counted as agent-writable; not reproduced in 12 runs.
