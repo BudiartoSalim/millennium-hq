@@ -167,3 +167,12 @@ Threat-model pass for fix round 1 (compile cache, worktree records, speed-ups; 2
 | P4 --add-dir folders and the sandbox TMPDIR are not counted as agent-writable | pre-existing | follow-up |
 
 Round-1 dispositions changed by U-15 and U-16: PERF-2 is accepted (U-15), not fixed; QT-3 becomes the U-16 finding.
+
+Fix round 1, integration of F3 (3b6bd33; 2026-12-18):
+
+- tsc's build-info file is kept per project folder in the private place and reused; a project folder unchanged for 30 days is removed only when another project's folder is made, so ordinary runs write nothing beyond what tsc writes (U-12).
+- When tsc fails without an issue, the engine deletes the build-info file and runs tsc once more: TypeScript 4 stops for good at a build-info file it cannot parse.
+- The finding for no usable private place is reported once per gate that needs TypeScript, not once per run; accepted for AC-2 as written.
+- tsrelease cuts toolpath's ", so it may not be the program it claims to be" from a refused folder's reason by matching its text; for the round-2 maintainability review.
+- SR-4's "replaced by a fresh temporary one" is amended to U-16's rule; AGENTS.md's sandbox exports gain CLAUDE_PLUGIN_DATA, without which the self-audit blocks in the sandbox (the home directory is read-only there).
+- The acceptance test "without either, the copy is in a fresh owner-only temporary folder" encodes the removed fallback; qa-tester rewrites it to U-16.

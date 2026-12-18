@@ -180,6 +180,7 @@ Inside Claude Code's sandbox the home directory is read-only, so first:
 ```
 export GOCACHE="$TMPDIR/go-cache" GOMODCACHE="$TMPDIR/go-mod" GOPATH="$TMPDIR/go" GOTOOLCHAIN=local
 export npm_config_cache="$TMPDIR/npm-cache"   # setup-fixtures.sh runs npm ci
+export CLAUDE_PLUGIN_DATA="$TMPDIR/plugin-data"   # the engine's private TypeScript copy
 ```
 
 `verify.sh` and `release-build.sh` run on Linux and macOS only; on Windows,

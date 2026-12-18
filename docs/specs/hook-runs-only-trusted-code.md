@@ -190,9 +190,12 @@ takes the small follow-ups F2-1 and VER-1
 - `npm run`, `npx` and active virtualenvs put repository folders first on
   `PATH`, which can also hold relative and empty entries. Tool folders that
   are git checkouts of their own (nvm, pyenv, Homebrew) stay usable.
-- Node 22 and 24. Node 22 and later keep a compile cache in the temporary
-  directory; Claude Code's sandbox switches it off, so a test run there does
-  not see it.
+- Node 22 and 24. Node 22 and later can keep a compile cache
+  (`NODE_COMPILE_CACHE`); Claude Code's sandbox switches it off, so a test run
+  there does not see it. The engine keeps it off (U-15).
+- Claude Code's sandbox makes the home directory read-only, so neither
+  private place of AC-2 is usable there unless `CLAUDE_PLUGIN_DATA` is set:
+  test runs in the sandbox set it to a folder under `$TMPDIR`.
 - TypeScript 4.0 to 6.0 from npm, pnpm (linked `node_modules`) or yarn's
   `node_modules` layout. TypeScript 4.0 does not know `--generateTrace`.
 - Python 3.10 or newer; Debian's ships its own `sitecustomize`, which hides a
@@ -257,8 +260,8 @@ From the [threat model](hook-runs-only-trusted-code.decisions.md).
   those same bytes written to the copy, which holds nothing else. The copy is
   built beside its place and renamed. Before each run it is hashed again, and
   an entry that is not listed fails it too; it is rebuilt once when it fails,
-  then
-  replaced by a fresh temporary one, which is removed at exit. Test: unit
+  in the first private place of AC-2 that works, and otherwise the
+  TypeScript checks block (U-16). Test: unit
   (pipe, link, wrong size, missing file, changed byte, damaged copy,
   `CLAUDE_PLUGIN_DATA` inside the repository); acceptance (a planted
   `lib/node_modules/@microsoft/typescript-etw` does not run).
