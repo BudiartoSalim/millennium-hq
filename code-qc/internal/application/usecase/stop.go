@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"millennium-code-qc/internal/application/port"
 	"millennium-code-qc/internal/domain"
@@ -20,9 +21,25 @@ type StopVerdict struct {
 	// Escalate lets the turn end but tells the user the work is not done.
 	Escalate bool
 	Attempt  int
-	Report   domain.Report
+	// Runs are the Stop's runs of the gates, one a repository it checked.
+	Runs []StopRun
+}
+
+// StopRun is the fast tier's run in one repository a Stop checks: the
+// project's, and the working directory's own when that is another one
+// inside it (SR-24).
+type StopRun struct {
+	// Repository names the repository when the Stop checked more than
+	// one, and is "" otherwise.
+	Repository string
+	Report     domain.Report
 	// Problem is set when the gates could not run at all.
-	Problem string
+	Problem error
+}
+
+// passed reports whether the run lets the agent stop.
+func (r StopRun) passed() bool {
+	return r.Problem == nil && r.Report.Passed()
 }
 
 // StopCheck runs the fast tier when an agent wants to stop (Stop and
@@ -71,20 +88,17 @@ func (s *StopAttempts) Start(key string) (StopAttempt, error) {
 	return StopAttempt{key: key, number: number}, nil
 }
 
-// Finish decides the Stop attempt started, from the fast tier's report, or
-// problem when the gates could not run: a pass resets the count; anything
-// else sends the agent back, up to MaxStopAttempts times in a row, and
-// then lets it stop with the user told the work is not done.
-func (s *StopAttempts) Finish(attempt StopAttempt, report domain.Report, problem error) (StopVerdict, error) {
-	verdict := StopVerdict{Report: report}
-	if problem == nil && report.Passed() {
+// Finish decides the Stop attempt started, from its runs of the fast tier:
+// when every run passed, the count is reset; anything else sends the agent
+// back, up to MaxStopAttempts times in a row, and then lets it stop with
+// the user told the work is not done.
+func (s *StopAttempts) Finish(attempt StopAttempt, runs []StopRun) (StopVerdict, error) {
+	verdict := StopVerdict{Runs: runs}
+	if !slices.ContainsFunc(runs, func(r StopRun) bool { return !r.passed() }) {
 		if err := s.store.Reset(attempt.key); err != nil {
 			return StopVerdict{}, fmt.Errorf("reset stop attempts: %w", err)
 		}
 		return verdict, nil
-	}
-	if problem != nil {
-		verdict.Problem = problem.Error()
 	}
 	verdict.Attempt = attempt.number
 	verdict.Block = attempt.number <= MaxStopAttempts

@@ -8,9 +8,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
+	"millennium-code-qc/internal/infrastructure/gitrepo"
 	"millennium-code-qc/internal/interface/cli"
 )
 
@@ -84,7 +86,7 @@ func runHook(t *testing.T, event map[string]any) (int, string) {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
-	code := cli.New("test", bytes.NewReader(data), &stdout, &stderr, buildDeps).Run(t.Context(), []string{"hook"})
+	code := newApp(bytes.NewReader(data), &stdout, &stderr).Run(t.Context(), []string{"hook"})
 	return code, stdout.String() + stderr.String()
 }
 
@@ -174,7 +176,7 @@ func TestOpenRepositoryReportsTheCLIErrors(t *testing.T) {
 		{outside, cli.ErrNoRepository},
 	}
 	for _, tt := range tests {
-		_, err := openRepository(t.Context(), tt.dir)
+		_, err := openRepository(t.Context(), tt.dir, gitrepo.Open)
 		if !errors.Is(err, tt.want) || err.Error() != tt.dir+": "+tt.want.Error() {
 			t.Errorf("openRepository(%q): err = %v, want %q", tt.dir, err, tt.dir+": "+tt.want.Error())
 		}
@@ -556,7 +558,7 @@ func runGate(t *testing.T, dir string) (int, string) {
 	t.Helper()
 	t.Chdir(dir)
 	var stdout, stderr bytes.Buffer
-	code := cli.New("test", strings.NewReader(""), &stdout, &stderr, buildDeps).Run(t.Context(), []string{"gate", "--tier", "fast"})
+	code := newApp(strings.NewReader(""), &stdout, &stderr).Run(t.Context(), []string{"gate", "--tier", "fast"})
 	return code, stdout.String() + stderr.String()
 }
 
@@ -597,5 +599,89 @@ func TestLocalConfigNeedsAnAbsoluteDirectory(t *testing.T) {
 	code, out := runHook(t, toolEvent(root, "Write", "", filepath.Join(root, "main.go")))
 	if code != 2 || !strings.Contains(out, "MILLENNIUM_LOCAL_DIR is "+filepath.Join("relative", "dir")+", which is not an absolute path") {
 		t.Fatalf("exit %d, output %q", code, out)
+	}
+}
+
+// projectWithNested is a project P with a repository N of its own below it
+// (`git init nested`), each opted in with config when that is not "", P
+// ignoring N; the session started in P (CLAUDE_PROJECT_DIR).
+func projectWithNested(t *testing.T, projectConfig, nestedConfig string) (project, nested string) {
+	t.Helper()
+	isolate(t)
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	nested = filepath.Join(project, "nested")
+	for dir, config := range map[string]string{project: projectConfig, nested: nestedConfig} {
+		gitIn(t, project, "init", "-q", "-b", "main", dir)
+		writeFile(t, dir, ".gitignore", "/nested/\n")
+		if config != "" {
+			writeFile(t, dir, ".millennium/config.json", config)
+		}
+		gitIn(t, dir, "add", "-A")
+		gitIn(t, dir, "commit", "-q", "-m", "base")
+	}
+	t.Setenv("CLAUDE_PROJECT_DIR", project)
+	return project, nested
+}
+
+// failingChange leaves a change in dir that the fast tier blocks.
+func failingChange(t *testing.T, dir, what string) {
+	t.Helper()
+	writeFile(t, dir, "go.mod", "module example.invalid/a\n\ngo 1.22\n")
+	writeFile(t, dir, "a.go", "package a\n\n// "+"FIX"+"ME: "+what+"\nfunc A() {}\n")
+}
+
+const goConfig = `{"version": 1, "languages": ["go"]}`
+
+// SR-24, U-25: from a repository nested in the project, the Stop gate
+// checks the project's repository and, when the nested one is opted in,
+// the nested one's too; the guard protects each opted-in one's rules.
+func TestHooksInARepositoryNestedInTheProject(t *testing.T) {
+	tests := []struct {
+		name                        string
+		projectConfig, nestedConfig string
+		failIn                      string
+		wantStop                    []string
+		protected                   string
+	}{
+		{name: "the project not opted in, the nested one is and fails", nestedConfig: goConfig, failIn: "nested",
+			wantStop: []string{`"decision":"block"`, "nested change"}, protected: "nested"},
+		{name: "the project opted in and failing, the nested one not opted in", projectConfig: goConfig, failIn: "project",
+			wantStop: []string{`"decision":"block"`, "project change"}, protected: "project"},
+		{name: "the project failing, the nested one opted in and passing", projectConfig: goConfig, nestedConfig: goConfig, failIn: "project",
+			wantStop: []string{`"decision":"block"`, "project change", "in the repository at", "passed (gates"}, protected: "project"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			project, nested := projectWithNested(t, tt.projectConfig, tt.nestedConfig)
+			dirs := map[string]string{"project": project, "nested": nested}
+			failingChange(t, dirs[tt.failIn], tt.failIn+" change")
+			code, out := runHook(t, map[string]any{"hook_event_name": "Stop", "cwd": nested, "session_id": "s"})
+			if missing := slices.IndexFunc(tt.wantStop, func(want string) bool { return !strings.Contains(out, want) }); code != 0 || missing >= 0 {
+				t.Fatalf("Stop: exit %d, output %q; want each of %q", code, out, tt.wantStop)
+			}
+			write := map[string]any{"hook_event_name": "PreToolUse", "cwd": nested, "tool_name": "Write",
+				"tool_input": map[string]any{"file_path": filepath.Join(dirs[tt.protected], ".millennium", "config.json")}}
+			if code, out := runHook(t, write); code != 0 || !strings.Contains(out, denied) {
+				t.Fatalf("a write to the %s's config: exit %d, output %q; want it denied", tt.protected, code, out)
+			}
+		})
+	}
+}
+
+// SR-24: a repository nested in the project that is not opted in adds
+// nothing: with the project passing, the Stop passes silently and a write
+// in the nested repository is allowed.
+func TestHooksInANestedRepositoryNotOptedInAddNothing(t *testing.T) {
+	_, nested := projectWithNested(t, goConfig, "")
+	if code, out := runHook(t, map[string]any{"hook_event_name": "Stop", "cwd": nested, "session_id": "s"}); code != 0 || out != "" {
+		t.Fatalf("Stop: exit %d, output %q; want a silent pass", code, out)
+	}
+	write := map[string]any{"hook_event_name": "PreToolUse", "cwd": nested, "tool_name": "Write",
+		"tool_input": map[string]any{"file_path": filepath.Join(nested, "a.go")}}
+	if code, out := runHook(t, write); code != 0 || out != "" {
+		t.Fatalf("a write in the nested repository: exit %d, output %q; want it allowed", code, out)
 	}
 }

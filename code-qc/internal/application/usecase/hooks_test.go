@@ -80,7 +80,7 @@ func stop(t *testing.T, check *StopCheck, attempts *StopAttempts, key string) St
 		t.Fatal(err)
 	}
 	report, problem := check.Execute(t.Context())
-	v, err := attempts.Finish(attempt, report, problem)
+	v, err := attempts.Finish(attempt, []StopRun{{Report: report, Problem: problem}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,8 +127,8 @@ func TestStopAttemptsCountStopsThatNeverAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := attempts.Finish(attempt, domain.Report{}, errors.New("git timed out"))
-	if err != nil || v.Block || !v.Escalate || v.Attempt != MaxStopAttempts+1 || v.Problem != "git timed out" {
+	v, err := attempts.Finish(attempt, []StopRun{{Problem: errors.New("git timed out")}})
+	if err != nil || v.Block || !v.Escalate || v.Attempt != MaxStopAttempts+1 || len(v.Runs) != 1 || v.Runs[0].Problem.Error() != "git timed out" {
 		t.Fatalf("after %d Stops that never answered: %+v, %v; want it escalated", MaxStopAttempts, v, err)
 	}
 	if _, err := attempts.Start("s/other"); err != nil || store.counts["s/other"] != 1 {
@@ -140,7 +140,7 @@ func TestStopCheckProblems(t *testing.T) {
 	repo := &fakeRepo{tracked: true}
 	broken := NewRunGates(NewLoadConfig(fakeSource{err: port.ErrConfigNotFound}, repo), repo, []port.Gate{&fakeGate{name: "g"}})
 	v := stop(t, NewStopCheck(broken), NewStopAttempts(&memoryAttempts{counts: map[string]int{}}), "k")
-	if !v.Block || !strings.Contains(v.Problem, "tracked at HEAD") {
+	if !v.Block || len(v.Runs) != 1 || !strings.Contains(fmt.Sprint(v.Runs[0].Problem), "tracked at HEAD") {
 		t.Fatalf("a gate run that cannot decide blocks with the problem: %+v", v)
 	}
 	failingStore := &memoryAttempts{err: errors.New("disk full")}
@@ -148,8 +148,40 @@ func TestStopCheckProblems(t *testing.T) {
 		t.Fatalf("an attempt store failure must be an error: %v", err)
 	}
 	failingStore.resetErr = errors.New("read-only")
-	if _, err := NewStopAttempts(failingStore).Finish(StopAttempt{key: "k", number: 1}, domain.Report{}, nil); err == nil || !strings.Contains(err.Error(), "read-only") {
+	if _, err := NewStopAttempts(failingStore).Finish(StopAttempt{key: "k", number: 1}, nil); err == nil || !strings.Contains(err.Error(), "read-only") {
 		t.Fatalf("a reset that fails must be an error: %v", err)
+	}
+}
+
+// SR-24: a Stop that checks two repositories, the project's and an opted-in
+// one nested in it, passes only when both pass; either one failing, or
+// unable to run, sends the agent back, counted once.
+func TestStopAttemptsDecideEveryRun(t *testing.T) {
+	passing := domain.Report{Enabled: true, Results: []domain.GateResult{{Gate: "g"}}}
+	failing := domain.Report{Enabled: true, Results: []domain.GateResult{{Gate: "g", Findings: []domain.Finding{{Gate: "g", Rule: "r"}}}}}
+	tests := []struct {
+		name string
+		runs []StopRun
+		pass bool
+	}{
+		{"no repository checked", nil, true},
+		{"both pass", []StopRun{{Repository: "p", Report: passing}, {Repository: "n", Report: passing}}, true},
+		{"the nested one not opted in", []StopRun{{Repository: "p", Report: passing}, {Repository: "n"}}, true},
+		{"the project fails", []StopRun{{Repository: "p", Report: failing}, {Repository: "n", Report: passing}}, false},
+		{"the nested one fails", []StopRun{{Repository: "p", Report: passing}, {Repository: "n", Report: failing}}, false},
+		{"the nested one cannot run", []StopRun{{Repository: "p", Report: passing}, {Repository: "n", Problem: errors.New("broken")}}, false},
+	}
+	for _, tt := range tests {
+		store := &memoryAttempts{counts: map[string]int{}}
+		attempts := NewStopAttempts(store)
+		attempt, err := attempts.Start("k")
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := attempts.Finish(attempt, tt.runs)
+		if err != nil || v.Block == tt.pass || len(v.Runs) != len(tt.runs) || (store.counts["k"] == 0) != tt.pass {
+			t.Errorf("%s: %+v, %v, count %d; want passed %v", tt.name, v, err, store.counts["k"], tt.pass)
+		}
 	}
 }
 

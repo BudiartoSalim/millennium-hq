@@ -58,7 +58,7 @@ func (e *movedError) Error() string {
 // byEnvironment is the message for GIT_DIR or GIT_WORK_TREE set (U-26).
 func (e *movedError) byEnvironment() string {
 	return fmt.Sprintf("%s set in the environment the engine was started with, so git takes the repository from there, whatever folder holds the `.git` of the working directory (here %s). "+
-		"Start Claude Code or pi from a shell where neither GIT_DIR nor GIT_WORK_TREE is set (`env -u GIT_DIR -u GIT_WORK_TREE claude`), not from a git hook or a tool that sets them (such as vcsh)",
+		"Start the Claude Code or pi session without them: from a shell where neither GIT_DIR nor GIT_WORK_TREE is set (`env -u GIT_DIR -u GIT_WORK_TREE claude`), not from a git hook or a tool that sets them (such as vcsh)",
 		strings.Join(e.variables, " and "), quote(e.anchor.root))
 }
 

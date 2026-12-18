@@ -102,7 +102,7 @@ type StopChecker interface {
 // gates' report; usecase.StopAttempts implements it.
 type StopCounter interface {
 	Start(key string) (usecase.StopAttempt, error)
-	Finish(attempt usecase.StopAttempt, report domain.Report, problem error) (usecase.StopVerdict, error)
+	Finish(attempt usecase.StopAttempt, runs []usecase.StopRun) (usecase.StopVerdict, error)
 }
 
 // ScopeChecker checks a branch against its work package; usecase.CheckScope
@@ -188,6 +188,11 @@ type Deps struct {
 	// Close releases what the dependencies hold, such as analyzer
 	// processes; nil when there is nothing to release.
 	Close func()
+	// Nested builds the dependencies of the repository the directory lies
+	// in when that is another repository than Root's, one nested inside
+	// the project's working tree (SR-24), whose gates and guard act as
+	// well; nil otherwise. What it returns is released by its caller.
+	Nested func(ctx context.Context) (Deps, error)
 	// EngineCommand is how an agent's shell runs the engine: the plugin's
 	// launcher, which is not on PATH, or plain "millennium-code-qc" outside the
 	// plugin.
