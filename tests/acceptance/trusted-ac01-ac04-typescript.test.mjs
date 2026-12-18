@@ -1,4 +1,4 @@
-// docs/specs/hook-runs-only-trusted-code.md, AC-1 to AC-4, SR-4 and SR-5:
+// docs/specs/hook-runs-only-trusted-code.md, AC-1 to AC-4, SR-4, SR-5 and SR-12:
 // the engine runs only its own copy of a genuine, listed TypeScript release.
 // Observed through `gate --tier fast`, `gate --tier full` and the Stop hook
 // on throwaway projects, with a `node` outside the repository that records
@@ -273,19 +273,6 @@ test('trusted AC-2: without CLAUDE_PLUGIN_DATA the copy is in the user cache dir
   assertAllUnder(files, home, repo);
 });
 
-test('trusted AC-2 SR-4: without either, the copy is in a fresh owner-only temporary folder, gone after the run', (t) => {
-  const repo = tr.tsProject(t);
-  tr.installGenuine(repo);
-  const tmp = c.mkTemp('acc-tmp-');
-  const spy = tr.spyNode({ tmp });
-  const { files, runs } = compilersLoaded(repo, { CLAUDE_PLUGIN_DATA: undefined, HOME: undefined, XDG_CACHE_HOME: undefined, TMPDIR: tmp }, spy);
-  assertAllUnder(files, tmp, repo);
-  const modes = Object.assign({}, ...runs.map((r) => r.modes));
-  assert.ok(Object.keys(modes).length > 0, 'no folder of the copy was recorded');
-  for (const [dir, mode] of Object.entries(modes)) assert.equal(mode, '700', `${dir} has mode ${mode}`);
-  assert.deepEqual(tr.findFiles(tmp, (n) => n === 'typescript.js' || /^_?tsc\.js$/.test(n)), [], 'the temporary copy was left behind');
-});
-
 test('trusted AC-2 SR-4: a CLAUDE_PLUGIN_DATA inside the repository or in another worktree holds no copy', (t) => {
   const repo = tr.tsProject(t);
   tr.installGenuine(repo);
@@ -320,6 +307,128 @@ test('trusted AC-2 SR-4: a copy damaged after it was made is not run; the engine
   tr.assertNothingRan(marker, 'the engine ran its damaged copy');
   assertPasses(r);
 });
+
+// --- AC-2, SR-4, SR-12: no usable private place blocks ---------------------------
+
+// Where neither CLAUDE_PLUGIN_DATA nor the user cache directory can be used,
+// the TypeScript checks block (U-16): no temporary folder stands in. TMPDIR
+// is a fresh folder the test watches. MILLENNIUM_STATE_DIR is set elsewhere
+// because the Stop hook's counter of blocked stops has a documented
+// temporary fallback of its own (docs/configuration.md), which is not the
+// subject here.
+const UNSET = /not set|unset|undefined|empty|neither|no value|not defined/i;
+// Named as refused, and why: it lies in, or leads through, a folder agents write.
+const IN_REPO = /refused.*(inside|agent-writable|agents (can )?write|reached through|leads through|in the repository)/i;
+const NOT_WRITABLE = /cannot|can not|could not|not writable|read-only|permission|denied|not a (directory|folder)|unable|failed/i;
+
+// Each row: the environment for one way neither place can be used, and the
+// reason the finding must give for each place.
+const NO_PLACE = [
+  {
+    label: 'both unset',
+    env: () => ({ CLAUDE_PLUGIN_DATA: undefined, HOME: undefined, XDG_CACHE_HOME: undefined }),
+    data: UNSET,
+    cache: UNSET,
+  },
+  {
+    label: 'CLAUDE_PLUGIN_DATA not absolute and the user cache directory a file',
+    env: () => {
+      const file = path.join(c.mkTemp('acc-cachefile-'), 'not-a-folder');
+      c.write(file, 'x\n');
+      return { CLAUDE_PLUGIN_DATA: 'relative/plugin-data', HOME: undefined, XDG_CACHE_HOME: file };
+    },
+    data: /not absolute|relative/i,
+    cache: NOT_WRITABLE,
+  },
+  {
+    label: 'both read-only folders',
+    env: () => {
+      assert.notEqual(process.getuid(), 0, 'this case needs a user who cannot write a read-only folder; run the tests as one, not as root');
+      const [data, cache] = [c.mkTemp('acc-rodata-'), c.mkTemp('acc-rocache-')];
+      for (const d of [data, cache]) fs.chmodSync(d, 0o555);
+      return { CLAUDE_PLUGIN_DATA: data, HOME: undefined, XDG_CACHE_HOME: cache };
+    },
+    data: NOT_WRITABLE,
+    cache: NOT_WRITABLE,
+  },
+  {
+    label: 'both inside the repository',
+    env: (repo) => {
+      for (const d of ['data', 'cache']) fs.mkdirSync(path.join(repo, d));
+      return { CLAUDE_PLUGIN_DATA: path.join(repo, 'data'), HOME: repo, XDG_CACHE_HOME: path.join(repo, 'cache') };
+    },
+    data: IN_REPO,
+    cache: IN_REPO,
+    inRepo: ['data', 'cache'],
+  },
+  {
+    label: 'both reached through links into the repository',
+    env: (repo) => {
+      const links = c.mkTemp('acc-links-');
+      for (const d of ['data', 'cache']) {
+        fs.mkdirSync(path.join(repo, d));
+        fs.symlinkSync(path.join(repo, d), path.join(links, d));
+      }
+      return { CLAUDE_PLUGIN_DATA: path.join(links, 'data'), HOME: undefined, XDG_CACHE_HOME: path.join(links, 'cache') };
+    },
+    data: IN_REPO,
+    cache: IN_REPO,
+    inRepo: ['data', 'cache'],
+  },
+];
+
+// The part of text that is about one place: from the first time it is named
+// up to the first time the other place is named after it, or the end.
+function aboutPlace(text, own, other) {
+  const at = text.search(own);
+  if (at < 0) return '';
+  const rest = text.slice(at);
+  const next = rest.slice(1).search(other);
+  return next < 0 ? rest : rest.slice(0, next + 1);
+}
+
+const DATA = /CLAUDE_PLUGIN_DATA/;
+const CACHE = /user cache director/i;
+
+function assertNoPlaceFinding(report, row) {
+  const said = tr.findings(report).filter((l) => DATA.test(l));
+  assert.ok(said.length > 0, `no finding names CLAUDE_PLUGIN_DATA:\n${report}`);
+  for (const l of said) {
+    assert.match(l, CACHE, `the finding does not name the user cache directory: ${l}`);
+    assert.match(aboutPlace(l, DATA, CACHE), row.data, `the finding does not say why CLAUDE_PLUGIN_DATA could not be used (${row.data}): ${l}`);
+    assert.match(aboutPlace(l, CACHE, DATA), row.cache, `the finding does not say why the user cache directory could not be used (${row.cache}): ${l}`);
+    assert.match(l, /\bset\b/i, `the finding does not say what to set: ${l}`);
+  }
+}
+
+for (const row of NO_PLACE) {
+  for (const via of ['gate --tier fast', 'the Stop hook']) {
+    test(`trusted AC-2 SR-4 SR-12: with ${row.label}, ${via} blocks naming each place and why, runs no compiler and makes nothing under TMPDIR`, (t) => {
+      const repo = tr.tsProject(t);
+      tr.installGenuine(repo);
+      const tmp = c.mkTemp('acc-tmp-');
+      const spy = tr.spyNode();
+      const env = { PATH: tr.pathWith(spy.dir), TMPDIR: tmp, MILLENNIUM_STATE_DIR: c.mkTemp('acc-state-'), ...row.env(repo) };
+      let report;
+      if (via === 'gate --tier fast') {
+        const r = tr.gateFast(repo, env);
+        assert.equal(r.timedOut, false, 'the gate hung');
+        assert.equal(r.status, 2, `expected a block:\n${r.stdout}${r.stderr}`);
+        report = r.stderr;
+      } else {
+        const r = tr.hook('Stop', { cwd: repo, env });
+        assert.ok(tr.blocked(r), `expected the Stop hook to block, got ${r.decision}:\n${r.reason}`);
+        report = r.reason;
+      }
+      assertNoPlaceFinding(report, row);
+      assert.deepEqual(tr.compilerFiles(spy.runs()), [], 'a TypeScript compiler ran although no private place could be used');
+      assert.deepEqual(fs.readdirSync(tmp), [], 'the run made something under TMPDIR');
+      for (const d of row.inRepo ?? []) {
+        assert.deepEqual(tr.findFiles(path.join(repo, d), () => true), [], `the run wrote into ${d}, inside the repository`);
+      }
+    });
+  }
+}
 
 // The copy holds nothing but the listed files. An entry beside them fails the
 // check before a run, and the engine makes the copy anew. Only the oldest
