@@ -35,14 +35,17 @@ type Tools struct {
 // shellcheck.
 func New(root string, trusted *toolpath.Tools) *Tools { return &Tools{root: root, trusted: trusted} }
 
-// Syntax runs `bash -n`, which parses without executing.
+// Syntax runs `bash -n`, which parses without executing. Its exit status
+// says the script does not parse; a run that did not end by itself (see
+// starter.Cmd.Wait) is an error.
 func (t *Tools) Syntax(ctx context.Context, p string) ([]domain.LintIssue, error) {
-	cmd, err := t.trusted.Command(ctx, "", "bash", "-n", t.abs(p))
+	cmd, err := t.trusted.Program(ctx, "", "bash", "-n", t.abs(p))
 	if err != nil {
 		return nil, fmt.Errorf("run bash -n on %s: %w", p, err)
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	cmd.Inputs.Root = t.root
 	err = cmd.Run()
 	var exitErr *exec.ExitError
 	switch {
@@ -78,18 +81,20 @@ type shellcheckReport struct {
 }
 
 // Lint runs shellcheck. It exits 1 when it has findings, which is not a
-// failure; any other non-zero status is.
+// failure; any other non-zero status is, and so is a run that did not
+// end by itself (see starter.Cmd.Wait), whatever its status.
 func (t *Tools) Lint(ctx context.Context, p, dialect string) ([]domain.LintIssue, error) {
 	args := []string{"--format=json1", "--norc", "--external-sources", "--source-path=SCRIPTDIR"}
 	if dialect != "" {
 		args = append(args, "--shell="+dialect)
 	}
-	cmd, err := t.trusted.Command(ctx, t.root, "shellcheck", append(args, t.abs(p))...)
+	cmd, err := t.trusted.Program(ctx, t.root, "shellcheck", append(args, t.abs(p))...)
 	if err != nil {
 		return nil, fmt.Errorf("run shellcheck on %s: %w", p, err)
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.Inputs.Root = t.root
 	err = cmd.Run()
 	var exitErr *exec.ExitError
 	if err != nil && !(errors.As(err, &exitErr) && exitErr.ExitCode() == 1) {

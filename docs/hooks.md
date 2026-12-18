@@ -80,6 +80,30 @@ the full tier, which no hook runs. See
 [Go toolchains](checks.md#go-toolchains) and
 [Genuine TypeScript only](checks.md#genuine-typescript-only).
 
+## Deadlines
+
+No program the engine starts may hold a hook without end: a named pipe an
+agent leaves as a `.gitignore`, a `.go` file or `.git/HEAD` makes git,
+`go vet` or `gofmt` wait for a writer that never comes. So every program
+runs until a deadline, 10 minutes, or less when the run has less time
+left, and a test suite 15 minutes. At the deadline the engine kills the
+program, and on Linux and macOS every process it started with it, waits at
+most 2 more seconds for its output, and blocks with `tool-failed`, naming
+the program, its arguments, the deadline and any named pipe, device or
+socket where it reads (see
+[Programs that do not finish](checks.md#programs-that-do-not-finish)). A
+timeout is never an answer: what the program printed before it is not
+read as a pass or a finding, and neither is the status of a program a
+signal ended. No program gets the engine's stdin, stdout or stderr; on
+Linux a program dies with the engine, and on `SIGINT` or `SIGTERM` the
+engine stops every program it started before it exits.
+
+On Windows the engine kills only the program itself: a process the program
+started (Git for Windows' `git.exe` and `bash.exe`, `py.exe` and `go`
+start others) may outlive it, and the engine stops waiting for its output
+2 seconds after the kill. Under WSL a Windows program killed from Linux
+may likewise leave its Windows process running. Both are known limits.
+
 ## A working directory that is gone
 
 Every event names the session's working directory, and the engine handles

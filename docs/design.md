@@ -422,6 +422,34 @@ Additional rules:
   `sitecustomize.py` (SR-7). A Python found only in the repository's
   `.venv` blocks (U-5). A tool found only where agents write blocks with
   `tool-missing` naming where it is and why; for git every hook blocks.
+- **One starter for every program** (SR-22 to SR-22d, U-21, U-24). A
+  named pipe an agent leaves where a program reads held a hook until the
+  harness gave up, and the agent stopped unchecked (H-1, H-2). Every
+  program the engine runs starts through `infrastructure/starter`, a
+  package of its own because project tools (`testrunner`, mypy, `npm`,
+  `go test`) are not `toolpath`'s, and gitrepo, toolpath and the gates'
+  adapters all use it; `toolpath.Tools.Program` is a trusted tool through
+  it. `starter.Command` gives the program a limit (10 minutes, the CLI
+  cap, unless the context ends sooner; suites set 15), stdin the null
+  device and never the engine's stdio; on Linux and macOS its own process
+  group, killed whole at the deadline, and a wait delay of 2 s for output
+  a process outside the group holds; on Linux `Pdeathsig=SIGKILL`. A
+  group is signalled only while its leader is not reaped (Linux waits
+  with `waitid(WNOWAIT)`, macOS with a kqueue exit event, before exec
+  reaps), and what is left of it is killed when the leader exits. Its
+  `Wait` decides how the run ended before any status is read: a deadline
+  is a `*TimeoutError` naming the program, its arguments and the special
+  files found with `Lstat` alone among its folder, arguments, the ignore
+  files on their way and git's own files (SR-22g); a stop is a
+  `*StoppedError`; a signal a `*SignalError`, which wraps no exit status,
+  so a killed `mypy` no longer passes. `starter.KillAll` kills every live
+  group and refuses new programs: `main` calls it before exit, and the
+  hook watchdog (SR-22a) will. On Windows only the program is killed (no
+  job object yet, U-24). The helpers start with the run's context and
+  give each request the smaller of 60 s and what is left of it. A static
+  test allows `os/exec`'s `Command`, `CommandContext` and `Cmd` nowhere
+  else but in gitrepo's `gitCall` and the `toolpath.Tools.Command` it
+  uses, until they move to the starter.
 - **Hooks run only genuine TypeScript** (T34, user decision U-1,
   2026-12-14). A planted `node_modules/typescript` ran from the hooks (E-1),
   and even a genuine compiler run in place loads modules from the

@@ -4,12 +4,12 @@ import (
 	"context"
 	_ "embed"
 	"os"
-	"os/exec"
 	"regexp"
 	"runtime"
 	"slices"
 	"strings"
 
+	"millennium-code-qc/internal/infrastructure/starter"
 	"millennium-code-qc/internal/infrastructure/toolpath"
 )
 
@@ -44,14 +44,14 @@ var heapSize = regexp.MustCompile(`^--max-old-space-size=[0-9]{1,9}$`)
 // script may call allowModule(file) before it loads a file of a copy. Only
 // the guard and the runner are on the command line; the script is in a
 // file placeScript keeps, checked now and by node before it runs.
-func NodeCommand(ctx context.Context, tools *toolpath.Tools, dir, script string, args ...string) (*exec.Cmd, error) {
+func NodeCommand(ctx context.Context, tools *toolpath.Tools, dir, script string, args ...string) (*starter.Cmd, error) {
 	file, err := placeScript(tools, []byte(script))
 	if err != nil {
 		return nil, err
 	}
 	nodeArgs := append(heapArgs(os.Getenv("NODE_OPTIONS")), "-e", guard+"\n"+runner, "--")
 	nodeArgs = append(append(nodeArgs, file.args()...), args...)
-	cmd, err := tools.Command(ctx, dir, "node", nodeArgs...)
+	cmd, err := tools.Program(ctx, dir, "node", nodeArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +61,7 @@ func NodeCommand(ctx context.Context, tools *toolpath.Tools, dir, script string,
 
 // Command is the command that runs tsc from the copy, with args, in dir,
 // once the copy is checked (see Ready).
-func (c *Compiler) Command(ctx context.Context, dir string, args ...string) (*exec.Cmd, error) {
+func (c *Compiler) Command(ctx context.Context, dir string, args ...string) (*starter.Cmd, error) {
 	if err := c.Ready(); err != nil {
 		return nil, err
 	}

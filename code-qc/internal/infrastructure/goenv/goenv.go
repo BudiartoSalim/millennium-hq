@@ -28,6 +28,7 @@ import (
 
 	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/boundedio"
+	"millennium-code-qc/internal/infrastructure/starter"
 	"millennium-code-qc/internal/infrastructure/toolpath"
 )
 
@@ -211,7 +212,7 @@ func Read(ctx context.Context, tools *toolpath.Tools, dir string, names ...strin
 // read is Read with extra added to go env's environment, after
 // GOTOOLCHAIN=local, so extra may set it otherwise.
 func read(ctx context.Context, tools *toolpath.Tools, dir string, extra []string, names ...string) (map[string]string, error) {
-	cmd, err := tools.Command(ctx, dir, "go", append([]string{"env", "-json"}, names...)...)
+	cmd, err := tools.Program(ctx, dir, "go", append([]string{"env", "-json"}, names...)...)
 	if err != nil {
 		return nil, fmt.Errorf("go env could not run: %w", err)
 	}
@@ -234,20 +235,35 @@ func read(ctx context.Context, tools *toolpath.Tools, dir string, extra []string
 
 // runEnv runs the go env cmd and returns what it printed on stdout, at
 // most maxOutput bytes: more is an error, never a truncated parse. An exit
-// status other than 0 is an error holding what it printed on stderr.
-func runEnv(cmd *exec.Cmd) ([]byte, error) {
+// status other than 0 is an error holding what it printed on stderr; a run
+// that did not end by itself (see starter.Cmd.Wait) is its own error, with
+// nothing go env printed.
+func runEnv(cmd *starter.Cmd) ([]byte, error) {
 	stdout := boundedio.New(maxOutput, boundedio.Refuse)
 	stderr := boundedio.New(maxOutput, boundedio.KeepHead)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
+	cmd.Inputs = starter.Inputs{Paths: []string{cmd.Dir}}
 	err := cmd.Run()
 	out, overflow := stdout.Bytes()
 	if overflow != nil {
+		// The engine refused the output, which can end go env by SIGPIPE.
 		return nil, fmt.Errorf("go env %w", overflow)
+	}
+	if err != nil && !exitedByItself(err) {
+		return nil, fmt.Errorf("go env could not run: %w", err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("go env could not run: %w %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
+}
+
+// exitedByItself reports whether err is the exit status of a program that
+// ended by itself, which the starter gives only for such a program: not
+// one that reached its deadline, was stopped or was ended by a signal.
+func exitedByItself(err error) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr)
 }
 
 // ProbeWritable decides whether dir can be written by writing it: it

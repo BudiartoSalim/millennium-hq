@@ -1,6 +1,7 @@
 package toolpath_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -9,10 +10,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/starter"
 	"millennium-code-qc/internal/infrastructure/toolpath"
 	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
 )
@@ -282,7 +285,7 @@ func TestARefusalSaysWhyTheFolderCounts(t *testing.T) {
 	tools := toolpathtest.Trusted(plain)
 	tools.RefuseFolders(toolpath.Folder{Path: recorded, Origin: "the record r names it"}, toolpath.Folder{Path: alias, Origin: "the record s names it"})
 	_, err := tools.Find(tool)
-	assertExplained(t, err, inRecorded, recorded+" counts because the record r names it")
+	assertExplained(t, err, inRecorded, strconv.Quote(recorded)+" counts because the record r names it")
 	var writable *toolpath.WritableError
 	if !errors.As(err, &writable) || writable.Folder != recorded || writable.Origin != "the record r names it" {
 		t.Errorf("err = %#v; want a WritableError naming %s and why it counts", err, recorded)
@@ -383,15 +386,42 @@ func TestPythonUnderItsOtherNames(t *testing.T) {
 
 // A trusted tool is started by its absolute path, and gets the PATH folders
 // agents cannot write, in order, and everything else as the user set it
-// (SR-3).
+// (SR-3): through the starter with Program, and as gitrepo's plain
+// command with Command, until F9 moves gitCall to Program.
 func TestCommandGivesAToolOnlyTrustedFolders(t *testing.T) {
+	t.Run("Program", func(t *testing.T) { assertOnlyTrustedFolders(t, programCommand(t)) })
+	t.Run("Command", func(t *testing.T) { assertOnlyTrustedFolders(t, (*toolpath.Tools).Command) })
+}
+
+// commandMaker makes the command of a trusted tool, as Program or Command
+// does.
+type commandMaker func(tools *toolpath.Tools, ctx context.Context, dir, name string, args ...string) (*exec.Cmd, error)
+
+// programCommand is Program's command, which has the starter's cap.
+func programCommand(t *testing.T) commandMaker {
+	return func(tools *toolpath.Tools, ctx context.Context, dir, name string, args ...string) (*exec.Cmd, error) {
+		cmd, err := tools.Program(ctx, dir, name, args...)
+		if err != nil {
+			return nil, err
+		}
+		if cmd.Limit != starter.Cap {
+			t.Errorf("Program's limit = %s, want the cap", cmd.Limit)
+		}
+		return cmd.Cmd, nil
+	}
+}
+
+// assertOnlyTrustedFolders checks the command newCommand makes, as
+// TestCommandGivesAToolOnlyTrustedFolders says.
+func assertOnlyTrustedFolders(t *testing.T, newCommand commandMaker) {
+	t.Helper()
 	repo, good, usual, dir := tempDir(t), tempDir(t), tempDir(t), tempDir(t)
 	into := filepath.Join(tempDir(t), "into")
 	path := executable(t, good, tool)
 	link(t, repo, into)
 	setPath(t, filepath.Join(repo, "bin"), "", ".", into, good, usual)
 	t.Setenv("MILLENNIUM_TEST_OF_THE_USERS", "as set")
-	cmd, err := toolpathtest.Trusted(repo).Command(t.Context(), dir, tool, "a", "b")
+	cmd, err := newCommand(toolpathtest.Trusted(repo), t.Context(), dir, tool, "a", "b")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,8 +434,8 @@ func TestCommandGivesAToolOnlyTrustedFolders(t *testing.T) {
 			t.Errorf("the environment lacks %q", want)
 		}
 	}
-	if _, err := toolpathtest.Trusted(repo, good).Command(t.Context(), dir, tool); err == nil {
-		t.Error("Command made one for a tool only agents' folders offer")
+	if _, err := newCommand(toolpathtest.Trusted(repo, good), t.Context(), dir, tool); err == nil {
+		t.Error("a command was made for a tool only agents' folders offer")
 	}
 }
 

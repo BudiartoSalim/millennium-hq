@@ -83,7 +83,7 @@ func TestNoPlaceInTheRepository(t *testing.T) {
 	t.Setenv("TMPDIR", tmp)
 	t.Setenv("TMP", tmp)
 	_, err := inPrivatePlace(toolpathtest.Trusted(root), func(string) error { return errors.New("kept where agents write") })
-	leads := "is refused: its path leads through " + root + ", where agents can write"
+	leads := "is refused: its path leads through " + strconv.Quote(root) + ", where agents can write"
 	assertNoPlace(t, err,
 		"CLAUDE_PLUGIN_DATA, "+strconv.QuoteToASCII(filepath.Join(data, "typescript"))+", "+leads,
 		"the user cache directory, "+strconv.QuoteToASCII(cachePlace(t))+", "+leads)
@@ -105,7 +105,7 @@ func TestNoPlaceInAFolderARecordNames(t *testing.T) {
 	tools := toolpathtest.Trusted()
 	tools.RefuseFolders(toolpath.Folder{Path: root, Origin: "the worktree record r names it"})
 	_, err := inPrivatePlace(tools, func(string) error { return errors.New("kept where agents write") })
-	leads := "is refused: its path leads through " + root + ", where agents can write; " + root + " counts because the worktree record r names it"
+	leads := "is refused: its path leads through " + strconv.Quote(root) + ", where agents can write; " + strconv.Quote(root) + " counts because the worktree record r names it"
 	assertNoPlace(t, err,
 		"CLAUDE_PLUGIN_DATA, "+strconv.QuoteToASCII(filepath.Join(root, "pd", "typescript"))+", "+leads,
 		"the user cache directory, "+strconv.QuoteToASCII(cachePlace(t))+", "+leads)

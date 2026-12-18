@@ -500,7 +500,8 @@ list of what did not run, and pi's handling of an engine failure on Stop
 - SR-22f: A Stop attempt is counted when the Stop starts and reset on a
   pass, so a Stop that hits the budget, a harness kill or a crash still
   escalates after the existing number of blocked Stops. Test: unit (three
-  Stops whose git never exits: the third escalates).
+  Stops whose git never exits, or that are killed: the Stop after them
+  escalates, as a Stop after three blocked ones does today).
 - SR-22g: The timeout finding names the program, its arguments (quoted and
   bounded), the deadline, and any special file (named pipe, device,
   socket) found with Lstat alone among `.git/HEAD`, `.git/config`,

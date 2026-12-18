@@ -23,6 +23,7 @@ import (
 
 	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/goenv"
+	"millennium-code-qc/internal/infrastructure/starter"
 	"millennium-code-qc/internal/infrastructure/toolpath"
 	"millennium-code-qc/internal/infrastructure/tsrelease"
 )
@@ -62,11 +63,11 @@ type output struct {
 // toolpath.Tools.Command) and every other variable, the Go ones included,
 // as the user set it. Options the engine needs go on the command line.
 func (t *Tools) runTrusted(ctx context.Context, dir, name string, args ...string) (output, error) {
-	cmd, err := t.trusted.Command(ctx, t.abs(dir), name, args...)
+	cmd, err := t.trusted.Program(ctx, t.abs(dir), name, args...)
 	if err != nil {
 		return output{}, err
 	}
-	return run(cmd)
+	return t.run(cmd)
 }
 
 // runPinned runs toolchain's go with args in dir, as a trusted tool, with
@@ -76,23 +77,27 @@ func (t *Tools) runPinned(ctx context.Context, dir string, toolchain domain.GoTo
 	if err != nil {
 		return output{}, err
 	}
-	return run(cmd)
+	return t.run(cmd)
 }
 
 // runProject runs a project tool from dir, found on the user's PATH, with
 // the engine's environment, unchanged (a nil cmd.Env is the process's own):
 // the engine never sets, overrides or appends a variable.
 func (t *Tools) runProject(ctx context.Context, dir, name string, args ...string) (output, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := starter.Command(ctx, name, args...)
 	cmd.Dir = t.abs(dir)
-	return run(cmd)
+	return t.run(cmd)
 }
 
-// run runs cmd; an exit status other than 0 is part of the output, not an
-// error.
-func run(cmd *exec.Cmd) (output, error) {
+// run runs cmd, a program of the repository's: the exit status of a
+// program that exited by itself is part of the output, not an error. One
+// that reached its deadline, was stopped or was ended by a signal gave no
+// answer, and its error is the starter's (see starter.Cmd.Wait), whatever
+// its status: mypy's status 1, findings, is never read from a killed one.
+func (t *Tools) run(cmd *starter.Cmd) (output, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.Inputs.Root = t.root
 	err := cmd.Run()
 	out := output{stdout: stdout.String(), stderr: stderr.String()}
 	var exitErr *exec.ExitError
@@ -228,7 +233,7 @@ func (t *Tools) runTsc(ctx context.Context, compiler *tsrelease.Compiler, dir st
 	if err != nil {
 		return output{}, err
 	}
-	return run(cmd)
+	return t.run(cmd)
 }
 
 // Mypy type-checks files from dir.

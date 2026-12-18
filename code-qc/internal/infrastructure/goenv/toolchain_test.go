@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -240,7 +241,7 @@ func TestAToolchainOnPathOnlyNamesTheCopyItSkips(t *testing.T) {
 			env := New(repo, toolpathtest.Trusted(repo))
 			_, err := NewToolchains(env).Pin(t.Context(), dir, checkedRun(t, env))
 			assertHolds(t, err, "Go toolchain go1.99.9, which go.mod, at",
-				"The copy of go1.99.9 on PATH, at "+fmt.Sprintf("%q", filepath.Join(copied, "go1.99.9"))+", does not run: its path leads through "+repo,
+				"The copy of go1.99.9 on PATH, at "+fmt.Sprintf("%q", filepath.Join(copied, "go1.99.9"))+", does not run: its path leads through "+strconv.Quote(repo),
 				"look for one on PATH only", "go install golang.org/dl/go1.99.9@latest && go1.99.9 download")
 			if strings.Contains(err.Error(), "online") || strings.Contains(err.Error(), "GOSUMDB") {
 				t.Errorf("%q offers to go online or a mirror, which path mode never uses", err)
@@ -324,7 +325,7 @@ func TestTheModuleCacheAndWhereItWasSetAreRead(t *testing.T) {
 			if err != nil {
 				t.Fatalf("GoSettings: %v", err)
 			}
-			assertHolds(t, env.CheckOutsideAgentFolders(settings.Caches.Modules), "leads through "+repo)
+			assertHolds(t, env.CheckOutsideAgentFolders(settings.Caches.Modules), "leads through "+strconv.Quote(repo))
 			if origin, err := env.GoModCacheOrigin(t.Context()); err != nil || origin != tt.want {
 				t.Fatalf("GoModCacheOrigin = %q, %v; want %q", origin, err, tt.want)
 			}
@@ -424,7 +425,7 @@ func TestThePicksAnswerIsChecked(t *testing.T) {
 		{"an unclean path", pick(outside+"/../x", "go1.99.0"), "which is not a clean path"},
 		{"no release", pick(outside, "devel go1.27-abc"), `GOVERSION "devel go1.27-abc", which is not a Go release name`},
 		{"GOROOT in the repository", pick(repo, "go1.99.0"), "has its GOROOT at " + fmt.Sprintf("%q", repo)},
-		{"bin/go a link into the repository", pick(linked, "go1.99.0"), "leads through " + repo},
+		{"bin/go a link into the repository", pick(linked, "go1.99.0"), "leads through " + strconv.Quote(repo)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if runtime.GOOS == "windows" && tt.name == "bin/go a link into the repository" {

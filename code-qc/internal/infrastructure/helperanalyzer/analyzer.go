@@ -16,7 +16,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	goruntime "runtime"
@@ -25,6 +24,7 @@ import (
 
 	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/boundedio"
+	"millennium-code-qc/internal/infrastructure/starter"
 	"millennium-code-qc/internal/infrastructure/toolpath"
 	"millennium-code-qc/internal/infrastructure/tsrelease"
 )
@@ -36,7 +36,8 @@ var typeScriptScript string
 var pythonScript string
 
 // requestTimeout bounds one file's analysis; a helper that hangs blocks the
-// file instead of the run.
+// file instead of the run. A request's context may give it less (see
+// requestLimit).
 const requestTimeout = 60 * time.Second
 
 // maxResponseBytes bounds one answer line.
@@ -46,7 +47,7 @@ const maxResponseBytes = 16 << 20
 type Analyzer struct {
 	language string
 	// command makes the helper's command, or says why it cannot run.
-	command func() (*exec.Cmd, error)
+	command func() (*starter.Cmd, error)
 	// compiler is what a request about the file at a repository-relative
 	// path names as its compiler, "" for a helper that needs none.
 	compiler func(path string) (string, error)
@@ -56,13 +57,14 @@ type Analyzer struct {
 
 // TypeScript returns the TypeScript analyzer for the repository at root, run
 // with the node of tools. Without one, every analysis fails with the reason;
-// a file whose project has no TypeScript compilers accepts fails alone.
-func TypeScript(root string, tools *toolpath.Tools, compilers *tsrelease.Compilers) *Analyzer {
+// a file whose project has no TypeScript compilers accepts fails alone. The
+// helper is started with ctx, the run's, and stopped when it ends.
+func TypeScript(ctx context.Context, root string, tools *toolpath.Tools, compilers *tsrelease.Compilers) *Analyzer {
 	loaded := &typeScriptAPIs{root: root, compilers: compilers, loaded: map[string]bool{}}
 	return &Analyzer{
 		language: "typescript",
-		command: func() (*exec.Cmd, error) {
-			return tsrelease.NodeCommand(context.Background(), tools, os.TempDir(), typeScriptScript, root)
+		command: func() (*starter.Cmd, error) {
+			return tsrelease.NodeCommand(ctx, tools, os.TempDir(), typeScriptScript, root)
 		},
 		compiler: loaded.api,
 	}
@@ -99,17 +101,18 @@ func (t *typeScriptAPIs) api(file string) (string, error) {
 // modules and the PYTHON* environment, so a planted json.py cannot run. -S
 // skips site-packages, where a virtualenv's `.pth` file, or the
 // sitecustomize.py of an editable install, which lies in the repository,
-// would run before the script; -I alone does not.
-func Python(root string, tools *toolpath.Tools) *Analyzer {
+// would run before the script; -I alone does not. The helper is started
+// with ctx, the run's, and stopped when it ends.
+func Python(ctx context.Context, root string, tools *toolpath.Tools) *Analyzer {
 	return &Analyzer{
 		language: "python",
-		command: func() (*exec.Cmd, error) {
+		command: func() (*starter.Cmd, error) {
 			python, err := tools.Python()
 			if err != nil {
 				return nil, err
 			}
 			args := append(python[1:], "-I", "-S", "-c", pythonScript, root)
-			return tools.Command(context.Background(), os.TempDir(), python[0], args...)
+			return tools.Program(ctx, os.TempDir(), python[0], args...)
 		},
 		compiler: func(string) (string, error) { return "", nil },
 	}
@@ -182,7 +185,7 @@ type request struct {
 }
 
 type process struct {
-	cmd    *exec.Cmd
+	cmd    *starter.Cmd
 	stdin  io.WriteCloser
 	lines  chan readResult
 	stderr *boundedio.Buffer
@@ -197,12 +200,14 @@ type readResult struct {
 // into error messages, so its head is enough and the helper writes on.
 const helperStderrLimit = 8 << 10
 
-// start starts the helper, which runs until it is stopped.
+// start starts the helper, which runs until it is stopped or its context
+// ends: with no limit of its own, since each request has one.
 func (a *Analyzer) start() (*process, error) {
 	cmd, err := a.command()
 	if err != nil {
 		return nil, err
 	}
+	cmd.Limit = 0
 	cmd.Env = helperEnv(cmd.Env, goruntime.GOOS)
 	stderr := boundedio.New(helperStderrLimit, boundedio.KeepHead)
 	cmd.Stderr = stderr
@@ -266,7 +271,8 @@ func (p *process) exchange(ctx context.Context, req request) ([]byte, error) {
 	if _, err := p.stdin.Write(append(payload, '\n')); err != nil {
 		return nil, p.describe(err)
 	}
-	timer := time.NewTimer(requestTimeout)
+	limit := requestLimit(ctx, time.Now())
+	timer := time.NewTimer(limit)
 	defer timer.Stop()
 	select {
 	case result, ok := <-p.lines:
@@ -278,10 +284,20 @@ func (p *process) exchange(ctx context.Context, req request) ([]byte, error) {
 		}
 		return result.line, nil
 	case <-timer.C:
-		return nil, fmt.Errorf("no answer within %s", requestTimeout)
+		return nil, fmt.Errorf("no answer within %s", limit.Round(time.Millisecond))
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// requestLimit is how long a request made at now may wait for its answer:
+// requestTimeout, or what is left of ctx's deadline when that is sooner
+// (SR-22d).
+func requestLimit(ctx context.Context, now time.Time) time.Duration {
+	if end, ok := ctx.Deadline(); ok && end.Sub(now) < requestTimeout {
+		return max(end.Sub(now), 0)
+	}
+	return requestTimeout
 }
 
 func (p *process) describe(err error) error {
@@ -293,8 +309,8 @@ func (p *process) describe(err error) error {
 
 func (p *process) stop() {
 	_ = p.stdin.Close()
-	_ = p.cmd.Process.Kill()
-	_ = p.cmd.Wait()
+	p.cmd.Kill()
+	_ = p.cmd.Wait() // a *starter.StoppedError: the engine stopped it
 	// Drain so the reader goroutine can finish.
 	for range p.lines {
 	}
