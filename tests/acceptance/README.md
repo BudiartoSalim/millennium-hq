@@ -42,6 +42,8 @@ tests run this checkout's launcher with a stand-in engine. `run.sh` sets
 `TMPDIR` to a folder inside that directory, so every test repository goes
 there, and removes it all at the end (`ACCEPTANCE_KEEP=1` keeps it).
 `ACCEPTANCE_CONCURRENCY` sets how many test files run at once (default 4).
+`ACCEPTANCE_SLOW=1` also runs the tests that wait out the 540 s Stop budget
+(see below); without it they are skipped, and reported as skipped.
 
 ## What they need
 
@@ -116,6 +118,12 @@ With the engine built (`cd code-qc && go build -o "$TMPDIR/mcq" .`):
   each cannot be used and what to set.
 - mypy's tier: with `"python": {"typeCheck": "mypy"}` and a changed Python
   file, `"$TMPDIR/mcq" gate --tier fast` says that mypy was not run.
+- Deadlines (only in a throwaway repository under `$TMPDIR`): with its
+  `HEAD` in the git directory replaced by a named pipe (`mkfifo`), the
+  guard command above denies within about 20 s, naming the file.
+- The root check: in a throwaway opted-in repository under `$TMPDIR`,
+  `git config core.worktree "$TMPDIR/some-copy"`, then
+  `"$TMPDIR/mcq" gate --tier full` exits 2 naming `core.worktree`.
 
 ## Files and criteria: eval-scoring-and-hardening
 
@@ -161,6 +169,10 @@ Not covered from outside, and why:
 | `trusted-ac12-go-settings.test.mjs` | AC-12, SR-8 |
 | `trusted-ac13-swapped-pipes.test.mjs` | AC-13 |
 | `trusted-ac16-go-toolchain.test.mjs` | AC-16, SR-11a (no pick in the guard), SR-11b to SR-11f |
+| `trusted-sr22-deadlines.test.mjs` | SR-22, SR-22a, SR-22c, SR-22g in the guard (a named-pipe `.git/HEAD`), SR-22c on SIGTERM, SR-22f with killed Stops |
+| `trusted-sr22-stop-budget.test.mjs` | SR-22, SR-22a, SR-22c, SR-22g in Stop (named-pipe `.gitignore`, `.gitattributes`, `.go` file), SR-22f at the budget; **slow, run only with `ACCEPTANCE_SLOW=1`** |
+| `trusted-sr23-work-tree.test.mjs` | SR-23, SR-23b, SR-23c, SR-23e, SR-23f (submodule, linked worktrees), SR-23h, U-26 |
+| `trusted-sr24-nested-repository.test.mjs` | SR-24 |
 
 Not covered from outside, and why:
 
@@ -182,9 +194,20 @@ Not covered from outside, and why:
 - SR-1's repointed gitfile, SR-2's letter case, SR-3 on Windows, and the time
   and size limits under Constraints: unit tests and measurements in the
   change.
+- The Stop cases of SR-22 and SR-22f at the budget wait out the 540 s Stop
+  budget, which nothing outside the engine shortens: they are in
+  `trusted-sr22-stop-budget.test.mjs` and are skipped unless
+  `ACCEPTANCE_SLOW=1` (about 10 minutes, the escalation case about 28, run
+  at once). Without it, SR-22f is shown with Stops killed from outside, as pi
+  and Claude Code's timeout end them.
+- SR-22a's `SessionStart` budget, SR-22b's runner, SR-22d's one starter, the
+  Windows parts of SR-22c, SR-23d's order of git calls, SR-23f's links and
+  letter case, and SR-23g's identities: unit tests in the change.
 
 ## Helpers
 
-`lib/common.mjs` holds the shared helpers and `lib/trusted.mjs` those of the
-`trusted` tests. `ACCEPTANCE_REPO_ROOT` (an absolute path) runs the eval,
+`lib/common.mjs` holds the shared helpers, `lib/trusted.mjs` those of the
+`trusted` tests, and `lib/deadlines.mjs` those of the SR-22 to SR-24 tests
+(named pipes, hooks killed from outside, and a look in `/proc` for processes
+a run left; each such test kills what is left in its own folder at its end). `ACCEPTANCE_REPO_ROOT` (an absolute path) runs the eval,
 launcher, script and document tests against another copy of the repository.
