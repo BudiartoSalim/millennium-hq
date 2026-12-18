@@ -16,7 +16,7 @@ import (
 // The Python helper runs isolated (-I) and without site-packages (-S), so
 // none of the files Python would load before the script is (SR-7).
 func TestPythonHelperArguments(t *testing.T) {
-	cmd, err := Python("/repo", toolpathtest.Trusted()).command()
+	cmd, err := Python(t.Context(), "/repo", toolpathtest.Trusted()).command()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestTypeScriptHelperCommandFitsWindows(t *testing.T) {
 func TestPythonHelperRunsNoPthFile(t *testing.T) {
 	venv, marker := virtualenvWithPth(t)
 	toolpathtest.FirstOnPath(t, filepath.Join(venv, "bin"))
-	a := Python(repoWith(t, nil), toolpathtest.Trusted())
+	a := Python(t.Context(), repoWith(t, nil), toolpathtest.Trusted())
 	t.Cleanup(a.Close)
 	if _, err := a.Analyze(t.Context(), "a.py", []byte("x = 1\n")); err != nil {
 		t.Fatal(err)
@@ -93,7 +93,7 @@ func TestPlantedInterpretersNeverRun(t *testing.T) {
 	root := repoWith(t, nil)
 	bin := filepath.Join(root, ".venv", "bin")
 	python, node := toolpathtest.Plant(t, bin, "python3"), toolpathtest.Plant(t, bin, "node")
-	next := Python(root, toolpathtest.Trusted(root))
+	next := Python(t.Context(), root, toolpathtest.Trusted(root))
 	t.Cleanup(next.Close)
 	if _, err := next.Analyze(t.Context(), "a.py", []byte("x = 1\n")); err != nil {
 		t.Errorf("Analyze: %v; want the next Python's answer", err)
@@ -103,7 +103,7 @@ func TestPlantedInterpretersNeverRun(t *testing.T) {
 		analyzer      *Analyzer
 		planted, want string
 	}{
-		{Python(root, toolpathtest.Trusted(root)), python.Path(), "install Python 3.10 or newer outside the repository"},
+		{Python(t.Context(), root, toolpathtest.Trusted(root)), python.Path(), "install Python 3.10 or newer outside the repository"},
 		{newTypeScript(t, root, toolpathtest.Trusted(root)), node.Path(), "install node outside the repository"},
 	} {
 		if _, err := tt.analyzer.Analyze(t.Context(), "a", nil); err == nil || !strings.Contains(err.Error(), tt.planted) || !strings.Contains(err.Error(), tt.want) {

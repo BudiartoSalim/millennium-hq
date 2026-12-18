@@ -34,6 +34,7 @@ import (
 	"millennium-code-qc/internal/infrastructure/registry"
 	"millennium-code-qc/internal/infrastructure/shellanalyzer"
 	"millennium-code-qc/internal/infrastructure/shelltools"
+	"millennium-code-qc/internal/infrastructure/starter"
 	"millennium-code-qc/internal/infrastructure/statestore"
 	"millennium-code-qc/internal/infrastructure/testrunner"
 	"millennium-code-qc/internal/infrastructure/toolpath"
@@ -48,6 +49,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := cli.New(version, os.Stdin, os.Stdout, os.Stderr, buildDeps).Run(ctx, os.Args[1:])
 	stop()
+	// No program outlives the engine, after SIGINT or SIGTERM too (SR-22c).
+	starter.KillAll()
 	os.Exit(code)
 }
 
@@ -67,7 +70,7 @@ func buildDeps(ctx context.Context, dir string) (cli.Deps, error) {
 	files := configFiles(repo.Root(), localPath, builtinPacks)
 	loadConfig := usecase.NewLoadConfig(files.Committed, repo).WithLocal(files.Local)
 	compilers := tsrelease.New(repo.Root(), repo.Tools())
-	analyzers, closeAnalyzers := newAnalyzers(repo.Root(), repo.Tools(), compilers)
+	analyzers, closeAnalyzers := newAnalyzers(ctx, repo.Root(), repo.Tools(), compilers)
 	private := statestore.PrivateLocations()
 	g := gates(repo, analyzers, compilers, approvals.New(files.CommittedApprovals, files.LocalApprovals), private.ReportBases)
 	runGates := usecase.NewRunGates(loadConfig, repo, g)
@@ -115,9 +118,9 @@ func configFiles(root, localPath string, builtin []domain.Pack) usecase.ConfigFi
 // newAnalyzers builds one analyzer per language and the function that stops
 // the helper processes.
 // Several gates read the same files; the cache parses each version once.
-func newAnalyzers(root string, tools *toolpath.Tools, compilers *tsrelease.Compilers) (map[domain.Language]port.Analyzer, func()) {
-	typeScript := helperanalyzer.TypeScript(root, tools, compilers)
-	python := helperanalyzer.Python(root, tools)
+func newAnalyzers(ctx context.Context, root string, tools *toolpath.Tools, compilers *tsrelease.Compilers) (map[domain.Language]port.Analyzer, func()) {
+	typeScript := helperanalyzer.TypeScript(ctx, root, tools, compilers)
+	python := helperanalyzer.Python(ctx, root, tools)
 	analyzers := map[domain.Language]port.Analyzer{
 		domain.LanguageGo:         analysiscache.Wrap(goanalyzer.New(root)),
 		domain.LanguageTypeScript: analysiscache.Wrap(typeScript),

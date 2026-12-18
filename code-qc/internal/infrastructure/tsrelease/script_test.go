@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"millennium-code-qc/internal/infrastructure/starter"
 	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
 	"millennium-code-qc/internal/infrastructure/tsrelease/tsreleasetest"
 )
@@ -36,7 +37,7 @@ func sized(t *testing.T, code string, size int) string {
 
 // scriptArg is the file the runner reads in a command of NodeCommand run
 // with no arguments of its own, which ends with the file and its SHA-256.
-func scriptArg(t *testing.T, cmd *exec.Cmd) string {
+func scriptArg(t *testing.T, cmd *starter.Cmd) string {
 	t.Helper()
 	args := cmd.Args
 	if len(args) < 3 || args[len(args)-3] != "--" {
@@ -46,7 +47,7 @@ func scriptArg(t *testing.T, cmd *exec.Cmd) string {
 }
 
 // runFails runs cmd, which must fail, and returns what it wrote to stderr.
-func runFails(t *testing.T, cmd *exec.Cmd) string {
+func runFails(t *testing.T, cmd *starter.Cmd) string {
 	t.Helper()
 	out, err := cmd.Output()
 	if err == nil {
@@ -227,7 +228,7 @@ func TestScriptWithoutAPrivatePlaceIsNotKept(t *testing.T) {
 	t.Setenv("TMPDIR", tmp)
 	t.Setenv("TMP", tmp)
 	_, err := NodeCommand(t.Context(), toolpathtest.Trusted(root), "", okScript)
-	leads := "is refused: its path leads through " + root + ", where agents can write"
+	leads := "is refused: its path leads through " + strconv.Quote(root) + ", where agents can write"
 	assertNoPlace(t, err,
 		"CLAUDE_PLUGIN_DATA, "+strconv.QuoteToASCII(filepath.Join(root, "pd", "typescript"))+", "+leads,
 		"the user cache directory, "+strconv.QuoteToASCII(cachePlace(t))+", "+leads)

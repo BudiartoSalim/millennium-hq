@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -133,7 +134,7 @@ func TestTypeCheckWithoutAPrivatePlaceBlocks(t *testing.T) {
 	t.Setenv("TMPDIR", temporary)
 	_, err := newTools(t, root, toolpathtest.Trusted(root)).TypeCheck(t.Context(), "web")
 	if err == nil || !strings.Contains(err.Error(), "no private place can be used: CLAUDE_PLUGIN_DATA, ") ||
-		!strings.Contains(err.Error(), "is refused: its path leads through "+root) || !strings.Contains(err.Error(), "set CLAUDE_PLUGIN_DATA") {
+		!strings.Contains(err.Error(), "is refused: its path leads through "+strconv.Quote(root)) || !strings.Contains(err.Error(), "set CLAUDE_PLUGIN_DATA") {
 		t.Fatalf("TypeCheck with no private place: %v; want it blocked, naming each place, why and what to set", err)
 	}
 	if entries, err := os.ReadDir(temporary); err != nil || len(entries) != 0 {

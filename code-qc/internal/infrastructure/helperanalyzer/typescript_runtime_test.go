@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/starter"
 	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
 )
 
@@ -207,8 +208,8 @@ func instrumentedTypeScript(t *testing.T, root, compiler string) *Analyzer {
 	tools := toolpathtest.Trusted()
 	a := &Analyzer{
 		language: "typescript",
-		command: func() (*exec.Cmd, error) {
-			return tools.Command(t.Context(), root, "node", "-e", "const allowModule = () => {};\n"+typeScriptScript, "--", root)
+		command: func() (*starter.Cmd, error) {
+			return tools.Program(t.Context(), root, "node", "-e", "const allowModule = () => {};\n"+typeScriptScript, "--", root)
 		},
 		compiler: func(string) (string, error) { return file, nil },
 	}

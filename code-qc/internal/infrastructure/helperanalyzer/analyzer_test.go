@@ -2,10 +2,10 @@ package helperanalyzer
 
 import (
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
 
+	"millennium-code-qc/internal/infrastructure/starter"
 	"millennium-code-qc/internal/infrastructure/tsrelease/tsreleasetest"
 )
 
@@ -32,7 +32,7 @@ func TestHelperStderrKeepsItsHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(noisyHelper, "1")
-	helper := &Analyzer{command: func() (*exec.Cmd, error) { return exec.Command(self), nil }}
+	helper := &Analyzer{command: func() (*starter.Cmd, error) { return starter.Command(t.Context(), self), nil }}
 	p, err := helper.start()
 	if err != nil {
 		t.Fatal(err)
