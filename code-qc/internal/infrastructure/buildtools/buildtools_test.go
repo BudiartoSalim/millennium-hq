@@ -33,7 +33,7 @@ func repoWith(t *testing.T, files map[string]string) string {
 }
 
 // newTools is the build tools of the repository at root, with the trusted
-// tools, the TypeScript compilers of its own, closed with the test, and Go
+// tools, the TypeScript compilers of its own, and Go
 // toolchains the trusted go picks, as the engine's are.
 func newTools(t *testing.T, root string, trusted *toolpath.Tools) *Tools {
 	t.Helper()
@@ -43,13 +43,7 @@ func newTools(t *testing.T, root string, trusted *toolpath.Tools) *Tools {
 // newToolsPinning is newTools with the Go toolchains toolchains gives.
 func newToolsPinning(t *testing.T, root string, trusted *toolpath.Tools, toolchains goenv.Pinner) *Tools {
 	t.Helper()
-	compilers := tsrelease.New(root, trusted)
-	t.Cleanup(func() {
-		if err := compilers.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	return New(root, trusted, compilers, toolchains)
+	return New(root, trusted, tsrelease.New(root, trusted), toolchains)
 }
 
 // trustedRun is the run of the trusted go of trusted at root, checked as

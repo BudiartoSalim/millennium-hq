@@ -716,8 +716,8 @@ Every hook runs `plugin/scripts/millennium-code-qc`, the launcher, with `/bin/sh
 (Git Bash's on Windows), so a launcher whose execute bit was lost in
 packaging still runs. It runs, in order:
 
-1. the binary named by `MILLENNIUM_CODE_QC`, if set: one you built or
-   vetted. It must be the absolute path of an executable regular file (in
+1. the binary named by `MILLENNIUM_CODE_QC`, if set (an empty value is
+   treated as unset): one you built or vetted. It must be the absolute path of an executable regular file (in
    Git Bash also `C:/...` or `C:\...`, which the launcher turns into
    `/c/...` with `cygpath`). A bare name, a relative path, a folder or a
    file that cannot be executed exits 2 with a message saying so, and is

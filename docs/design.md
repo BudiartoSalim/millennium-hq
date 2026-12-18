@@ -435,19 +435,26 @@ Additional rules:
   data, hashes the project's files byte for byte, and runs its own copy of
   exactly those
   files, kept in `$CLAUDE_PLUGIN_DATA/typescript`, else the user cache
-  directory, else a fresh owner-only temporary folder removed at exit,
-  never where agents write, built beside its place and renamed, and hashed
-  again before every run (SR-4). Node runs the copy behind a module guard
+  directory, never where agents write and never in a temporary folder,
+  since a hook may inherit the sandbox's `TMPDIR` (U-16): when neither can
+  be used, the TypeScript checks block with one message naming each place,
+  why and what to set (AC-2, SR-12). The copy is built beside its place and
+  renamed, and hashed again before every run (SR-4). Node runs the copy behind a module guard
   that loads only Node's built-ins and the files allowed, without
-  `NODE_OPTIONS`, `NODE_PATH`, `NODE_ENV` and `TS_ETW_MODULE_PATH`, and
-  with `NODE_DISABLE_COMPILE_CACHE=1` (SR-5); the scripts node runs are
+  `NODE_OPTIONS`, `NODE_PATH`, `NODE_ENV`, `TS_ETW_MODULE_PATH`,
+  `NODE_COMPILE_CACHE` and `NODE_COMPILE_CACHE_PORTABLE`, and with
+  `NODE_DISABLE_COMPILE_CACHE=1`, since a compile cache cannot be checked
+  and a planted entry runs code (SR-5, U-15); the scripts node runs are
   files beside the copies whose hash node checks before it runs them,
   since the analyzer does not fit a Windows command line. `tsc` gets
   `--incremental --tsBuildInfoFile <private file> --generateTrace null`
   (4.1 and later), so it writes nothing where `tsconfig.json` says and
   trusts no build-info file of the repository (T-4, T-5, SR-6); the
-  private file's folder is made in the temporary directory only when that
-  passes SR-2, as the temporary copies are (CR-3). The list
+  private file is kept beside the copy, one owner-only folder per project
+  folder, made when missing and reused, so only `tsc` writes there on later
+  runs (U-12); making one removes the folders `tsc` has not written for 30
+  days, and a build-info file TypeScript 4 cannot read makes `tsc` run once
+  more without it (SR-12). The list
   is data made by `scripts/typescript-releases.sh` from the npm registry:
   each release only with a registry signature by one of npm's public keys,
   pinned in `tsrelease/maker/keys.go` and never fetched, and with its

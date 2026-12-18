@@ -214,7 +214,9 @@ opted-in repository is still guarded and gated.
   - Go;
   - Node and the project's installed dependencies for TypeScript (TypeScript
     6 or older);
-  - Python 3.10 or newer;
+  - Python 3.10 or newer, and at least as new as the Python syntax your
+    project uses (the analyzer helper never uses a repository virtualenv's
+    Python);
   - bash and shellcheck for shell.
 - On Windows, Git for Windows.
 - Network access to github.com the first time, to download the engine.
@@ -363,7 +365,11 @@ macOS.
   not the approvals.
 - **TypeScript 7** removed the compiler API the TypeScript checks use, so
   they need TypeScript 6 or older: a genuine stable release from 4.0 to
-  6.0.3, since the hooks run no patched or unlisted compiler.
+  6.0.3, since the hooks run no patched or unlisted compiler. The engine
+  runs its own copy of it, kept with `tsc`'s build-info files in the
+  plugin's data directory or the user cache directory, never in a
+  temporary folder: when neither can be used, the TypeScript checks block
+  and say what to set. Node runs it with its compile cache off.
 - **Tools are trusted by where they lie.** Hooks never run a `git`,
   `node`, Python or other checker from the repository or its worktrees,
   but they trust tools elsewhere, version-manager shims that obey

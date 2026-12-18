@@ -1,9 +1,6 @@
 package tsrelease
 
 import (
-	"errors"
-	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -19,8 +16,6 @@ type Compilers struct {
 	// found is the compiler, or the error, of each package, by its path:
 	// one run of the engine checks a package once.
 	found map[string]result
-	// temporary are the temporary copies, removed by Close.
-	temporary []string
 }
 
 type result struct {
@@ -83,8 +78,8 @@ func (c *Compilers) check(p pkg) (*Compiler, error) {
 
 // Ready checks the copy before it runs: it is hashed again, and an entry
 // that is not listed fails it too. A copy that fails is made anew once,
-// from the project's package, read and checked again; if that fails too, a
-// fresh temporary one takes its place.
+// from the project's package, read and checked again, in the first private
+// place where that works; when none can be used, Ready fails.
 func (c *Compiler) Ready() error {
 	if checkCopy(c.dir, c.release) == nil {
 		return nil
@@ -97,26 +92,19 @@ func (c *Compiler) Ready() error {
 }
 
 // place puts the copy in the first private place where it is, or can be
-// made, whole; else in a fresh temporary folder.
+// made, whole.
 func (c *Compiler) place(files map[string][]byte) error {
-	var problems []string
-	for _, place := range privatePlaces(c.owner.tools) {
-		dir := filepath.Join(place, c.release.Version)
-		err := checkCopy(dir, c.release)
-		if err != nil {
-			err = buildChecked(dir, c.release, files)
+	home, err := inPrivatePlace(c.owner.tools, func(home string) error {
+		dir := filepath.Join(home, c.release.Version)
+		if checkCopy(dir, c.release) == nil {
+			return nil
 		}
-		if err == nil {
-			return c.use(dir)
-		}
-		problems = append(problems, err.Error())
-	}
-	dir, err := c.owner.temporaryCopy(c.release, files)
+		return buildChecked(dir, c.release, files)
+	})
 	if err != nil {
-		problems = append(problems, err.Error())
-		return fmt.Errorf("the engine could not keep its copy of TypeScript %s: %s", c.release.Version, strings.Join(problems, "; "))
+		return err
 	}
-	return c.use(dir)
+	return c.use(filepath.Join(home, c.release.Version))
 }
 
 // buildChecked makes the copy at dir and checks it.
@@ -127,23 +115,6 @@ func buildChecked(dir string, release Release, files map[string][]byte) error {
 	return checkCopy(dir, release)
 }
 
-// temporaryCopy makes the copy in a fresh temporary folder, readable by its
-// owner only, which Close removes.
-func (c *Compilers) temporaryCopy(release Release, files map[string][]byte) (string, error) {
-	if err := c.tools.Check(os.TempDir()); err != nil {
-		return "", fmt.Errorf("the temporary directory: %w", err)
-	}
-	dir, err := os.MkdirTemp("", "millennium-typescript-")
-	if err != nil {
-		return "", err
-	}
-	c.temporary = append(c.temporary, dir)
-	if err := writeFiles(dir, release, files); err != nil {
-		return "", err
-	}
-	return dir, checkCopy(dir, release)
-}
-
 // use makes dir the copy that runs.
 func (c *Compiler) use(dir string) error {
 	lib, err := filepath.EvalSymlinks(filepath.Join(dir, libDir))
@@ -152,16 +123,6 @@ func (c *Compiler) use(dir string) error {
 	}
 	c.dir, c.lib = dir, lib
 	return nil
-}
-
-// Close removes the temporary copies.
-func (c *Compilers) Close() error {
-	var errs []error
-	for _, dir := range c.temporary {
-		errs = append(errs, os.RemoveAll(dir))
-	}
-	c.temporary = nil
-	return errors.Join(errs...)
 }
 
 // Version is the release's version.

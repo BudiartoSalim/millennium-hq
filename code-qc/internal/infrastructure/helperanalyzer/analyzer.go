@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"time"
 
@@ -202,7 +203,7 @@ func (a *Analyzer) start() (*process, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd.Env = helperEnv(cmd.Env)
+	cmd.Env = helperEnv(cmd.Env, goruntime.GOOS)
 	stderr := boundedio.New(helperStderrLimit, boundedio.KeepHead)
 	cmd.Stderr = stderr
 	stdin, err := cmd.StdinPipe()
@@ -221,18 +222,11 @@ func (a *Analyzer) start() (*process, error) {
 	return p, nil
 }
 
-// helperEnv is environ without the variables that would make node or python
-// load extra code.
-func helperEnv(environ []string) []string {
-	var env []string
-	for _, kv := range environ {
-		name, _, _ := strings.Cut(kv, "=")
-		if name == "NODE_OPTIONS" || name == "NODE_PATH" || strings.HasPrefix(name, "PYTHON") {
-			continue
-		}
-		env = append(env, kv)
-	}
-	return env
+// helperEnv is environ without the PYTHON* variables, as goos compares
+// names, which would make Python load other code; -I ignores them too. The
+// variables that steer node are gone already (see tsrelease.NodeCommand).
+func helperEnv(environ []string, goos string) []string {
+	return toolpath.WithoutVariables(environ, goos, func(name string) bool { return strings.HasPrefix(name, "PYTHON") })
 }
 
 func (p *process) readLines(stdout io.Reader) {

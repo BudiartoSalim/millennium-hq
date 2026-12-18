@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -33,16 +34,15 @@ func sized(t *testing.T, code string, size int) string {
 	return code + "\n//" + strings.Repeat("x", size-len(code)-3)
 }
 
-// runnerArgs are the runner's arguments in a command of NodeCommand run
-// with no arguments of its own: the file, the SHA-256 and the temporary
-// folder.
-func runnerArgs(t *testing.T, cmd *exec.Cmd) (file, temporary string) {
+// scriptArg is the file the runner reads in a command of NodeCommand run
+// with no arguments of its own, which ends with the file and its SHA-256.
+func scriptArg(t *testing.T, cmd *exec.Cmd) string {
 	t.Helper()
 	args := cmd.Args
-	if len(args) < 4 || args[len(args)-4] != "--" {
+	if len(args) < 3 || args[len(args)-3] != "--" {
 		t.Fatalf("the command does not end with the runner's arguments: %.300q", args)
 	}
-	return args[len(args)-3], args[len(args)-1]
+	return args[len(args)-2]
 }
 
 // runFails runs cmd, which must fail, and returns what it wrote to stderr.
@@ -103,9 +103,9 @@ func TestScriptIsKeptWhereTheCopyWouldBe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file, temporary := runnerArgs(t, cmd)
-	if file != keptScript(data, okScript) || temporary != "" {
-		t.Fatalf("the script is at %s (temporary %q), want %s", file, temporary, keptScript(data, okScript))
+	file := scriptArg(t, cmd)
+	if file != keptScript(data, okScript) {
+		t.Fatalf("the script is at %s, want %s", file, keptScript(data, okScript))
 	}
 	if runtime.GOOS != "windows" {
 		for p, want := range map[string]os.FileMode{filepath.Dir(file): 0o700, file: 0o600} {
@@ -118,7 +118,7 @@ func TestScriptIsKeptWhereTheCopyWouldBe(t *testing.T) {
 	if cmd, err = NodeCommand(t.Context(), tools, "", okScript); err != nil {
 		t.Fatal(err)
 	}
-	if file, _ := runnerArgs(t, cmd); file != keptScript(filepath.Join(cache, "millennium"), okScript) {
+	if file := scriptArg(t, cmd); file != keptScript(filepath.Join(cache, "millennium"), okScript) {
 		t.Fatalf("with CLAUDE_PLUGIN_DATA in the repository, the script is at %s, want it in the user cache directory %s", file, cache)
 	}
 	if _, err := os.Stat(filepath.Join(root, "data")); err == nil {
@@ -171,7 +171,7 @@ func assertWrittenAnew(t *testing.T, change func(t *testing.T, file, planted str
 	if inCache {
 		want = keptScript(filepath.Join(cache, "millennium"), script)
 	}
-	if file, _ := runnerArgs(t, cmd); file != want {
+	if file := scriptArg(t, cmd); file != want {
 		t.Fatalf("the script is at %s, want %s", file, want)
 	}
 	if content, err := os.ReadFile(want); err != nil || string(content) != script {
@@ -205,7 +205,7 @@ func TestNodeRefusesAScriptChangedAfterTheCheck(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			file, _ := runnerArgs(t, cmd)
+			file := scriptArg(t, cmd)
 			tt.change(t, file, plantedModule(marker))
 			if stderr := runFails(t, cmd); !strings.Contains(stderr, file+" is not the one the engine wrote") {
 				t.Fatalf("stderr = %s", stderr)
@@ -215,44 +215,34 @@ func TestNodeRefusesAScriptChangedAfterTheCheck(t *testing.T) {
 	}
 }
 
-// AC-2, SR-4: with neither private place, the script is in a fresh
-// temporary folder, its owner's only, which node removes once it has read
-// it, and the engine removes when no node can start. One in a temporary
-// directory agents write is refused.
-func TestScriptWithoutAPrivatePlaceIsTemporary(t *testing.T) {
-	nodeForTest(t)
-	privateEnv(t, false, false)
-	tmp, root := t.TempDir(), t.TempDir()
+// AC-2, SR-12 (U-16, QT-3): with neither private place usable, node gets
+// no script, and the error names each place, why and what to set; nothing
+// is made in the temporary directory, or in the places in the repository.
+func TestScriptWithoutAPrivatePlaceIsNotKept(t *testing.T) {
+	root := t.TempDir()
+	tmp := filepath.Join(root, "tmp")
+	mkdir(t, tmp)
+	t.Setenv("CLAUDE_PLUGIN_DATA", filepath.Join(root, "pd"))
+	setCache(t, filepath.Join(root, "xc"))
 	t.Setenv("TMPDIR", tmp)
-	tools := toolpathtest.Trusted(root)
-	cmd, err := NodeCommand(t.Context(), tools, "", okScript)
-	if err != nil {
-		t.Fatal(err)
+	t.Setenv("TMP", tmp)
+	_, err := NodeCommand(t.Context(), toolpathtest.Trusted(root), "", okScript)
+	leads := "is refused: its path leads through " + root + ", where agents can write"
+	assertNoPlace(t, err,
+		"CLAUDE_PLUGIN_DATA, "+strconv.QuoteToASCII(filepath.Join(root, "pd", "typescript"))+", "+leads,
+		"the user cache directory, "+strconv.QuoteToASCII(cachePlace(t))+", "+leads)
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 1 {
+		t.Fatalf("the repository holds %v (%v); want only its tmp", entries, err)
 	}
-	file, temporary := runnerArgs(t, cmd)
-	if filepath.Dir(file) != temporary || !inside(temporary, tmp) {
-		t.Fatalf("the script is at %s, in %s; want it in a folder of its own in %s", file, temporary, tmp)
-	}
-	if info, err := os.Stat(temporary); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
-		t.Fatalf("the temporary folder: %v, %v; want mode 0700", info.Mode(), err)
-	}
-	if out, err := cmd.Output(); err != nil || string(out) != "ok" {
-		t.Fatalf("the script: %q, %v", out, err)
-	}
-	assertEmpty(t, tmp, "after node read the script")
-	path := os.Getenv("PATH")
-	t.Setenv("PATH", t.TempDir())
-	if _, err := NodeCommand(t.Context(), toolpathtest.Trusted(root), "", okScript); err == nil {
-		t.Fatal("a command without node")
-	}
-	assertEmpty(t, tmp, "without a node to start")
-	t.Setenv("PATH", path)
-	mkdir(t, filepath.Join(root, "tmp"))
-	t.Setenv("TMPDIR", filepath.Join(root, "tmp"))
-	if _, err := NodeCommand(t.Context(), tools, "", okScript); err == nil || !strings.Contains(err.Error(), "could not keep its script for node") || !strings.Contains(err.Error(), "the temporary directory") {
-		t.Fatalf("a temporary directory in the repository: %v", err)
-	}
-	assertEmpty(t, filepath.Join(root, "tmp"), "in a temporary directory agents write")
+	assertEmpty(t, tmp, "with no private place")
+	other := t.TempDir()
+	privateEnv(t, false, false)
+	t.Setenv("TMPDIR", other)
+	t.Setenv("TMP", other)
+	_, err = NodeCommand(t.Context(), toolpathtest.Trusted(), "", okScript)
+	_, cacheErr := os.UserCacheDir()
+	assertNoPlace(t, err, "CLAUDE_PLUGIN_DATA is not set", "the user cache directory is not known: "+cacheErr.Error())
+	assertEmpty(t, other, "with neither place set")
 }
 
 func assertEmpty(t *testing.T, dir, when string) {

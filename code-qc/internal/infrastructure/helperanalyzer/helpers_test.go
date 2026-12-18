@@ -97,14 +97,8 @@ func linkTypeScript(t *testing.T, project, fixture string) {
 }
 
 // newTypeScript is the TypeScript analyzer of the repository at root, with
-// the trusted tools and compilers of its own, closed with the test.
+// the trusted tools and compilers of its own.
 func newTypeScript(t *testing.T, root string, tools *toolpath.Tools) *Analyzer {
 	t.Helper()
-	compilers := tsrelease.New(root, tools)
-	t.Cleanup(func() {
-		if err := compilers.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	return TypeScript(root, tools, compilers)
+	return TypeScript(root, tools, tsrelease.New(root, tools))
 }

@@ -113,3 +113,33 @@ func TestPlantedInterpretersNeverRun(t *testing.T) {
 	python.AssertNotRun(t)
 	node.AssertNotRun(t)
 }
+
+// The helpers run without the PYTHON* variables, as each OS compares names.
+func TestHelperEnv(t *testing.T) {
+	environ := []string{"PATH=/bin", "PYTHONPATH=/planted", "PYTHONSTARTUP=/planted.py", "pythonpath=/planted", "MYPYTHONPATH=/x"}
+	for goos, want := range map[string][]string{
+		"linux":   {"PATH=/bin", "pythonpath=/planted", "MYPYTHONPATH=/x"},
+		"windows": {"PATH=/bin", "MYPYTHONPATH=/x"},
+	} {
+		if got := helperEnv(environ, goos); !slices.Equal(got, want) {
+			t.Errorf("%s: helperEnv = %q, want %q", goos, got, want)
+		}
+	}
+}
+
+// The TypeScript helper gets none of the variables that make node load
+// other code, although helperEnv leaves them to tsrelease (SR-5).
+func TestTypeScriptHelperEnvLoadsNothingElse(t *testing.T) {
+	t.Setenv("NODE_OPTIONS", "--require=/planted.js")
+	t.Setenv("NODE_PATH", "/planted")
+	t.Setenv("NODE_COMPILE_CACHE", t.TempDir())
+	cmd, err := newTypeScript(t, "/repo", toolpathtest.Trusted()).command()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kv := range helperEnv(cmd.Env, "linux") {
+		if name, _, _ := strings.Cut(kv, "="); slices.Contains([]string{"NODE_OPTIONS", "NODE_PATH", "NODE_COMPILE_CACHE"}, name) {
+			t.Errorf("the helper gets %s", kv)
+		}
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -164,27 +165,44 @@ func (t *Tools) GoVet(ctx context.Context, dir string, run domain.GoRun) ([]doma
 
 // TypeCheck runs tsc --noEmit on the project in dir. tsc writes no file at
 // a place tsconfig.json names and reads no build-info file of the
-// repository: its build-info file is a new one of the engine's, in a fresh
-// folder of the temporary directory, which must lie in no folder agents
-// can write, and --generateTrace is off. An error in a declaration of the
-// standard library is reported under the project's node_modules/typescript.
+// repository: its build-info file is the engine's, kept for the project in
+// the private place of the copy (see tsrelease.Compiler.BuildInfoFile), and
+// --generateTrace is off. An error in a declaration of the standard library
+// is reported under the project's node_modules/typescript.
 func (t *Tools) TypeCheck(ctx context.Context, dir string) ([]domain.LintIssue, error) {
 	compiler, err := t.tsc(dir)
 	if err != nil {
 		return nil, err
 	}
-	private, err := t.buildInfoFolder()
+	buildInfo, err := compiler.BuildInfoFile(t.abs(dir))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("tsc could not run: %w", err)
 	}
-	defer os.RemoveAll(private)
-	args := []string{"--noEmit", "--pretty", "false", "-p", ".", "--incremental", "--tsBuildInfoFile", filepath.Join(private, "tsbuildinfo")}
+	issues, out, err := t.typeCheck(ctx, compiler, dir, buildInfo)
+	if err == nil && failedWithoutIssues(out, issues) {
+		// TypeScript 4 stops at a build-info file it cannot read, such as
+		// one another run was still writing, and never writes it anew: tsc
+		// runs once more without it.
+		if err = os.Remove(buildInfo); err == nil || errors.Is(err, fs.ErrNotExist) {
+			issues, out, err = t.typeCheck(ctx, compiler, dir, buildInfo)
+		}
+	}
+	if err != nil || failedWithoutIssues(out, issues) {
+		return nil, toolFailure("tsc", out, err)
+	}
+	return issues, nil
+}
+
+// typeCheck runs tsc --noEmit on the project in dir once, with the
+// build-info file buildInfo, and reads its issues.
+func (t *Tools) typeCheck(ctx context.Context, compiler *tsrelease.Compiler, dir, buildInfo string) ([]domain.LintIssue, output, error) {
+	args := []string{"--noEmit", "--pretty", "false", "-p", ".", "--incremental", "--tsBuildInfoFile", buildInfo}
 	if compiler.KnowsTrace() {
 		args = append(args, "--generateTrace", "null")
 	}
 	out, err := t.runTsc(ctx, compiler, dir, args...)
 	if err != nil {
-		return nil, toolFailure("tsc", out, err)
+		return nil, out, err
 	}
 	issues := t.parse(dir, out.stdout, tscIssue, func(m []string) domain.LintIssue {
 		file := m[1]
@@ -193,31 +211,14 @@ func (t *Tools) TypeCheck(ctx context.Context, dir string) ([]domain.LintIssue, 
 		}
 		return domain.LintIssue{File: file, Line: atoi(m[2]), Code: m[3], Message: m[4]}
 	})
-	if out.exitCode != 0 && len(issues) == 0 {
-		return nil, toolFailure("tsc", out, nil)
-	}
-	return issues, nil
+	return issues, out, nil
 }
 
-// buildInfoFolder makes a fresh folder for tsc's build-info file in the
-// temporary directory, refused when that lies in, or is reached through, a
-// folder agents can write, where an agent could swap the file tsc reads
-// back in.
-func (t *Tools) buildInfoFolder() (string, error) {
-	temporary := os.TempDir()
-	if err := t.trusted.Check(temporary); err != nil {
-		return "", fmt.Errorf("tsc could not run: the temporary directory, %s, where its build-info file would go, is refused: %w; "+
-			"set TMPDIR (TMP on Windows) to a folder outside the repository", domain.QuoteUntrusted(temporary, maxShown), err)
-	}
-	private, err := os.MkdirTemp("", "millennium-tsc-")
-	if err != nil {
-		return "", fmt.Errorf("tsc could not run: a folder for its build-info file: %w", err)
-	}
-	return private, nil
+// failedWithoutIssues reports whether a tool that printed out, read as
+// issues, failed without an issue to say why.
+func failedWithoutIssues(out output, issues []domain.LintIssue) bool {
+	return out.exitCode != 0 && len(issues) == 0
 }
-
-// maxShown is how many characters of a path a message shows.
-const maxShown = 200
 
 // TSConfig prints the effective configuration with tsc --showConfig.
 func (t *Tools) TSConfig(ctx context.Context, dir string) ([]byte, error) {

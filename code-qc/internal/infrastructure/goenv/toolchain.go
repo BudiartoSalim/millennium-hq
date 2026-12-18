@@ -165,13 +165,11 @@ func goExecutable(goos string) string {
 	return "go"
 }
 
-// withoutVariables is env without the variables names, compared without
-// case on Windows, as it reads them.
+// withoutVariables is env without the variables names, upper-case names
+// compared without case on Windows, as it reads them (see
+// toolpath.WithoutVariables).
 func withoutVariables(env, names []string, goos string) []string {
-	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
-		name, _, _ := strings.Cut(kv, "=")
-		return slices.ContainsFunc(names, func(n string) bool { return n == name || goos == "windows" && strings.EqualFold(n, name) })
-	})
+	return toolpath.WithoutVariables(env, goos, func(name string) bool { return slices.Contains(names, name) })
 }
 
 // decodeExactly reads a JSON object of exactly names, each once, each a
