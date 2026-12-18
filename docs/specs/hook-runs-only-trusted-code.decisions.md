@@ -182,3 +182,29 @@ Fix round 1, integration of F4 (b0f9669) and the U-16 acceptance tests (05836ab;
 - F4 measured the guard (median of 21, sandboxed) against U-17 (20 ms plus 0.75 ms per record over 0e6359e): this repository on drvfs, 27 records under `.claude/worktrees`, +27.5 ms (limit 40.25); a drvfs repository with 30 records under `.claude/worktrees`, +37 ms (limit 42.5); 29 worktrees outside the main checkout on drvfs, +83 ms (limit 41.75; +50 already before F4), over: each such worktree needs one bounded read of its `.git`, about 1.2 ms on drvfs. ext4: +1.2 ms. Brought to the user.
 - LF-1 (lead, low): F3's tsrelease.folderReason cuts toolpath's ", so it may not be the program it claims to be" by its text, and F4 appends "; <folder> counts because <origin>" after it, so for a private place refused through a folder that a worktree record names the suffix stays and the message calls a folder a program. For the round-2 fix (toolpath to expose the refusal so tsrelease need not parse its text).
 - The U-16 acceptance tests: 10 new (five ways neither place can be used, each through the gate and the Stop hook); full suite 439/439 at 6e2a951 plus the tests.
+- U-18 (user, 2026-12-18): on drvfs, worktrees outside the main checkout may cost more per record than U-17's 0.75 ms (F4: about 1.2 ms more each); accepted and documented, no cache.
+
+Integrated state da7cd7a: gate `--base 0e6359e --tier full` passed (167 files); acceptance 439/439.
+
+Round 2 (fix diff 4cf8640..da7cd7a; panel: security, correctness, maintainability, performance; head and status unchanged after the panel):
+
+| id | from | severity | finding | disposition | reason | test |
+|---|---|---|---|---|---|---|
+| SEC-1r2 | security-reviewer | high | tsc's build-info file now lasts between runs; with `assumeChangesOnlyAffectDirectDependencies` in tsconfig a type error in an indirect importer is never reported | fix (U-19) | AC-4, AC-6, SR-12a | F5 |
+| SEC-2r2 | security-reviewer | low | an agent that can write a linked worktree outside every counted folder stops it counting by deleting or repointing its `.git` | fix: documented limit | TM-W2 accepted it; docs/hooks.md and docs/checks.md do not say so | - |
+| SEC-3r2 | security-reviewer | low, pre-existing | a forged gitfile or `commondir` naming a real git checkout (nvm, Homebrew) makes it count; no origin in the message | defer | pre-existing denial of service, not reachable more than at the base; follow-up | - |
+| SEC-4r2 | security-reviewer | medium, pre-existing | the records directory is opened with a blocking `os.Open` after an Lstat; a pipe swapped in hangs every hook | fix (U-20) | SR-1, SR-20a | F6 |
+| CR-4r2 | correctness-reviewer | medium | a record naming `/proc/self/root/<sys>` still makes `<sys>` count: the walker's refusal of per-process paths is read as "cannot be told" | fix (U-20) | SR-17, SR-20 | F6: the reviewer's TestAForgedRecordThroughProcSelfRootMakesNoFolderCount |
+| MR-5 | maintainability-reviewer | medium | tsrelease cuts toolpath's error text; with a record's origin appended the cut fails and the message calls a folder a program (= LF-1) | fix | QT-3, AC-2 | - |
+| MR-6 | maintainability-reviewer | low | record origin and refused folder shown raw and unbounded | fix | MR-4's rule | - |
+| MR-7 | maintainability-reviewer | low | eachInParallel copied into gitrepo and toolpath | fix | one bound for both walkers | - |
+| MR-8 | maintainability-reviewer | low | a second gitfile parser with different rules from gitDirOf | fix | one reader of the gitfile format | - |
+| MR-9 | maintainability-reviewer | low | QuoteUntrusted in the Go file; GoPickUnreadable relies on a comment for escaping | fix | MR-4's rule, enforced by types | - |
+| PERF-1r2 | performance-reviewer | low | on drvfs a worktree outside the main checkout costs about 2 ms per hook, twice one inside | accept | U-18; docs say so | - |
+
+User decisions on the two design notes (2026-12-18):
+
+- U-19: tsc keeps no build-info state between runs. A spike decides whether every listed release (4.0.8 to 6.0.3) runs with no build-info file (`--incremental false`, and `--composite false` where tsconfig sets composite); if not, a fresh file in the private place per run, removed after. Rejected: keeping the per-project file with `--assumeChangesOnlyAffectDirectDependencies false` (the verdict would still rest on stored state). SEC-1r2: fix (SR-12a).
+- U-20: CR-4r2 and SEC-4r2 are fixed, with a rule by construction (SR-20a: one opener for every agent-writable path read before a hook decides, and a test that forbids any other), and a security-researcher variant hunt for other blocking or link-following reads before a hook decides. CR-4r2, SEC-4r2: fix (SR-20, SR-20a).
+
+The security reviewer reports that one of its own scratch `tsc` runs, without `"types": []`, read type declarations from a folder outside this project; reported to the user.

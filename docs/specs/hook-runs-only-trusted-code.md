@@ -358,6 +358,14 @@ From the [threat model](hook-runs-only-trusted-code.decisions.md).
   kept only in the private places of AC-2, never in a temporary folder
   (U-16). Test: unit (neither place usable: the finding, and no folder made
   under the temporary directory).
+- SR-12a: No type check depends on what an earlier run left (U-19): tsc runs
+  with no build-info file at all where every listed release allows it, and
+  otherwise with a fresh one in the private place, removed after the run.
+  Test: unit and acceptance (a project whose `tsconfig.json` sets
+  `assumeChangesOnlyAffectDirectDependencies`, `incremental` and
+  `composite`: a type error in a file that imports the changed file only
+  through a re-export is reported on the second run, on the oldest and the
+  newest listed release).
 
 ### Worktree records (SEC-1, threat-model pass of round 1)
 
@@ -388,7 +396,20 @@ From the [threat model](hook-runs-only-trusted-code.decisions.md).
   resolved path alone; every `PATH` entry is checked, and a walk error
   refuses it. Test: unit, differential.
 - SR-20: A folder whose identity is that of `/` never counts, whatever path
-  names it (`/proc/self/root` included). Test: unit.
+  names it (`/proc/self/root` included). A worktree record, `commondir` or
+  gitfile whose path goes through a per-process path (`/proc/self`,
+  `/proc/thread-self`, `/proc/<pid>`, `/dev/fd`) makes no folder count; any
+  other failure of the engine's own walk is decided by the OS as SR-17 says
+  (U-20). Test: unit (a record naming `/proc/self/root/<sys>/.git` refuses
+  no tool in `<sys>`).
+- SR-20a: Before a hook decides, every file or folder the engine reads from
+  a place agents can write (the repository, its `.git`, worktree records and
+  the folders they name) is opened through one opener that never follows a
+  final link and never waits on a pipe, a folder with `O_DIRECTORY`; no
+  other open or directory listing of such a path exists in that code (U-20).
+  Test: unit (`.git/worktrees` swapped for a FIFO: the hook answers without
+  waiting) and a test that fails when the packages that decide before git
+  runs call `os.Open`, `os.ReadDir` or `os.ReadFile` directly.
 - SR-21: A tool refused because of a folder that came from a worktree
   record names that record and gives the `git worktree prune` or `remove`
   fix. Test: unit (the message).
