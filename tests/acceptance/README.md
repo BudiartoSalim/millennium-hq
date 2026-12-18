@@ -75,7 +75,13 @@ there, and removes it all at the end (`ACCEPTANCE_KEEP=1` keeps it).
 
   ```
   export GOCACHE="$TMPDIR/go-cache" GOMODCACHE="$TMPDIR/go-mod" GOPATH="$TMPDIR/go" GOTOOLCHAIN=local
+  export CLAUDE_PLUGIN_DATA="$TMPDIR/plugin-data"
   ```
+
+  The tests give each engine call a `CLAUDE_PLUGIN_DATA` of their own; the
+  export is for running the engine by hand below, since the engine keeps
+  its TypeScript copy only there or in the user cache directory, which is
+  read-only in the sandbox, and blocks the TypeScript checks without them.
 
 Every git call runs with git's global and system config isolated
 (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`), and every engine
@@ -104,6 +110,10 @@ With the engine built (`cd code-qc && go build -o "$TMPDIR/mcq" .`):
 - Genuine TypeScript: after any change to
   `node_modules/typescript/lib/_tsc.js`, `"$TMPDIR/mcq" gate --tier fast` in a
   repository with a changed `.ts` file blocks and says `npm ci`.
+- No private place for TypeScript: in the same repository,
+  `env -u CLAUDE_PLUGIN_DATA -u HOME -u XDG_CACHE_HOME "$TMPDIR/mcq" gate --tier fast`
+  blocks, naming `CLAUDE_PLUGIN_DATA` and the user cache directory, why
+  each cannot be used and what to set.
 - mypy's tier: with `"python": {"typeCheck": "mypy"}` and a changed Python
   file, `"$TMPDIR/mcq" gate --tier fast` says that mypy was not run.
 
@@ -142,7 +152,7 @@ Not covered from outside, and why:
 
 | File | Criteria |
 |---|---|
-| `trusted-ac01-ac04-typescript.test.mjs` | AC-1 to AC-4, SR-4, SR-5 |
+| `trusted-ac01-ac04-typescript.test.mjs` | AC-1 to AC-4, SR-4, SR-5, SR-12 |
 | `trusted-ac05-ac14-ac15-scripts-docs.test.mjs` | AC-14, and the documentation AC-5, AC-14 and AC-15 require (at `HEAD`) |
 | `trusted-ac06-tsc-writes.test.mjs` | AC-6, SR-6, on the newest and the oldest listed release |
 | `trusted-ac07-ac09-path-tools.test.mjs` | AC-7 to AC-9, SR-1 to SR-3, SR-7 |
