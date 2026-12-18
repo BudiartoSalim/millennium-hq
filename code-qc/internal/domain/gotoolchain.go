@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 )
 
 // GoToolchain is the Go toolchain the engine runs go vet, go test and go
@@ -275,11 +274,12 @@ func GoPickFailed(folder string, err error) string {
 	return fmt.Sprintf("go env, asked which Go toolchain to run in %s: %s; so no Go tool ran there", goShown(folder), goShown(err.Error()))
 }
 
-// GoPickUnreadable is the message of a pick whose answer cannot be read:
-// why says why, showing what go env printed already quoted and escaped
-// (QuoteUntrusted), so it is not escaped again.
-func GoPickUnreadable(folder, why string) string {
-	return fmt.Sprintf("go env, asked which Go toolchain to run in %s: %s; so no Go tool ran there", goShown(folder), why)
+// GoPickUnreadable is the message of a pick whose answer, output, what go
+// env printed, cannot be read; reason says why, without output, which the
+// message shows quoted and escaped.
+func GoPickUnreadable(folder, output, reason string) string {
+	return fmt.Sprintf("go env, asked which Go toolchain to run in %s, printed %s: %s; so no Go tool ran there",
+		goShown(folder), QuoteUntrusted(output, maxGoOutputShown), reason)
 }
 
 // GoModCacheOrigin is where the go command's GOMODCACHE comes from.
@@ -349,28 +349,4 @@ func GoModCacheRefused(location string, reason string, origin GoModCacheOrigin) 
 // was set cannot be told: err says why.
 func GoModCacheRefusedFromUnknown(location, reason string, err error) string {
 	return fmt.Sprintf("the module cache, GOMODCACHE, is %s, and %s, so no Go tool ran; where it was set cannot be told: %v", goShown(location), reason, err)
-}
-
-// maxGoShown is how many characters of a value a Go message shows, and
-// maxGoOutputShown how many of the go command's output.
-const (
-	maxGoShown       = 200
-	maxGoOutputShown = 600
-)
-
-// goShown is a value as a Go message shows it (see QuoteUntrusted),
-// shortened to maxGoShown characters. A value from go env or a path may
-// hold anything.
-func goShown(value string) string { return QuoteUntrusted(value, maxGoShown) }
-
-// QuoteUntrusted is value as a message shows a value the engine does not
-// trust, such as a path, a setting or a tool's output: double-quoted, with
-// every character that is not printable ASCII escaped, so it can move
-// neither the terminal nor the reader, and cut to its first limit
-// characters, with "..." after the closing quote when it was cut.
-func QuoteUntrusted(value string, limit int) string {
-	if utf8.RuneCountInString(value) <= limit {
-		return strconv.QuoteToASCII(value)
-	}
-	return strconv.QuoteToASCII(string([]rune(value)[:limit])) + "..."
 }

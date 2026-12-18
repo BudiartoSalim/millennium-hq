@@ -315,35 +315,13 @@ func TestGoModCacheRefused(t *testing.T) {
 	}
 }
 
-// Untrusted values are shown quoted, escaped to ASCII and shortened to the
-// limit, counted in characters (MR-4); Go messages show at most 200.
-func TestQuoteUntrusted(t *testing.T) {
-	for _, tt := range []struct {
-		value string
-		limit int
-		want  string
-	}{
-		{"a\x1b[31m\u00e9", 10, `"a\x1b[31m\u00e9"`},
-		{"\u00e9\u00e9\u00e9", 2, `"\u00e9\u00e9"...`},
-		{"\u00e9\u00e9", 2, `"\u00e9\u00e9"`},
-		{"say \"hi\"\n", 20, `"say \"hi\"\n"`},
-		{"\u202eabc", 2, `"\u202ea"...`},
-		{"", 0, `""`},
-	} {
-		if got := QuoteUntrusted(tt.value, tt.limit); got != tt.want {
-			t.Errorf("QuoteUntrusted(%q, %d) = %s, want %s", tt.value, tt.limit, got, tt.want)
-		}
-	}
-	if got, want := goShown(strings.Repeat("x", 201)), `"`+strings.Repeat("x", 200)+`"...`; got != want {
-		t.Errorf("goShown cuts at %d characters, want 200", len(got)-5)
-	}
-}
-
-// A pick whose answer cannot be read names the folder, escaped, and says
-// why as it is: what go env printed is already quoted there.
+// A pick whose answer cannot be read names the folder and shows what go
+// env printed, each quoted, escaped and shortened by the message itself,
+// and says why as it is.
 func TestGoPickUnreadable(t *testing.T) {
-	message := GoPickUnreadable("/repo/\x1bsvc", `go env printed "{}", without all of GOROOT and GOVERSION`)
-	if want := `go env, asked which Go toolchain to run in "/repo/\x1bsvc": go env printed "{}", without all of GOROOT and GOVERSION; so no Go tool ran there`; message != want {
+	message := GoPickUnreadable("/repo/\x1bsvc", "{\x1b[31m"+strings.Repeat("\u00e9", 700), "it is not a JSON object")
+	want := `go env, asked which Go toolchain to run in "/repo/\x1bsvc", printed "{\x1b[31m` + strings.Repeat(`\u00e9`, 594) + `"...: it is not a JSON object; so no Go tool ran there`
+	if message != want {
 		t.Fatalf("GoPickUnreadable = %q, want %q", message, want)
 	}
 }

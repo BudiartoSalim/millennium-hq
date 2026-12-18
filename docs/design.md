@@ -450,11 +450,14 @@ Additional rules:
   `--incremental --tsBuildInfoFile <private file> --generateTrace null`
   (4.1 and later), so it writes nothing where `tsconfig.json` says and
   trusts no build-info file of the repository (T-4, T-5, SR-6); the
-  private file is kept beside the copy, one owner-only folder per project
-  folder, made when missing and reused, so only `tsc` writes there on later
-  runs (U-12); making one removes the folders `tsc` has not written for 30
-  days, and a build-info file TypeScript 4 cannot read makes `tsc` run once
-  more without it (SR-12). The list
+  private file is new for each run, in an owner-only folder of its own
+  beside the copy, removed after the run, so no type check depends on what
+  an earlier run left (SR-12, SR-12a, U-19): a kept file hid errors under
+  `assumeChangesOnlyAffectDirectDependencies`. No build-info file at all
+  (`--incremental false`) was rejected: a `composite` project refuses it
+  unless `--composite false` is passed too, which drops the errors only
+  `composite` reports (TS6307) and turns `declarationMap` into an error
+  (TS5069). The list
   is data made by `scripts/typescript-releases.sh` from the npm registry:
   each release only with a registry signature by one of npm's public keys,
   pinned in `tsrelease/maker/keys.go` and never fetched, and with its

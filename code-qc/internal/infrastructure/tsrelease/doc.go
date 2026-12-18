@@ -6,7 +6,7 @@
 // files, kept where agents cannot write, checked again before each run, and
 // started by a trusted node with an environment that loads nothing else.
 // The scripts node runs for the engine are kept beside the copies, and
-// checked by the engine and again by node before they run; so are tsc's
-// build-info files, one folder per project. None of them is ever kept in a
-// temporary folder.
+// checked by the engine and again by node before they run. tsc's
+// build-info file is made there too, new for each run and removed after
+// it. None of them is ever kept in a temporary folder.
 package tsrelease
