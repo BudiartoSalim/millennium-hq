@@ -176,3 +176,9 @@ Fix round 1, integration of F3 (3b6bd33; 2026-12-18):
 - tsrelease cuts toolpath's ", so it may not be the program it claims to be" from a refused folder's reason by matching its text; for the round-2 maintainability review.
 - SR-4's "replaced by a fresh temporary one" is amended to U-16's rule; AGENTS.md's sandbox exports gain CLAUDE_PLUGIN_DATA, without which the self-audit blocks in the sandbox (the home directory is read-only there).
 - The acceptance test "without either, the copy is in a fresh owner-only temporary folder" encodes the removed fallback; qa-tester rewrites it to U-16.
+
+Fix round 1, integration of F4 (b0f9669) and the U-16 acceptance tests (05836ab; 2026-12-18):
+
+- F4 measured the guard (median of 21, sandboxed) against U-17 (20 ms plus 0.75 ms per record over 0e6359e): this repository on drvfs, 27 records under `.claude/worktrees`, +27.5 ms (limit 40.25); a drvfs repository with 30 records under `.claude/worktrees`, +37 ms (limit 42.5); 29 worktrees outside the main checkout on drvfs, +83 ms (limit 41.75; +50 already before F4), over: each such worktree needs one bounded read of its `.git`, about 1.2 ms on drvfs. ext4: +1.2 ms. Brought to the user.
+- LF-1 (lead, low): F3's tsrelease.folderReason cuts toolpath's ", so it may not be the program it claims to be" by its text, and F4 appends "; <folder> counts because <origin>" after it, so for a private place refused through a folder that a worktree record names the suffix stays and the message calls a folder a program. For the round-2 fix (toolpath to expose the refusal so tsrelease need not parse its text).
+- The U-16 acceptance tests: 10 new (five ways neither place can be used, each through the gate and the Stop hook); full suite 439/439 at 6e2a951 plus the tests.

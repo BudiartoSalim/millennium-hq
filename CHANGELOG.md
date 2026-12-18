@@ -126,6 +126,10 @@ decisions and evidence are in
   (`NODE_DISABLE_COMPILE_CACHE=1`): nothing checks what a cache holds, and
   a planted entry would run as code node read from the copy; a plain
   `--max-old-space-size` from `NODE_OPTIONS` is kept.
+- **A forged or stale worktree record no longer blocks every hook**: a
+  folder counts as a worktree only when its `.git` points back to the
+  record, as git checks, and a refusal because of a folder a record names
+  says which record and how to remove it.
 - **Files read for analysis refuse a named pipe at once**, even one put in
   a file's place after it was looked at, as do the reads of worktree
   records.

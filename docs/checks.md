@@ -78,6 +78,15 @@ repository's root and worktrees as git names them are added before any
 other tool is looked up. Claude Code sets `CLAUDE_PROJECT_DIR` for hooks;
 pi does not, so there the working directories alone decide.
 
+A worktree counts only when it is one, as git checks: the main checkout
+when its `.git` is the repository's git directory, and a linked worktree
+when its `.git` file names its record under `.git/worktrees/`. A record
+naming any other folder, such as `/usr/bin`, makes nothing agent-writable.
+A `.git` that cannot be read keeps its folder counted. A tool refused
+because of a folder only a record names says so, and names the record and
+the fix (`git worktree remove --force <path>`, or delete the record and run
+`git worktree prune`).
+
 When the only copy of a trusted tool lies in such a folder, the gate blocks
 with `tool-missing`, and the message says where the copy is and why it is
 not used:
