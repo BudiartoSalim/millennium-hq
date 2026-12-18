@@ -29,7 +29,7 @@ func sessionPaths(t *testing.T, dir string) []string {
 	}
 	var paths []string
 	seen := map[string]bool{}
-	for _, p := range folders.paths {
+	for _, p := range folders.known() {
 		if !seen[p] {
 			seen[p] = true
 			paths = append(paths, p)
@@ -111,12 +111,14 @@ func TestSessionFoldersWithARepointedGitFile(t *testing.T) {
 
 // With the git directory kept elsewhere, git names no main checkout for it:
 // the checkout counts as the folder around the cwd, its worktrees as
-// records.
+// records. From a linked worktree the main checkout is not known, so a
+// removed worktree there, whose gitfile went with it, does not count
+// (SR-17); it holds no tool either.
 func TestSessionFoldersWithASeparateGitDirectory(t *testing.T) {
 	elsewhere(t)
 	main, _, linked, gone := worktreeRepoIn(t, separateGitDir)
 	assertSameSet(t, sessionPaths(t, main), []string{main, linked, gone})
-	assertSameSet(t, sessionPaths(t, linked), []string{linked, gone})
+	assertSameSet(t, sessionPaths(t, linked), []string{linked})
 }
 
 // Git writes relative paths into a linked worktree's `.git` file and record

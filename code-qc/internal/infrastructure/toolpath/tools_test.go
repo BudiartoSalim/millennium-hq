@@ -269,6 +269,45 @@ func assertExplained(t *testing.T, err error, wants ...string) {
 	}
 }
 
+// A folder that counts for a reason given with it, such as a worktree
+// record naming it, is named with that reason in the refusal of a tool in
+// it; one added without a reason, or again by another name with one, is
+// named alone (SR-21).
+func TestARefusalSaysWhyTheFolderCounts(t *testing.T) {
+	recorded, plain := tempDir(t), tempDir(t)
+	inRecorded, inPlain := executable(t, recorded, tool), executable(t, plain, tool+"-2")
+	alias := filepath.Join(tempDir(t), "alias")
+	link(t, plain, alias)
+	setPath(t, recorded, plain)
+	tools := toolpathtest.Trusted(plain)
+	tools.RefuseFolders(toolpath.Folder{Path: recorded, Origin: "the record r names it"}, toolpath.Folder{Path: alias, Origin: "the record s names it"})
+	_, err := tools.Find(tool)
+	assertExplained(t, err, inRecorded, recorded+" counts because the record r names it")
+	_, err = tools.Find(tool + "-2")
+	assertExplained(t, err, inPlain)
+	if strings.Contains(err.Error(), "counts because") {
+		t.Errorf("err = %v; want no reason for a folder that counts without one", err)
+	}
+}
+
+// A folder given with what tells which one it is counts as that folder,
+// without a look at its path: the caller read it already.
+func TestRefuseFoldersTakesTheIdentityGiven(t *testing.T) {
+	repo, good := tempDir(t), tempDir(t)
+	executable(t, repo, tool)
+	want := executable(t, good, tool)
+	setPath(t, repo, good)
+	info, err := os.Stat(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := toolpathtest.Trusted()
+	tools.RefuseFolders(toolpath.Folder{Path: filepath.Join(good, "not-there"), Info: info})
+	if got, err := tools.Find(tool); err != nil || got != want {
+		t.Fatalf("Find = %q, %v; want %q", got, err, want)
+	}
+}
+
 // Locate accepts any of a tool's names, as Windows has Python under other
 // ones. A project tool is found where the user's PATH offers it, a trusted
 // one is not.

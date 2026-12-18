@@ -36,7 +36,7 @@ func (r *Repository) OtherWorktrees(ctx context.Context) ([]string, error) {
 	listing := r.worktrees
 	if listing == nil {
 		var err error
-		if listing, err = readListing(newOSFiles(), r.commonDir); err != nil {
+		if listing, err = readListing(newOSFiles(), r.commonDir, nil); err != nil {
 			return nil, err
 		}
 	}
@@ -60,9 +60,10 @@ func (r *Repository) OtherWorktrees(ctx context.Context) ([]string, error) {
 // worktreeListing is one reading of a repository's worktree records.
 type worktreeListing struct {
 	// main is the main checkout, when the common directory is named
-	// `.git` (see mainWorktree).
-	main  string
-	named bool
+	// `.git` (see mainWorktree), and mainCounts whether it counts as a
+	// folder agents can write (see mainCounts).
+	main              string
+	named, mainCounts bool
 	// records are the entries of recordsDir, when it exists, and
 	// readings what each holds; err says why they could not be listed.
 	recordsDir string
@@ -73,21 +74,31 @@ type worktreeListing struct {
 }
 
 // readListing reads the worktree records of the repository whose common
-// git directory is common. Its error is that of a common directory that
-// cannot be resolved; one of records that cannot be listed is the
-// listing's err, and one of a record that cannot be read that of its
-// reading.
-func readListing(files fileSystem, common string) (*worktreeListing, error) {
+// git directory is common, and tells which worktrees count as folders
+// agents can write, with known the folders that count already. Its error
+// is that of a common directory that cannot be resolved; one of records
+// that cannot be listed is the listing's err, and one of a record that
+// cannot be read that of its reading.
+func readListing(files fileSystem, common string, known []string) (*worktreeListing, error) {
 	main, named, err := mainWorktree(files, common)
 	if err != nil {
 		return nil, err
 	}
 	l := &worktreeListing{main: main, named: named, recordsDir: filepath.Join(common, "worktrees")}
+	l.mainCounts = named && mainCounts(files, filepath.Join(main, ".git"))
 	l.records, l.exists, l.err = worktreeRecords(l.recordsDir)
 	if l.err == nil {
-		l.readings = readRecords(files, l.recordsDir, l.records)
+		l.readings = readRecords(files, l.recordsDir, l.records, counted(files, known, l.countedMain()))
 	}
 	return l, nil
+}
+
+// countedMain is the main checkout when it counts, otherwise "".
+func (l *worktreeListing) countedMain() string {
+	if l.mainCounts {
+		return l.main
+	}
+	return ""
 }
 
 // worktreeRecords lists the entries of git's worktree records directory,

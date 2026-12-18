@@ -376,6 +376,15 @@ func (f *osFiles) directory(p string) (fs.FileInfo, error) {
 	return info, nil
 }
 
+// knownDirectory is what directory tells of p when it read that already,
+// as kind does of a directory that is no link, without a look; otherwise
+// nil.
+func (f *osFiles) knownDirectory(p string) fs.FileInfo {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.dirs[p]
+}
+
 func (f *osFiles) readlink(p string) (string, error) { return os.Readlink(p) }
 
 func (f *osFiles) volumePaths(volume string) ([]string, error) { return volumePathNames(volume) }

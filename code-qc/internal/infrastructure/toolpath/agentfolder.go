@@ -13,19 +13,37 @@ import (
 // than by how it is spelled: a link, another letter case or a short name
 // leads to the same one.
 type agentFolder struct {
-	path string
-	info fs.FileInfo
+	path, origin string
+	info         fs.FileInfo
+}
+
+// Folder is a folder agents can write, an absolute path, and Origin, when
+// it is not plain why the folder counts, which file says so and how to
+// stop it counting, worded to follow "it counts because": a tool refused
+// through the folder quotes it, so the user can tell a folder that counts
+// only because a stale or forged record names it.
+type Folder struct {
+	Path, Origin string
+	// Info, unless nil, is what os.Stat tells of Path, which the caller
+	// read already in this run: a hook finds the worktrees by walking
+	// them, and on a Windows drive under WSL each look takes milliseconds.
+	Info fs.FileInfo
 }
 
 // errNotAbsolute is the reason a PATH entry such as `bin`, `.` or the empty
 // one is ignored.
 var errNotAbsolute = errors.New("its PATH entry is not an absolute path, so it names a different folder in each directory a program runs in")
 
-// writableError is the reason a path is not used that leads into folder.
-type writableError struct{ folder string }
+// writableError is the reason a path is not used that leads into folder,
+// which counts for the reason origin gives, if any (see Folder).
+type writableError struct{ folder, origin string }
 
 func (e *writableError) Error() string {
-	return fmt.Sprintf("its path leads through %s, where agents can write, so it may not be the program it claims to be", e.folder)
+	msg := fmt.Sprintf("its path leads through %s, where agents can write, so it may not be the program it claims to be", e.folder)
+	if e.origin != "" {
+		msg += "; " + e.folder + " counts because " + e.origin
+	}
+	return msg
 }
 
 // IgnoredError is the error of a trusted tool that PATH offers only where
@@ -53,20 +71,31 @@ func installable(name string) string {
 	return name
 }
 
-// Refuse adds folders agents can write, absolute paths: no trusted tool is
-// used from then on that lies in one or is reached through one. One that
-// does not exist holds no tool, and one that cannot be looked at cannot be
-// walked through either (see Check), so neither is kept. Nor is the root of
-// a file system, wherever it comes from: with a session started in /, as in
-// many containers, it would leave no tool to trust, and none the user could
-// install elsewhere. What was decided before is forgotten only when a folder
-// is new.
+// Refuse adds folders agents can write, absolute paths, as RefuseFolders
+// does, each without an origin.
 func (t *Tools) Refuse(agentFolders ...string) {
+	folders := make([]Folder, len(agentFolders))
+	for i, path := range agentFolders {
+		folders[i] = Folder{Path: path}
+	}
+	t.RefuseFolders(folders...)
+}
+
+// RefuseFolders adds folders agents can write: no trusted tool is used from
+// then on that lies in one or is reached through one. One that does not
+// exist holds no tool, and one that cannot be looked at cannot be walked
+// through either (see Check), so neither is kept. Nor is the root of a file
+// system, wherever it comes from: with a session started in /, as in many
+// containers, it would leave no tool to trust, and none the user could
+// install elsewhere. A folder added already, by any name, keeps the origin
+// it was first added with. What was decided before is forgotten only when
+// a folder is new.
+func (t *Tools) RefuseFolders(agentFolders ...Folder) {
 	known := len(t.folders)
 	infos, slash := identities(agentFolders), unixRoot()
-	for i, path := range agentFolders {
-		if info := infos[i]; info != nil && t.refusedFolder(info) == nil && !t.isRoot(path, info, slash) {
-			t.folders = append(t.folders, agentFolder{path: path, info: info})
+	for i, folder := range agentFolders {
+		if info := infos[i]; info != nil && t.refusedFolder(info) == nil && !t.isRoot(folder.Path, info, slash) {
+			t.folders = append(t.folders, agentFolder{path: folder.Path, origin: folder.Origin, info: info})
 		}
 	}
 	if len(t.folders) > known {
@@ -74,14 +103,16 @@ func (t *Tools) Refuse(agentFolders ...string) {
 	}
 }
 
-// identities are what os.Stat tells of each of paths, nil for one it
-// cannot, looked up several at a time (see eachInParallel): a hook refuses
-// every worktree, and on a Windows drive under WSL each look takes
-// milliseconds.
-func identities(paths []string) []fs.FileInfo {
-	infos := make([]fs.FileInfo, len(paths))
-	eachInParallel(len(paths), func(i int) {
-		if info, err := os.Stat(paths[i]); err == nil {
+// identities are what os.Stat tells of each of folders, nil for one it
+// cannot: the Info given, or looked up several at a time (see
+// eachInParallel), since a hook refuses every worktree, and on a Windows
+// drive under WSL each look takes milliseconds.
+func identities(folders []Folder) []fs.FileInfo {
+	infos := make([]fs.FileInfo, len(folders))
+	eachInParallel(len(folders), func(i int) {
+		if folders[i].Info != nil {
+			infos[i] = folders[i].Info
+		} else if info, err := os.Stat(folders[i].Path); err == nil {
 			infos[i] = info
 		}
 	})
@@ -159,7 +190,7 @@ func (t *Tools) checkEntry(entry, path string) error {
 // can write.
 func (t *Tools) enter(_ string, info fs.FileInfo) error {
 	if folder := t.refusedFolder(info); folder != nil {
-		return &writableError{folder: folder.path}
+		return &writableError{folder: folder.path, origin: folder.origin}
 	}
 	return nil
 }

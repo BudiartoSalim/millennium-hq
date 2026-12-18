@@ -47,21 +47,25 @@ func mainWorktree(files fileSystem, commonDir string) (root string, named bool, 
 	return filepath.Dir(real), true, nil
 }
 
-// recordReading is what recordWorktree found in one worktree record.
+// recordReading is what recordWorktree found in one worktree record, and
+// whether the worktree counts as a folder agents can write (see
+// recordCounts).
 type recordReading struct {
-	root   string
-	listed bool
-	err    error
+	root           string
+	listed, counts bool
+	err            error
 }
 
 // readRecords reads each of records, entries of recordsDir, as
-// recordWorktree does, several at a time (see eachInParallel), and returns
-// what it found in the order of records.
-func readRecords(files fileSystem, recordsDir string, records []fs.DirEntry) []recordReading {
+// recordWorktree does, and tells whether each worktree listed counts, with
+// containers the folders that count already, several records at a time
+// (see eachInParallel). It returns what it found in the order of records.
+func readRecords(files fileSystem, recordsDir string, records []fs.DirEntry, containers []string) []recordReading {
 	readings := make([]recordReading, len(records))
 	eachInParallel(len(records), func(i int) {
-		r := &readings[i]
-		r.root, r.listed, r.err = recordWorktree(files, filepath.Join(recordsDir, records[i].Name()))
+		r, record := &readings[i], filepath.Join(recordsDir, records[i].Name())
+		r.root, r.listed, r.err = recordWorktree(files, record)
+		r.counts = r.err == nil && r.listed && recordCounts(files, containers, record, r.root)
 	})
 	return readings
 }
