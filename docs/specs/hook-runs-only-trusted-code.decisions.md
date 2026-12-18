@@ -208,3 +208,29 @@ User decisions on the two design notes (2026-12-18):
 - U-20: CR-4r2 and SEC-4r2 are fixed, with a rule by construction (SR-20a: one opener for every agent-writable path read before a hook decides, and a test that forbids any other), and a security-researcher variant hunt for other blocking or link-following reads before a hook decides. CR-4r2, SEC-4r2: fix (SR-20, SR-20a).
 
 The security reviewer reports that one of its own scratch `tsc` runs, without `"types": []`, read type declarations from a folder outside this project; reported to the user.
+
+Variant hunt (security-researcher, at 807a37d; read-only; verdict approved: nothing introduced). Its ids are prefixed H-:
+
+| id | from | severity | finding | disposition | reason | test |
+|---|---|---|---|---|---|---|
+| H-1 | security-researcher | high, pre-existing | git, go vet, gofmt, tsc, bash and shellcheck run with no deadline; a FIFO `.gitignore`, `.gitattributes` or `.go` file hangs Stop until Claude Code gives up, and the agent stops unchecked (proven) | fix (U-21) | fail closed; SR-22 | F7 |
+| H-2 | security-researcher | medium, pre-existing | a FIFO in `.git` (HEAD, commondir, config, packed-refs, a record's HEAD) hangs git's first call in every hook, the guard included | fix (U-21) | SR-22, with a short deadline for the guard's git calls | F7 |
+| H-3 | security-researcher | medium, pre-existing | shellcheck's `--external-sources` follows `# shellcheck source=/dev/zero` and eats memory (4 GB in 3.6 s) | defer (U-23) | needs a design choice on sourcing; next PR | - |
+| H-4 | security-researcher | medium, pre-existing | goanalyzer checks go.mod with Lstat then opens it plainly; readGoSource does Stat then os.Open | fix (U-23) | SR-20a | F7 |
+| H-5 | security-researcher | low, pre-existing | testrunner reads go.mod and the lcov report with os.ReadFile | fix (U-23) | SR-20a | F7 |
+| H-6 | security-researcher | high, pre-existing | the root is git's `--show-toplevel` unchecked: `core.worktree` points the gates at a clean copy (proven with GIT_WORK_TREE), or at a system folder | fix (U-22) | SR-23 | F7 |
+| H-7 | security-researcher | low, pre-existing | packs.ReadDir lists every entry before its limit and follows a conventions link | fix (U-23) | SR-20a | F7 |
+
+Not examined by the hunt, kept for the summary: a FIFO under a real `.git` (the guard refuses shell commands naming `.git`), `core.worktree` written to a repository config (auto mode), whether hook processes have a controlling terminal (`/dev/tty`), procfs mounted elsewhere (WSL's `/mnt/wslg/distro`), an event cwd spelled through `/proc/self/root`.
+
+User decisions on the hunt (2026-12-18):
+
+- U-21: deadlines on every program the engine starts (H-1, H-2) go in this change.
+- U-22: the repository root git reports is checked against the folder the engine found (H-6) in this change.
+- U-23: the check-then-open readers (H-4, H-5, H-7) move to the one opener in this change, and SR-20a's test covers their packages; shellcheck's external sources (H-3) go to the next change.
+
+Fix round 2, integration (eed14c7 F5, a7ee3a7 F6; 2026-12-18):
+
+- F5's spike: with no build-info file, a composite project fails on both 4.0.8 and 6.0.3 (TS6379 with composite on, and a build-info file is still written outside the repository; with `--composite false`, TS5069 for a valid declarationMap and TS6307 lost). So tsc gets a fresh build-info folder per run in the private place, removed after; a failed removal blocks. Stop with one TypeScript change on ext4: base 961 ms, after 1077 ms (+116, within +300). The F3 notes above on the per-project file and the TypeScript 4 retry no longer hold.
+- F6: one opener (strictfile.open, ReadDir) for files and folders; per-process paths never count; one gitfile reader; WritableError exported; the opener allowlist is empty. Not done, outside its paths: quoting the refused folder in WritableError (MR-6), which changes text tests in goenv, buildtools and tsrelease check; to F7.
+- Round-2 dispositions closed: SEC-1r2 (F5), CR-4r2, SEC-4r2, MR-5, MR-7, MR-8 (F6), MR-9 (F5), SEC-2r2 (docs), MR-6 (partly F6, rest F7).

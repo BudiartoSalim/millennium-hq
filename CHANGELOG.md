@@ -132,6 +132,18 @@ decisions and evidence are in
   folder counts as a worktree only when its `.git` points back to the
   record, as git checks, and a refusal because of a folder a record names
   says which record and how to remove it.
+- **A worktree record through `/proc/self/root` no longer blocks every
+  hook.** A worktree record, `commondir` or `.git` file whose path goes
+  through a per-process path (`/proc/self`, `/proc/thread-self`,
+  `/proc/<pid>`, `/dev/fd`) makes no folder agent-writable. A refusal
+  because of a worktree record shows the record and the worktree quoted.
+- **A named pipe in place of `.git/worktrees` no longer holds every
+  hook.** The records directory is opened without following a link and
+  without waiting on a pipe, even one swapped in after it was looked at; a
+  pipe there now blocks writes at once, naming it. A `.git` file that names
+  no path the engine can tell (an empty one, a NUL byte, or on Windows a
+  path like `/mnt/d/x`) adds no worktree before git runs, as one without
+  `gitdir:` already did.
 - **Files read for analysis refuse a named pipe at once**, even one put in
   a file's place after it was looked at, as do the reads of worktree
   records.

@@ -85,7 +85,18 @@ naming any other folder, such as `/usr/bin`, makes nothing agent-writable.
 A `.git` that cannot be read keeps its folder counted. A tool refused
 because of a folder only a record names says so, and names the record and
 the fix (`git worktree remove --force <path>`, or delete the record and run
-`git worktree prune`).
+`git worktree prune`). A record, `commondir` or `.git` file whose path goes
+through a path that leads somewhere else for each process (`/proc/self`,
+`/proc/<pid>`, `/dev/fd`), such as `/proc/self/root/usr/bin`, makes nothing
+agent-writable. Every file and folder read there is opened without
+following a link in its last name and without waiting on a named pipe: a
+records directory (`.git/worktrees`) that is a link, a named pipe or a
+file, even one swapped in while it is read, blocks every write at once,
+with a message naming it, rather than holding the hook. A linked worktree
+outside every folder that counts already can be made to stop counting by an
+agent that can write it, by deleting or repointing its `.git`; in Claude
+Code's sandbox that needs a folder added with `--add-dir`, and pi, which
+has no sandbox (see [What the hooks cannot do](hooks.md#what-the-hooks-cannot-do)).
 
 When the only copy of a trusted tool lies in such a folder, the gate blocks
 with `tool-missing`, and the message says where the copy is and why it is

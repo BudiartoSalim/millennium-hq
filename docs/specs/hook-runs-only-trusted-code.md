@@ -272,7 +272,9 @@ From the [threat model](hook-runs-only-trusted-code.decisions.md).
   and a planted entry runs code). A plain `--max-old-space-size=<n>` from
   `NODE_OPTIONS` is passed as an argument. Test: unit (the child's
   environment); acceptance (a `--require` marker is not created).
-- SR-6: `tsc` gets `--incremental --tsBuildInfoFile <private file>`, plus
+- SR-6: `tsc` gets `--incremental --tsBuildInfoFile <private file>` (a new
+  file for each run, SR-12a; a composite project refuses to run without
+  one), plus
   `--generateTrace null` on versions that know it. Test: acceptance, on the
   oldest and the newest listed release (AC-6).
 - SR-7: The Python helper runs with `-I -S`. Test: unit (arguments);
@@ -409,10 +411,35 @@ From the [threat model](hook-runs-only-trusted-code.decisions.md).
   other open or directory listing of such a path exists in that code (U-20).
   Test: unit (`.git/worktrees` swapped for a FIFO: the hook answers without
   waiting) and a test that fails when the packages that decide before git
-  runs call `os.Open`, `os.ReadDir` or `os.ReadFile` directly.
+  runs call `os.Open`, `os.ReadDir` or `os.ReadFile` directly. The same
+  opener reads, in the gates, `go.mod` and Go sources (goanalyzer), `go.mod`
+  and the coverage report (testrunner) and the conventions folder (packs),
+  and the test covers those packages too (U-23).
 - SR-21: A tool refused because of a folder that came from a worktree
   record names that record and gives the `git worktree prune` or `remove`
-  fix. Test: unit (the message).
+  fix. Test: unit (the message). The refused folder, and every path from a
+  file agents can write, is shown quoted and bounded (MR-6).
+
+### Hooks never wait without end (hunt of round 2)
+
+- SR-22: Every program the engine starts from a hook or a gate (git, go,
+  gofmt, node for tsc and the helper, bash, shellcheck, python for the
+  helper) runs with a deadline, and the whole process group is ended when
+  it passes; a run that hits it is a finding that blocks and names the
+  program, its arguments and the deadline, with what usually holds it (a
+  named pipe in the tree or in `.git`). The guard's git calls finish well
+  inside the `PreToolUse` timeout, and a whole Stop run inside the `Stop`
+  timeout; test suites keep their own limit (U-21). Test: unit (a program
+  that never exits: the finding, no process left); acceptance (a FIFO
+  `.gitignore`, a FIFO `.gitattributes` with a changed tracked file, a FIFO
+  `.go` file in a changed module: Stop blocks before its timeout).
+- SR-23: The repository root git reports (`--show-toplevel`) is accepted
+  only when it is, by identity, the folder holding the `.git` entry the
+  engine found itself at or above the event's working directory, or above
+  `CLAUDE_PROJECT_DIR`; otherwise every hook blocks with a message naming
+  `core.worktree`, `GIT_WORK_TREE` and the two folders (U-22). Test: unit
+  (`core.worktree` naming a clean copy: the Stop gate blocks and does not
+  check the copy; naming a system folder: no tool there is refused).
 
 ## Re-checks
 
