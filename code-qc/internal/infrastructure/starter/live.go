@@ -4,6 +4,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"millennium-code-qc/internal/domain"
 )
 
 // registry is the programs that are running, so that KillAll finds them,
@@ -25,24 +27,38 @@ func newRegistry() *registry { return &registry{running: map[*Cmd]struct{}{}} }
 // each with its whole process group on Linux and macOS, and lets no
 // program start after it: Start then returns an error wrapping
 // ErrStopped. The Wait of each program it killed returns a *StoppedError
-// wrapping ErrStopped. It returns how many it killed, and does not wait
-// for them to end.
+// wrapping ErrStopped. It does not wait for them to end, and returns what
+// it killed, each with its deadline and the special files found where it
+// reads, as a timeout's message names them (SR-22g), looked at after the
+// kill.
 //
 // It is for a watchdog that gives the hook's one answer when the hook's
 // budget runs out, whatever the engine is doing (SR-22a), and for the
 // engine's exit after SIGINT or SIGTERM (SR-22c): call it, then answer
 // and exit. It is safe to call from any goroutine, and more than once.
-func KillAll() int {
-	live.mu.Lock()
-	defer live.mu.Unlock()
-	live.closed = true
-	for c := range live.running {
+func KillAll() []domain.ProgramTimeout {
+	killed := live.killAll()
+	described := make([]domain.ProgramTimeout, len(killed))
+	for i, c := range killed {
+		described[i] = c.described()
+	}
+	return described
+}
+
+// killAll is KillAll's kill: it returns the programs it killed.
+func (r *registry) killAll() []*Cmd {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.closed = true
+	killed := make([]*Cmd, 0, len(r.running))
+	for c := range r.running {
 		if c.cause == nil {
 			c.cause = ErrStopped
 		}
 		killGroup(c.Process)
+		killed = append(killed, c)
 	}
-	return len(live.running)
+	return killed
 }
 
 // start starts c, records it as running and starts its timer, or says why

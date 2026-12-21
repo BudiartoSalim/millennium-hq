@@ -443,13 +443,48 @@ Additional rules:
   files on their way and git's own files (SR-22g); a stop is a
   `*StoppedError`; a signal a `*SignalError`, which wraps no exit status,
   so a killed `mypy` no longer passes. `starter.KillAll` kills every live
-  group and refuses new programs: `main` calls it before exit, and the
-  hook watchdog (SR-22a) will. On Windows only the program is killed (no
-  job object yet, U-24). The helpers start with the run's context and
-  give each request the smaller of 60 s and what is left of it. A static
-  test allows `os/exec`'s `Command`, `CommandContext` and `Cmd` nowhere
-  else but in gitrepo's `gitCall` and the `toolpath.Tools.Command` it
-  uses, until they move to the starter.
+  group, refuses new programs and says what it killed: `main` calls it
+  before exit, and so does the hook watchdog. On Windows only the program
+  is killed (no job object yet, U-24). The helpers start with the run's
+  context and give each request the smaller of 60 s and what is left of
+  it. gitrepo's `gitCall` runs git through `toolpath.Tools.Program` too,
+  and keeps git's stderr, which `openError` reads for "not a git
+  repository", only from a git that exited by itself; its `Inputs` name
+  the files git reads in the git directory and the common directory,
+  apart in a linked worktree, and the paths after `--`. A tool that loads
+  whole packages or a project names the folder it loads as one of its
+  `Inputs.Trees` (goenv's go commands, buildtools' tsc, mypy and npm):
+  only on a timeout, the probe lists those folders and the ones below
+  them through `strictfile`, skipping what the tools skip and following
+  no link, within the probe's 4,096 looks and a second, so a named pipe
+  left as a `.go` file go vet loads is named at no cost to a normal run.
+  A static test
+  allows `os/exec`'s `Command`, `CommandContext` and `Cmd`, and the other
+  ways to start a process, nowhere else.
+- **Hook budgets and the watchdog** (SR-22a, SR-22f). Each hook has a
+  budget below its harness timeout (`cli.hookBudgets`: `PreToolUse` 20 s,
+  `Stop` and `SubagentStop` 540 s, `SessionStart` and `SubagentStart`
+  100 s, any other event 20 s); a unit test reads `plugin/hooks/hooks.json`
+  and `pi/src/engine.ts` and keeps each 10 s, 60 s and 20 s below its
+  timeout. The hook's context ends 5 s before the budget (`answerTime`:
+  the starter's wait delay and the work after it), so a program that does
+  not finish is stopped in time for the hook to answer itself, with what
+  it found: a hook whose context reached its deadline gives the event's
+  out-of-budget answer whatever its work returned, since a timeout is
+  never an answer. At the budget a watchdog, a timer independent of that
+  context, answers if the hook has not, even when the engine is stuck in
+  its own work: it kills every live group (`starter.KillAll`, wired by
+  `main`), names what was running as a timeout does, and exits. Its answer
+  and the hook's go through one writer: the hook makes its answer in
+  memory, the first to claim the answer writes it to the real stdout and
+  stderr, and a hook that lost the claim waits for the watchdog's exit.
+  The out-of-budget answer is the event's own: the guard denies; a Stop
+  is decided as one whose gates did not pass, with the attempt it was
+  counted as when it started, so the fourth escalates; a briefing fails
+  with exit 2 as on any engine failure. A Stop out of budget is not
+  decided by its own work, which would reset the count of one whose gates
+  passed late. The policy is the hook protocol's, so it lives in
+  `interface/cli`; `main` only wires `starter.KillAll` and `os.Exit`.
 - **Hooks run only genuine TypeScript** (T34, user decision U-1,
   2026-12-14). A planted `node_modules/typescript` ran from the hooks (E-1),
   and even a genuine compiler run in place loads modules from the

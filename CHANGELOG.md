@@ -174,8 +174,22 @@ decisions and evidence are in
   stopped, is an error too, whatever it printed or its status says: a
   `mypy` killed while it ran no longer passes. No program gets the
   engine's stdin, stdout or stderr. On Windows only the program itself is
-  stopped. The git calls of the hooks, and the hooks' own time budgets,
-  follow. See docs/checks.md and docs/hooks.md.
+  stopped. git runs the same way: a git call that does not finish blocks
+  the run, naming a named pipe among git's own files (a linked worktree's
+  included), and what a stopped git printed, `not a git repository`
+  included, is never read as an answer. A tool that loads whole packages
+  or a project (`go vet`, `go test`, `tsc`, `mypy`) that does not finish
+  names a named pipe left anywhere in the folders it loads, such as a
+  `.go` file no one gave it. See docs/checks.md and docs/hooks.md.
+- **Every hook answers within a budget below its harness timeout**: the
+  guard 20 s, Stop and SubagentStop 540 s, SessionStart and SubagentStart
+  100 s. A hook whose programs ran out of time answers as out of budget:
+  the guard denies, a Stop sends the agent back (and counts toward the 3,
+  so the fourth escalates), a briefing fails. A watchdog gives the same
+  answer at the budget even when the engine is stuck in its own work,
+  after killing every program it started, so a guard no longer lets a
+  call through, nor a Stop lets an agent stop unchecked, because the
+  harness gave up first. See docs/hooks.md.
 - **A refused folder is shown quoted**, cut to 200 characters, in every
   message that names one.
 - **A repository nested in the project no longer moves Stop or turns the

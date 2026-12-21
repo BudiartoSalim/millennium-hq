@@ -141,7 +141,14 @@ socket found among the folder it ran in and the files it was given, the
 `.gitignore` and `.gitattributes` files on their way, and git's own files
 (`.git/HEAD`, `.git/config`, `.git/commondir`, `.git/index`,
 `.git/packed-refs`, `.git/info/exclude`): a program that reads such a
-file waits on it without end. Each value is quoted and cut to 200
+file waits on it without end. A tool that loads whole packages or a whole
+project (`go vet`, `go test`, `tsc`, `mypy`, `npm`) also reads files no
+one gave it, so for it the engine looks through the folder it ran in and
+the folders below it, but those the tools skip (names that start with `.`
+or `_`, `testdata`, `node_modules`) and links: a named pipe left as a
+`.go` file in a package `go vet` loads is named too. The engine looks at
+most at 4,096 files, and through folders for at most a second, and only
+once a program did not finish. Each value is quoted and cut to 200
 characters:
 
 ```
@@ -157,6 +164,25 @@ started, and the engine waits at most 2 more seconds for its output (see
 [Deadlines](hooks.md#deadlines)). The analyzer helpers serve a whole run;
 each file they analyze has its own limit of 60 seconds, or less when the
 run has less time left.
+
+git has the same deadline. When a git call does not finish, nothing the
+run needs from git can be told, so the run as a whole blocks, rather than
+one check: `gate` and `audit` fail with the message, and a hook gives it
+as the reason it blocks (see [Deadlines](hooks.md#deadlines)). The
+message says which step needed git, then names git, its arguments, the
+deadline and any named pipe, device or socket among git's own files, in
+the git directory and in the common directory where a linked worktree
+keeps them apart (`HEAD`, `config`, `commondir`, `index`, `packed-refs`,
+`info/exclude`), the `.gitignore` and `.gitattributes` files on the way
+to the folder it ran in, and the paths it was asked about:
+
+```
+millennium-code-qc: BLOCKED: find repository root: git rev-parse --absolute-git-dir --path-format=absolute --git-common-dir --show-toplevel: "git" did not finish within 10m0s, so the engine stopped it and what it checks was not checked; it ran as "git" "-c" "core.fsmonitor=false" "-c" "safe.bareRepository=explicit" "-c" "alias.remote-%.command=" "-C" "/work/app" "rev-parse" "--absolute-git-dir" "--path-format=absolute" "--git-common-dir" "--show-toplevel"; "/work/app/.git/HEAD" is a named pipe: a program that reads such a file waits on it without end, so replace each with a regular file or remove it
+```
+
+What git printed before it was stopped is never read: a git stopped
+while it said `not a git repository` does not make the folder one
+outside any repository, which would pass.
 
 What this does not cover:
 

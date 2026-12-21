@@ -73,7 +73,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          go test -count=1 ./internal/infrastructure/gitrepo/... ./internal/infrastructure/statestore/... ./internal/infrastructure/toolpath/... ./internal/infrastructure/tsrelease/... ./internal/domain/... ./internal/interface/cli/...
+          go test -count=1 ./internal/infrastructure/gitrepo/... ./internal/infrastructure/starter/... ./internal/infrastructure/statestore/... ./internal/infrastructure/toolpath/... ./internal/infrastructure/tsrelease/... ./internal/domain/... ./internal/interface/cli/...
           # The Windows tests by name, verbose, so a skip shows in the log; the
           # junction tests must have run and passed, not just matched nothing.
           go test -count=1 -v -run 'Junction|ShortNames' ./internal/infrastructure/gitrepo/ | tee ../../walk.log

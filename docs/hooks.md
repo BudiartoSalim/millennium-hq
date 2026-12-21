@@ -100,6 +100,45 @@ signal ended. No program gets the engine's stdin, stdout or stderr; on
 Linux a program dies with the engine, and on `SIGINT` or `SIGTERM` the
 engine stops every program it started before it exits.
 
+Each hook also has a budget, below the time Claude Code and pi give it,
+so that its answer always arrives in time: a guard that outlives its 30 s
+lets the call through on Claude Code releases before 2.1.295, and a Stop
+that outlives its 600 s lets the agent stop unchecked.
+
+| Event | Harness timeout | Budget |
+|---|---|---|
+| `PreToolUse` | 30 s | 20 s |
+| `Stop`, `SubagentStop` | 600 s | 540 s |
+| `SessionStart`, `SubagentStart` | 120 s | 100 s |
+
+Every program a hook runs has until 5 s before the budget, at most; then
+the engine stops it as above, and the hook answers with what it found. A
+hook that reaches that point answers as one out of budget, whatever its
+work returned, with a message that starts `the <event> hook ran out of its
+budget of <budget> before it could decide` and goes on with what stopped
+it, such as git's timeout naming a named pipe at `.git/HEAD`:
+
+- the guard denies the tool call, with that message as the reason;
+- a Stop sends the agent back, with the findings of the gates that
+  finished, what stopped the rest and that message, and counts as an
+  attempt like any Stop that did not pass, so after 3 in a row the next
+  one lets the agent stop with the warning to you that the work is not
+  done;
+- a `SessionStart` or `SubagentStart` fails with the message, as it does
+  on any engine failure: the session starts without its briefing, and
+  the message is shown.
+
+At the budget itself a watchdog, which does not depend on the engine's
+work, answers if the hook has not, even when the engine is stuck in its
+own work rather than in a program: it kills every program the engine
+started, with their process groups, gives the same answer, naming what was
+still running, or saying that nothing was (run the check again if the
+machine was busy, and otherwise report it as an engine bug), and ends the
+engine. The hook answers once: either its own answer or the watchdog's,
+never both. The budget starts once the engine has read the event: a harness that
+never closes the engine's stdin would hold the hook until it gives up,
+which neither Claude Code nor pi does.
+
 On Windows the engine kills only the program itself: a process the program
 started (Git for Windows' `git.exe` and `bash.exe`, `py.exe` and `go`
 start others) may outlive it, and the engine stops waiting for its output

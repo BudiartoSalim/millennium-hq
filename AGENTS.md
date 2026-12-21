@@ -32,7 +32,9 @@ code-qc/                      millennium-code-qc, the code quality engine; Go st
                               helperanalyzer (TypeScript and Python helpers, embedded), manifests,
                               packs (convention packs: the built-in ones embedded, the project's
                               read from .millennium/conventions), projectfiles, registry,
-                              shellanalyzer, shelltools (bash -n, shellcheck), statestore,
+                              shellanalyzer, shelltools (bash -n, shellcheck), starter (starts
+                              every program: deadline, process group, outcome; KillAll for
+                              the hooks' watchdog), statestore,
                               strictfile (bounded, strict reads of rule files), testrunner,
                               toolpath (finds and starts the trusted tools, never one in a folder
                               agents can write; toolpathtest for tests),

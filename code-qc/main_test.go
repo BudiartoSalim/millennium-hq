@@ -9,10 +9,14 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"millennium-code-qc/internal/infrastructure/gitrepo"
+	"millennium-code-qc/internal/infrastructure/starter"
 	"millennium-code-qc/internal/interface/cli"
 )
 
@@ -78,6 +82,10 @@ func optedInRepo(t *testing.T) (root, other, gone string) {
 	return root, other, gone
 }
 
+// noExit stands in for os.Exit: a hook whose watchdog answered returns its
+// exit status once its own work ends.
+func noExit(int) {}
+
 // runHook sends one event to the engine as main wires it.
 func runHook(t *testing.T, event map[string]any) (int, string) {
 	t.Helper()
@@ -86,7 +94,7 @@ func runHook(t *testing.T, event map[string]any) (int, string) {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
-	code := newApp(bytes.NewReader(data), &stdout, &stderr).Run(t.Context(), []string{"hook"})
+	code := newApp(bytes.NewReader(data), &stdout, &stderr, noExit).Run(t.Context(), []string{"hook"})
 	return code, stdout.String() + stderr.String()
 }
 
@@ -99,6 +107,51 @@ type hookCase struct {
 	event    map[string]any
 	wantCode int
 	want     string // "" means no output at all
+}
+
+// SR-22a: a git that never exits holds the guard no longer than its
+// budget of 20 s: git is stopped, with its process group, and the call is
+// denied, naming the budget and git, before the budget and the wait delay
+// are over.
+func TestTheGuardDeniesWithinItsBudgetWhenGitNeverExits(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script stands in for git")
+	}
+	root, _, _ := optedInRepo(t)
+	bin := t.TempDir()
+	pidFile := filepath.Join(bin, "pid")
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\necho $$ >> '"+pidFile+"'\nexec sleep 600\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	start := time.Now()
+	code, out := runHook(t, map[string]any{"hook_event_name": "PreToolUse", "cwd": root, "tool_name": "Bash", "tool_input": map[string]any{"command": "ls"}})
+	if took := time.Since(start); took > 20*time.Second+starter.WaitDelay {
+		t.Errorf("the guard answered after %s, past its budget and the wait delay", took)
+	}
+	if code != 0 || !strings.Contains(out, denied) || !strings.Contains(out, "the PreToolUse hook ran out of its budget of 20s") || !strings.Contains(out, `\"git\" did not finish`) {
+		t.Fatalf("exit %d, answer %s; want a denial naming the budget and git", code, out)
+	}
+	assertGone(t, pidFile)
+}
+
+// assertGone fails when a process whose number is in the file pidFile is
+// still running.
+func assertGone(t *testing.T, pidFile string) {
+	t.Helper()
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Fields(string(data)) {
+		pid, err := strconv.Atoi(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if process, err := os.FindProcess(pid); err == nil && process.Signal(syscall.Signal(0)) == nil {
+			t.Errorf("git %d is still running", pid)
+		}
+	}
 }
 
 // A session whose worktree was removed is evaluated in the main checkout,
@@ -558,7 +611,7 @@ func runGate(t *testing.T, dir string) (int, string) {
 	t.Helper()
 	t.Chdir(dir)
 	var stdout, stderr bytes.Buffer
-	code := newApp(strings.NewReader(""), &stdout, &stderr).Run(t.Context(), []string{"gate", "--tier", "fast"})
+	code := newApp(strings.NewReader(""), &stdout, &stderr, noExit).Run(t.Context(), []string{"gate", "--tier", "fast"})
 	return code, stdout.String() + stderr.String()
 }
 
