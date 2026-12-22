@@ -174,7 +174,8 @@ takes the small follow-ups F2-1 and VER-1
 - Stability first (U-12): no work the hooks repeat on every run writes to
   disk. What the engine keeps (the TypeScript copy, its scripts, node's
   compile cache) is written only when it is missing or has changed, and no
-  state is kept between runs to save time.
+  state is kept between runs to save time. The Stop attempt counter is
+  written only by a Stop that has run 10 s (U-29, SR-22f).
 - The list adds at most 1 MiB to the engine.
 
 ## Runtime
@@ -498,11 +499,18 @@ list of what did not run, and pi's handling of an engine failure on Stop
   package other than the starter calls `exec.Command` or
   `exec.CommandContext`, or `helperanalyzer` uses `context.Background()`;
   the starter's commands have no inherited stdio).
-- SR-22f: A Stop attempt is counted when the Stop starts and reset on a
-  pass, so a Stop that hits the budget, a harness kill or a crash still
-  escalates after the existing number of blocked Stops. Test: unit (three
-  Stops whose git never exits, or that are killed: the Stop after them
-  escalates, as a Stop after three blocked ones does today).
+- SR-22f: A Stop attempt is counted once the Stop has run 10 s, or when
+  it blocks, whichever comes first, and reset on a pass, so a Stop that
+  hits the budget or a harness kill still escalates after the existing
+  number of blocked Stops, and a Stop that passes within 10 s writes
+  nothing (U-29). A Stop in a folder with no repository to check never
+  touches the counter, and a counter that cannot be read or written makes
+  an opted-in Stop block with a message, counted as far as it can be
+  (CR-2). The counter is read without waiting on a special file. Test:
+  unit (three Stops whose git never exits, or that are killed after 10 s:
+  the Stop after them escalates; a passing Stop under 10 s leaves the
+  state folder unchanged; outside any repository a read-only state folder
+  passes).
 - SR-22g: The timeout finding names the program, its arguments (quoted and
   bounded), the deadline, and any special file (named pipe, device,
   socket) found with Lstat alone among `.git/HEAD`, `.git/config`,
@@ -521,7 +529,8 @@ list of what did not run, and pi's handling of an engine failure on Stop
   `gate --tier full` block and do not check the copy; naming a system
   folder: no tool there is refused and no git call runs there; a nested
   repository N inside P with `core.worktree=P`, working directory N,
-  `CLAUDE_PROJECT_DIR=P`: blocks).
+  `CLAUDE_PROJECT_DIR=P`: P is checked as SR-24 says, and N is refused as
+  moved when it is opted in).
 - SR-23b: git's `--absolute-git-dir` and common directory must be, by
   identity, those that folder's `.git` leads to. Test: unit (`GIT_DIR`
   naming another repository's git directory blocks and names `GIT_DIR`;
@@ -566,15 +575,27 @@ list of what did not run, and pi's handling of an engine failure on Stop
   opener of SR-20a); otherwise it passes as today. Test: unit
   (`GIT_DIR=nope` in an opted-in repository blocks; in one not opted in it
   passes).
-- SR-24: The Stop gate and the guard's opt-in decision are anchored on
-  `CLAUDE_PROJECT_DIR`'s repository as well as the working directory's: a
-  repository whose working tree lies inside the project's, and that is
-  neither the project's repository, one of its worktrees nor one of its
-  submodules, does not move them; Stop checks the project's repository,
-  and the guard guards it (U-25). Test: unit and acceptance (`git init
+- SR-24: When `CLAUDE_PROJECT_DIR` is set, it must be an absolute path;
+  a relative one blocks every hook with a message. When it names a
+  repository (found from its files as SR-23 finds one), Stop and
+  SubagentStop always run that repository's gates and the guard always
+  applies its guard, wherever the event's working directory is: inside
+  the project, in a repository nested in it, in a submodule, or outside
+  it (U-25, U-28). The working directory's repository is checked as well
+  when it is another repository and opted in; a call either guard denies
+  is denied, and Stop passes only when both pass. A linked worktree of
+  the project (the same common git directory, compared by file identity,
+  never by path text) is the project: it is checked in its place, not as
+  well. No path-text comparison and no submodule recognition decides
+  which repositories are checked. Test: unit and acceptance (`git init
   nested` inside an opted-in project with a failing change, working
-  directory `nested`: Stop blocks naming the project's finding; a write to
-  the project's `.millennium/` from `nested` is denied).
+  directory `nested`: Stop blocks naming the project's finding, and a
+  write to the project's `.millennium/` is denied; the same from a working
+  directory outside the project, from a repository whose git directory is
+  under the project's `.git/modules`, and from a case-variant spelling of
+  the project's path (fake identities in the unit test); from a linked
+  worktree of the project only the worktree is checked; a relative
+  `CLAUDE_PROJECT_DIR` blocks).
 
 ## Re-checks
 

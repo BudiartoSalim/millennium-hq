@@ -282,3 +282,43 @@ F8 round 1 (not merged; returned for round 2):
 - Accepted: with CLAUDE_PROJECT_DIR=P, a nested N whose core.worktree is P is answered by checking P, not refused as moved; a dependency error during Stop is a block answer counted toward escalation (was exit 2, which never escalated and which pi settles); a submodule is recognised by a common directory under `<project common>/modules` (residual: an agent that could write there could pass a repository as a submodule; `.git` is guarded); the root is the folder the engine walked (backslash form on Windows, untested here); a moved repository's config only in its working tree means not opted in.
 - To F9: the watchdog's Stop answer uses the attempt number from `StopAttempts.Start`.
 - Watch: `gitrepo/worktreecount_linux_test.go` (TestAForgedRecord*, TestACommondirThroughProcSelf*, TestAWorktreeThatPointsBackCounts) failed twice for F8 while other sandboxed commands ran, with /tmp counted as agent-writable; not reproduced in 12 runs.
+
+F8 round 2 merged (614b7dd; scope and gate `--base 2d9ed81 --tier full` passed, 48 files): Stop checks the project's repository and an opted-in nested one; the guard applies when either is opted in. QA's SR-23/SR-24 acceptance tests: 24/24 (one guard message fixed to name "session without them", SR-23e). The worktreecount flake's cause: the tests need no `.git` entry above the temporary folder, and the sandbox left a `/tmp/.git` placeholder (`d---------`); the tests now name it when they stop.
+
+F9 (merged 135574e; scope passed, gate `--base d0f7841 --tier full` passed, 28 files):
+- Accepted: program contexts end 5 s before the hook budget and the watchdog fires at the budget (spec SR-22a amended, c199679); a hook whose context reached its deadline gives the out-of-budget answer whatever its work returned; "budget" is the hook message's word; `KillAll` returns what it killed; unwired events get 20 s.
+- Residual: the budget starts once the event is read, so a harness that never closes stdin is not covered (documented in docs/hooks.md; Claude Code and pi close it).
+- Round 2: the slow acceptance case with a FIFO `svc/b.go` failed because no program was given that file; SR-22g amended (c199679) to look through the folders a package-loading tool loads, on a timeout only, bounded; `starter.Inputs.Trees`. The case then passed (535 s).
+- Environment: a `/tmp/.git` placeholder left by two hung shells of the round-2 hunt (stopped by the user) failed 30 gitrepo tests until the user removed it (2026-12-21). `verify.sh`'s self-audit then blocked only on `deps/registry-failed` (api.osv.dev unreachable from the sandbox); every other step passed.
+
+Integrated state 135574e: gate `--base 0e6359e --tier full` passed (241 files); acceptance 468 pass, 0 fail, 4 skipped (the slow file).
+
+Round-3 panel on 0e6359e..135574e (focus da7cd7a..135574e; 2026-12-22). Head and status unchanged after the panel. Acceptance: 468 pass, 0 fail; slow file 4/4 (QA). Performance: approved.
+
+| id | from | severity | finding | disposition | reason | test |
+|---|---|---|---|---|---|---|
+| CR-1 | correctness | medium | a repository whose git directory is under `<project common>/modules` passes as a submodule and moves Stop and the guard off the project (`git init --separate-git-dir`) | fix (U-28) | the project-anchor component drew medium+ fix findings in two consecutive rounds; the user chose to anchor on the project always | review_nestedforged_test.go (reviewer's) |
+| SEC-1 | security | medium | SR-24 decides "inside the project" by path text: a case-variant cwd on a case-insensitive drive escapes the anchor | fix (U-28) | no path-text comparison decides which repositories are checked | - (traced) |
+| SEC-2 | security | high (pre-existing) | cwd outside the project: Stop passes and the guard allows writes to the project's rules folder (proven at base and head) | fix (U-28) | high pre-existing; the user chose to fix it in this change | reviewer's t2.mjs/t3.mjs |
+| QT-5 | qa | low | a relative CLAUDE_PROJECT_DIR is ignored silently | fix (U-28) | same component | - |
+| MR-2 | maintainability | low | the SR-24 combining rule lives in interface/cli | fix (U-28) | same component | - |
+| CR-2 | correctness | medium | outside any repository a Stop blocks forever when the counter cannot be written; every passing Stop writes the counter | fix (count only where an anchor is found; U-29) | introduced; U-12 | review_stopoutside_test.go (reviewer's) |
+| PERF-1 | performance | low | every passing Stop writes and removes the counter, against U-12 | fix (U-29) | a Stop writes its count only after 10 s | - |
+| QT-1 | qa | medium | a `git version` timeout is read as "older git"; the message names a rev-parse that never ran, "within 0s" | fix | SR-22b, SR-22g | - |
+| MR-1 | maintainability | medium | docs/design.md still says git's answer is added to the refused folders; SR-23/SR-24 missing | fix | AGENTS.md: design changes in the same change | - |
+| QT-2 | qa | low | the watchdog's Stop answer is exit 2 when the attempt was not counted; open the counter with the non-waiting opener | fix | SR-22a "one blocking answer"; pi settles on exit 2 | - |
+| QT-3 | qa | low | GIT_DIR naming a bare repository blocks with git's error only | fix | SR-23e, U-26 | - |
+| CR-3 | correctness | low | SR-23's nested core.worktree test text says "blocks"; the code checks the project | fix (spec text) | the behaviour follows SR-24 | anchor_test.go |
+| CR-4 | correctness | low | tsc run-* build-info folders left behind when the engine is killed | fix (remove run-* folders older than the longest budget when a new one is made) | bounded disk use | - |
+| CR-5 | correctness | low | a git status timeout does not name a FIFO .gitignore deep in the tree | fix (tree probe for calls that walk the tree) | SR-22g | - |
+| MR-3 | maintainability | low | two lists of git's files; the starter probes git files for every program | fix | one list in gitrepo; callers name what their tool reads | - |
+| MR-4 | maintainability | low | a Go pick message built inline; a bare 200 | fix | - | - |
+| MR-5 | maintainability | low | strictfile's package doc says never through a link; ReadFollowed follows | fix | - | - |
+| QT-4 | qa | low | a hard link in a trusted PATH folder to a file in the repository is trusted | defer, documented limit | refusing nlink > 1 would refuse git's own hard-linked programs; follow-up | - |
+| QA-obs | qa | - | a grandchild that calls setsid outlives the group kill; SIGHUP ends the engine with no answer | fix: document setsid (T1 residual); treat SIGHUP as SIGTERM | SR-22c | - |
+| QA-gap | qa | - | no acceptance tests for config.worktree with extensions.worktreeConfig, a relative core.worktree, SR-23f's link cases | fix (QA adds them) | SR-23, SR-23f | - |
+
+User decisions on the round-3 triage (2026-12-22):
+
+- U-28: "Project always": when CLAUDE_PROJECT_DIR names a repository, Stop and the guard always check it, wherever the agent works; the working directory's repository is checked as well when it is another one and opted in; a linked worktree of the project (same common git directory, by file identity) is checked in the project's place. No path-text or submodule test decides it; a relative CLAUDE_PROJECT_DIR blocks. Closes CR-1, SEC-1, SEC-2, QT-5 by construction. Options rejected: patching the "inside the project" design (more special cases in a component with three rounds of findings); fixing only the outside case and documenting the rest.
+- U-29: "Count after 10 s": a Stop writes its attempt count only once it has run 10 s (or blocks); a passing Stop under 10 s writes nothing, so U-12 holds in normal use. Residual: a Stop killed or crashing within its first 10 s is not counted. Options rejected: accepting a write on every Stop; counting at the end (drops SR-22f).
