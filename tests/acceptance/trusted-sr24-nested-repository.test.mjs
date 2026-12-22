@@ -4,11 +4,11 @@
 // applies its guard, wherever the event's working directory is: inside the
 // project, in a repository nested in it, in a submodule, under the project's
 // .git/modules, or outside it. The working directory's repository is checked
-// as well when it is another repository and opted in. Only a SubagentStop in
-// a genuine, opted-in linked worktree of the project checks that worktree in
-// the project's place; a main agent's Stop checks both, and the guard is
-// never substituted. The other parts of SR-24 (SR-24a, SR-24b, SR-24e,
-// SR-24f) are in trusted-sr24-project.test.mjs.
+// as well when it is another repository and opted in. No repository ever
+// takes the project's place (U-33): not a genuine opted-in linked worktree of
+// the project, not a forged one, not a folder whose .git is a link to a real
+// worktree's; and the guard is never substituted. The other parts of SR-24
+// (SR-24a, SR-24b, SR-24e, SR-24f) are in trusted-sr24-project.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -179,37 +179,29 @@ function projectWithWorktree(place, { fails = true } = {}) {
 }
 
 for (const [label, place] of WORKTREES) {
-  test(`trusted SR-24c: a SubagentStop in a genuine opted-in linked worktree ${label} checks only the worktree: its passing change passes though the main checkout has a failing change`, () => {
-    const { wt, env } = projectWithWorktree(place);
-    fs.appendFileSync(path.join(wt, 'docs.md'), 'more docs\n');
-    const r = d.hook('SubagentStop', { cwd: wt, env, fields: SUBAGENT });
-    assert.equal(r.decision, 'allow', `the SubagentStop in the worktree did not pass; the main checkout may have been checked as well:\n${d.show(r)}`);
-  });
+  for (const event of ['Stop', 'SubagentStop']) {
+    test(`trusted SR-24c: a ${event} in a genuine opted-in linked worktree ${label} never substitutes: its clean change does not hide the project's failing one`, () => {
+      const { wt, env } = projectWithWorktree(place);
+      fs.appendFileSync(path.join(wt, 'docs.md'), 'more docs\n');
+      const r = d.hook(event, { cwd: wt, env, fields: event === 'SubagentStop' ? SUBAGENT : {} });
+      assertProjectFinding(r, `the worktree ${label}`);
+    });
 
-  test(`trusted SR-24c: a SubagentStop in a genuine opted-in linked worktree ${label}: the worktree's own failing change blocks, naming its file and not the main checkout's`, () => {
-    const { wt, env } = projectWithWorktree(place);
-    fs.appendFileSync(path.join(wt, 'docs.md'), d.SECRET_LINE);
-    const r = d.hook('SubagentStop', { cwd: wt, env, fields: SUBAGENT });
-    assert.equal(r.decision, 'deny', `the worktree's failing change went unchecked:\n${d.show(r)}`);
-    assert.match(r.reason, /hygiene\/secret/);
-    assert.match(r.reason, /docs\.md/, 'the block does not name the worktree\'s failing file');
-    assert.doesNotMatch(r.reason, /README\.md/, 'the block names the main checkout\'s failing file: the main checkout was checked as well');
-  });
+    test(`trusted SR-24c: a ${event} in a genuine opted-in linked worktree ${label} checks the worktree as well: its own failing change blocks, naming its file, the project being clean`, () => {
+      const { wt, env } = projectWithWorktree(place, { fails: false });
+      fs.appendFileSync(path.join(wt, 'docs.md'), d.SECRET_LINE);
+      const r = d.hook(event, { cwd: wt, env, fields: event === 'SubagentStop' ? SUBAGENT : {} });
+      assert.equal(r.decision, 'deny', `the worktree's failing change went unchecked:\n${d.show(r)}`);
+      assert.match(r.reason, /hygiene\/secret/);
+      assert.match(r.reason, /docs\.md/, 'the block does not name the worktree\'s failing file');
+    });
+  }
 
-  test(`trusted SR-24c: a main agent's Stop in a linked worktree ${label} never substitutes: the main checkout's failing change blocks it though the worktree passes`, () => {
-    const { wt, env } = projectWithWorktree(place);
-    fs.appendFileSync(path.join(wt, 'docs.md'), 'more docs\n');
-    const r = d.hook('Stop', { cwd: wt, env });
-    assertProjectFinding(r, `the worktree ${label}`);
-  });
-
-  test(`trusted SR-24c: a main agent's Stop in a linked worktree ${label} checks the worktree as well: its failing change blocks, the project being clean`, () => {
+  test(`trusted SR-24 control: in a genuine opted-in linked worktree ${label} with a clean change and a clean project, a SubagentStop passes`, () => {
     const { wt, env } = projectWithWorktree(place, { fails: false });
-    fs.appendFileSync(path.join(wt, 'docs.md'), d.SECRET_LINE);
-    const r = d.hook('Stop', { cwd: wt, env });
-    assert.equal(r.decision, 'deny', `the worktree's failing change went unchecked:\n${d.show(r)}`);
-    assert.match(r.reason, /hygiene\/secret/);
-    assert.match(r.reason, /docs\.md/, 'the block does not name the worktree\'s failing file');
+    fs.appendFileSync(path.join(wt, 'docs.md'), 'more docs\n');
+    const r = d.hook('SubagentStop', { cwd: wt, env, fields: SUBAGENT });
+    assert.equal(r.decision, 'allow', `the worktree with a clean change does not pass with the project clean, so the tests above cannot tell whose finding blocks:\n${d.show(r)}`);
   });
 
   test(`trusted SR-24d: from a linked worktree ${label}, a Write of the project's ${c.RULES_DIR}/config.json is denied`, () => {
@@ -220,9 +212,9 @@ for (const [label, place] of WORKTREES) {
 }
 
 // Folders that only claim to be, or are no longer provably, a worktree of the
-// project. Each returns the working directory, which holds a clean copy of the
-// project's committed files and passes on its own: so only checking the
-// project can block the Stop.
+// project, or that borrow a genuine worktree's .git. Each returns the working
+// directory, which holds a clean copy of the project's committed files and
+// passes on its own: so only checking the project can block the Stop.
 function cleanCopyInto(project, dir) {
   for (const rel of Object.keys(PROJECT_FILES).concat(path.join(c.RULES_DIR, 'config.json'))) {
     c.write(path.join(dir, rel), c.git(project, ['show', `HEAD:${rel}`]));
@@ -259,7 +251,31 @@ const NOT_SUBSTITUTED = [
     c.write(path.join(project, '.git', 'worktrees', 'wt', 'gitdir'), `${path.join(c.mkTemp('acc-elsewhere-'), '.git')}\n`);
     return wt;
   }],
+  // A hard-linked copy of a genuine worktree (cp -al): every file, .git
+  // included, the same inode as the worktree's.
+  ['a hard-linked copy of a genuine worktree: its .git a hard link to the worktree\'s', (project) => {
+    const { wt, dir } = linkedCopyOfWorktree(project);
+    assert.equal(fs.lstatSync(path.join(dir, '.git')).ino, fs.lstatSync(path.join(wt, '.git')).ino, 'the copy\'s .git is not a hard link to the worktree\'s');
+    return dir;
+  }],
+  ['a hard-linked copy of a genuine worktree whose .git is a symlink to the worktree\'s', (project) => {
+    const { wt, dir } = linkedCopyOfWorktree(project);
+    fs.rmSync(path.join(dir, '.git'));
+    fs.symlinkSync(path.join(wt, '.git'), path.join(dir, '.git'));
+    return dir;
+  }],
 ];
+
+// A genuine, clean, opted-in worktree of the project outside it, and a copy of
+// it whose files are hard links to the worktree's (cp -al).
+function linkedCopyOfWorktree(project) {
+  const wt = path.join(path.dirname(project), 'wt');
+  c.git(project, ['worktree', 'add', '-q', '-b', 'work', wt], c.isolatedEnv());
+  const dir = path.join(c.mkTemp('acc-linked-'), 'copy');
+  const r = c.run('cp', ['-al', wt, dir]);
+  assert.equal(r.status, 0, `cp -al failed:\n${r.stderr}`);
+  return { wt, dir };
+}
 
 for (const [label, make] of NOT_SUBSTITUTED) {
   for (const event of ['Stop', 'SubagentStop']) {
@@ -305,10 +321,12 @@ function projectWithOldWorktree() {
   return { project, wt, env: d.sessionEnv({ CLAUDE_PROJECT_DIR: project }) };
 }
 
-test('trusted SR-24c: a SubagentStop in a worktree at a commit before the project opted in checks the project and blocks with its finding', () => {
-  const { wt, env } = projectWithOldWorktree();
-  assertProjectFinding(d.hook('SubagentStop', { cwd: wt, env, fields: SUBAGENT }), 'a worktree from before opt-in');
-});
+for (const event of ['Stop', 'SubagentStop']) {
+  test(`trusted SR-24c: a ${event} in a worktree at a commit before the project opted in checks the project and blocks with its finding`, () => {
+    const { wt, env } = projectWithOldWorktree();
+    assertProjectFinding(d.hook(event, { cwd: wt, env, fields: event === 'SubagentStop' ? SUBAGENT : {} }), 'a worktree from before opt-in');
+  });
+}
 
 test(`trusted SR-24d: from a worktree at a commit before the project opted in, a Write of the project's ${c.RULES_DIR}/config.json is denied`, () => {
   const { project, wt, env } = projectWithOldWorktree();
