@@ -121,6 +121,9 @@ With the engine built (`cd code-qc && go build -o "$TMPDIR/mcq" .`):
 - Deadlines (only in a throwaway repository under `$TMPDIR`): with its
   `HEAD` in the git directory replaced by a named pipe (`mkfifo`), the
   guard command above denies within about 20 s, naming the file.
+- The project always (U-28): with `CLAUDE_PROJECT_DIR` naming a throwaway
+  opted-in repository under `$TMPDIR` with a failing change, a Stop event
+  whose `cwd` is a folder outside it blocks with the project's finding.
 - The root check: in a throwaway opted-in repository under `$TMPDIR`,
   `git config core.worktree "$TMPDIR/some-copy"`, then
   `"$TMPDIR/mcq" gate --tier full` exits 2 naming `core.worktree`.
@@ -169,10 +172,11 @@ Not covered from outside, and why:
 | `trusted-ac12-go-settings.test.mjs` | AC-12, SR-8 |
 | `trusted-ac13-swapped-pipes.test.mjs` | AC-13 |
 | `trusted-ac16-go-toolchain.test.mjs` | AC-16, SR-11a (no pick in the guard), SR-11b to SR-11f |
-| `trusted-sr22-deadlines.test.mjs` | SR-22, SR-22a, SR-22c, SR-22g in the guard (a named-pipe `.git/HEAD`), SR-22c on SIGTERM, SR-22f with killed Stops |
+| `trusted-sr22-deadlines.test.mjs` | SR-22, SR-22a, SR-22c, SR-22g in the guard (a named-pipe `.git/HEAD`), SR-22c on SIGTERM |
+| `trusted-sr22f-stop-counter.test.mjs` | SR-22f (U-29): Stops killed after 10 s count and those killed within 2 s do not, a passing Stop leaves the state folder unchanged, a read-only state folder outside any repository passes silently (about 50 s) |
 | `trusted-sr22-stop-budget.test.mjs` | SR-22, SR-22a, SR-22c, SR-22g in Stop (named-pipe `.gitignore`, `.gitattributes`, `.go` file), SR-22f at the budget; **slow, run only with `ACCEPTANCE_SLOW=1`** |
-| `trusted-sr23-work-tree.test.mjs` | SR-23, SR-23b, SR-23c, SR-23e, SR-23f (submodule, linked worktrees), SR-23h, U-26 |
-| `trusted-sr24-nested-repository.test.mjs` | SR-24 |
+| `trusted-sr23-work-tree.test.mjs` | SR-23 (also a nested repository whose `core.worktree` names the project), SR-23b, SR-23c, SR-23e (`core.worktree` in the config, relative, or in `config.worktree` with `extensions.worktreeConfig`), SR-23f (submodule, linked worktrees, `.git` a link, the working directory or `CLAUDE_PROJECT_DIR` through a link, `core.worktree` through a link), SR-23h, U-26 |
+| `trusted-sr24-nested-repository.test.mjs` | SR-24 (U-25, U-28): the project checked and guarded from a nested repository, a folder or another repository outside it, a repository whose git directory is under the project's, a submodule; a linked worktree checked in its place; a relative `CLAUDE_PROJECT_DIR`; an opted-in nested repository checked as well |
 
 Not covered from outside, and why:
 
@@ -201,8 +205,12 @@ Not covered from outside, and why:
   at once). Without it, SR-22f is shown with Stops killed from outside, as pi
   and Claude Code's timeout end them.
 - SR-22a's `SessionStart` budget, SR-22b's runner, SR-22d's one starter, the
-  Windows parts of SR-22c, SR-23d's order of git calls, SR-23f's links and
-  letter case, and SR-23g's identities: unit tests in the change.
+  Windows parts of SR-22c, SR-23d's order of git calls, SR-23f's and SR-24's
+  letter case (they need a case-insensitive file system), SR-23g's
+  identities, and SR-22f's counter that cannot be read or written in an
+  opted-in repository (CR-2): unit tests in the change.
+- SR-22f between 2 s and 10 s: the tests kill Stops at 12 s (counted) and at
+  1.5 s (not counted), leaving 2 s of slack on each side of the 10 s.
 
 ## Helpers
 
