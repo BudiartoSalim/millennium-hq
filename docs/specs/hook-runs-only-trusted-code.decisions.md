@@ -322,3 +322,33 @@ User decisions on the round-3 triage (2026-12-22):
 
 - U-28: "Project always": when CLAUDE_PROJECT_DIR names a repository, Stop and the guard always check it, wherever the agent works; the working directory's repository is checked as well when it is another one and opted in; a linked worktree of the project (same common git directory, by file identity) is checked in the project's place. No path-text or submodule test decides it; a relative CLAUDE_PROJECT_DIR blocks. Closes CR-1, SEC-1, SEC-2, QT-5 by construction. Options rejected: patching the "inside the project" design (more special cases in a component with three rounds of findings); fixing only the outside case and documenting the rest.
 - U-29: "Count after 10 s": a Stop writes its attempt count only once it has run 10 s (or blocks); a passing Stop under 10 s writes nothing, so U-12 holds in normal use. Residual: a Stop killed or crashing within its first 10 s is not counted. Options rejected: accepting a write on every Stop; counting at the end (drops SR-22f).
+
+Threat-model pass on U-28 and U-29 (threat-modeler, at dfb98cb; 2026-12-22). T1's git behaviour (a gitfile with a forged `commondir` is accepted without the record's back link) is traced from how git works, not run: the guard refused the scratch scripts and the modeler did not work around it; SR-24c's unit test proves it.
+
+| threat | origin | mitigation | residual |
+|---|---|---|---|
+| T1 a forged linked worktree (gitfile plus `commondir` naming the project's `.git`) replaces the project | introduced by U-28's text | SR-24c, SR-24d | - |
+| T2 a real worktree, or a rewritten record, replaces the project (moving into another agent's clean worktree; `git worktree add` at a commit before opt-in) | introduced | SR-24c: Stop never substitutes; SubagentStop only under the record and opt-in conditions | T2b: an isolated subagent that rewrites its own record is checked there on SubagentStop; the lead's Stop, which always checks the project, catches changes in it |
+| T3 a session started in a subfolder: `git init` there makes the new repository the project | pre-existing, high (T17 class) | SR-24b (U-31) | - |
+| T4 the project's `.git` renamed or removed, so hooks see no repository | pre-existing | SR-24b (U-31) | - |
+| T5 CLAUDE_PROJECT_DIR missing, not a folder, relative, with `..`, MSYS forms | introduced (the new trust root) | SR-24a | without a sandbox (pi, native Windows) an agent that can rename the session folder chooses the project: documented |
+| T6 the CLI re-anchored on the project | introduced if the anchor stays shared | SR-24e | - |
+| T7 a project whose gates cannot pass blocks every Stop, in any folder | worsened | SR-24f message and escalation (U-32) | accepted by the user |
+| T8 an unreadable project config denies every write in every folder | worsened | SR-24f names the file | the user fixes it |
+| T9 setups SR-23 blocks (core.worktree naming a subfolder, vcsh) now block from every folder | worsened | documented limit; SR-24f message | - |
+| T10 the 10 s timer races the pass path (a count left after a pass; a Stop counted twice) | introduced | SR-22f1 | - |
+| T11 a pass under 10 s leaves an earlier count | introduced if "writes nothing" is read literally | SR-22f2 | - |
+| T12 a deterministic crash under 10 s is never counted and blocks forever | introduced (U-29's residual) | SR-22f5 | a crash outside the recovered path |
+| T13 a FIFO or hanging counter | pre-existing (QT-2), moved by U-29 | SR-22f3, SR-22f4 | - |
+| T14 a counter failure blocks a Stop that is not opted in | introduced unless kept | SR-22f6 | - |
+| T15 the agent kills the Stop hook early | pre-existing | - | the harness treats a killed hook as non-blocking (Claude Code) or settles (pi): follow-up with U-27 |
+| T16 the timer writes where the agent chooses | none found | - | pi and native Windows: same-user writes to the state folder |
+
+Follow-ups from the pass: rules follow the checked-out commit (a worktree or checkout at a commit with a laxer committed config is checked against it; warn when HEAD's config is laxer than the default branch's); a subagent that leaves its worktree with `cd` is not checked there (record the start folder at SubagentStart, a write against U-12, or use a path the harness gives); pi passes each process's session folder as the project folder (SR-24g, with U-27); a state folder on a hung network file system can keep the engine from exiting after the watchdog's answer.
+
+User decisions on the pass (2026-12-22):
+
+- U-30: "Strict swap": Stop never substitutes a worktree for the project; SubagentStop does only when the project's own record for it points back and the worktree is opted in at its HEAD; otherwise both are checked (SR-24c, SR-24d). Rejected: never swapping (a subagent in its own worktree blocked by unrelated work in the main checkout).
+- U-31: T3 and T4 fixed in this change (SR-24b). Rejected: a follow-up.
+- U-32: the trade-off of "project always" is accepted: failing work in the project blocks Stops elsewhere in the session, up to the escalation, with SR-24f's message and no switch an agent can reach. Rejected: rethinking the design first.
+- Decided by the lead, within U-28: SR-24e (the CLI acts on its own folder only); SR-24g (pi) is the next change's, with U-27.

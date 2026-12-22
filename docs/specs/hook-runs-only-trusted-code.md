@@ -214,6 +214,29 @@ takes the small follow-ups F2-1 and VER-1
 - File identity: device and inode on Linux and macOS (drvfs gives stable
   NTFS file ids); volume serial and file index on Windows, which some SMB,
   FAT and exFAT shares report as 0 or unstable.
+- Worktree records and the sandbox: `.git/worktrees` is read-only to
+  agents except the records of the session's own worktrees; the lead
+  session can write its subagents' records, and an isolated subagent its
+  own `.git` file and record. `.git/modules` is writable. Any folder in
+  `$TMPDIR` or the project can hold a forged gitfile.
+- git discovery takes a gitfile's git directory and its `commondir`
+  without checking the record's `gitdir` back link; only `git worktree`
+  subcommands read records. "Same common directory" alone proves nothing.
+- A hook killed by a signal is a non-blocking error in Claude Code and a
+  settle in pi, so the agent stops unchecked whatever the counter says. An
+  unrecovered Go panic exits 2. Claude Code sends `stop_hook_active`, which
+  the engine ignores on purpose, so a Stop that blocks and is never
+  counted can block forever.
+- pi sets no `CLAUDE_PROJECT_DIR`; the event's `cwd` is the pi process's
+  session folder, which does not follow `cd`; agents the `millennium_agent`
+  tool starts get `.pi/worktrees/<id>`. pi's state folder is
+  `~/.pi/agent/millennium/state`, which pi agents can write.
+- Not checked here, for the summary: which `CLAUDE_PROJECT_DIR` and `cwd`
+  a worktree-isolated Claude Code subagent's hooks receive; whether a
+  sandboxed process can signal the hooks, which run outside the sandbox;
+  the form of `CLAUDE_PROJECT_DIR` on native Windows through Git Bash.
+- Cost of "project always": one git status of the project on every Stop,
+  about 2.7 ms a file on drvfs (1.9 s for this repository).
 - Agents' shells: inside the sandbox, home read-only, `TMPDIR` writable.
 - pi: no sandbox; same-user agents can write anything the user can.
 - `npm run`, `npx` and active virtualenvs put repository folders first on
@@ -583,19 +606,116 @@ list of what did not run, and pi's handling of an engine failure on Stop
   the project, in a repository nested in it, in a submodule, or outside
   it (U-25, U-28). The working directory's repository is checked as well
   when it is another repository and opted in; a call either guard denies
-  is denied, and Stop passes only when both pass. A linked worktree of
-  the project (the same common git directory, compared by file identity,
-  never by path text) is the project: it is checked in its place, not as
-  well. No path-text comparison and no submodule recognition decides
-  which repositories are checked. Test: unit and acceptance (`git init
-  nested` inside an opted-in project with a failing change, working
-  directory `nested`: Stop blocks naming the project's finding, and a
-  write to the project's `.millennium/` is denied; the same from a working
-  directory outside the project, from a repository whose git directory is
-  under the project's `.git/modules`, and from a case-variant spelling of
-  the project's path (fake identities in the unit test); from a linked
-  worktree of the project only the worktree is checked; a relative
-  `CLAUDE_PROJECT_DIR` blocks).
+  is denied, and Stop passes only when both pass. A linked worktree takes
+  the project's place only as SR-24c allows. No path-text comparison and
+  no submodule recognition decides which repositories are checked. Test:
+  unit and acceptance (`git init nested` inside an opted-in project with
+  a failing change, working directory `nested`: Stop blocks naming the
+  project's finding, and a write to the project's `.millennium/` is
+  denied; the same from a working directory outside the project, from a
+  repository whose git directory is under the project's `.git/modules`,
+  and from a case-variant spelling of the project's path (fake identities
+  in the unit test); a relative `CLAUDE_PROJECT_DIR` blocks).
+- SR-24a: An empty `CLAUDE_PROJECT_DIR` counts as unset. A set value must
+  be absolute as the OS reads it (on Windows a drive or UNC path; `\x` and
+  `C:x` are not), have no `..` part, and name an existing directory, links
+  followed, looked at with stat and never opened. Otherwise every hook
+  blocks with a message naming the variable and the fix; for a Stop that
+  is a problem run, counted like any other, so it escalates. Test: unit
+  table (relative, `/p/../q`, `\x` and `C:x` under Windows rules, a FIFO, a
+  file, a missing path, a parent with mode 000: each blocks; a linked
+  folder passes); acceptance (a relative value blocks).
+- SR-24b: The project is the nearest repository at or above
+  `CLAUDE_PROJECT_DIR`, plus every enclosing repository above it that is
+  opted in (as SR-23c judges, or whose working tree holds the config
+  file); Stop checks each, and each one's guard applies (U-31, T3). An
+  enclosing `.git` that cannot be read counts only if its folder holds the
+  config file. A folder from `CLAUDE_PROJECT_DIR` up to the first `.git`
+  found, or up to the root, that holds the config file but has no `.git`
+  makes every hook block: "the project's `.git` is missing or moved" (T4).
+  Test: unit and acceptance, real git (session in `P/sub`, `git init`
+  there, `sub` inside a component of P: Stop blocks with P's finding and a
+  write to P's `.millennium/` is denied; P with the config and `.git`
+  renamed: Stop blocks and the guard denies; a mode-000 `.git` placeholder
+  above `$TMPDIR` with no config above it: passes). Removing the walk above
+  the nearest `.git` fails the first case.
+- SR-24c: A `Stop` (the main agent) never substitutes: it checks the
+  project's own checkout, and the working directory's repository as well
+  when that is another checkout (linked worktrees of the project
+  included) and opted in. A `SubagentStop` checks a linked worktree W
+  instead of the project only when all of these hold, each by file
+  identity: W's git directory is an entry of `<project common>/worktrees/`
+  read through the strict listing, not a link; that record's `commondir`
+  leads to the project's common directory; its `gitdir` names `W/.git`;
+  and W is opted in by the committed config at its HEAD with the config
+  file in its working tree (U-30). Anything that cannot be told means both
+  are checked; unlike SR-17, an unreadable record never helps a
+  substitution, and the code keeps the two rules apart. Test: unit, real
+  git (the forged gitfile and `commondir` of T1: Stop and SubagentStop
+  both block with the project's finding and a write to the project's
+  `.millennium/` is denied; a record whose `gitdir` names another folder:
+  both checked; `git worktree add` at a commit before opt-in: SubagentStop
+  blocks with the project's finding; a real opted-in
+  `.claude/worktrees/x`: SubagentStop checks only x, Stop checks the
+  project and x; a record's `gitdir` with mode 000: both checked). Removing
+  the record condition fails the first case; removing the opt-in
+  condition fails the third.
+- SR-24d: The guard is never substituted: the project's guard always
+  applies, wherever the working directory is, and the working directory's
+  repository's guard as well when that is another opted-in repository
+  (its linked worktrees with their own config included); a call either
+  denies is denied. Test: unit (from T1's forged worktree, from a worktree
+  at a commit before opt-in, from outside any repository and from a
+  case-variant spelling with fake identities: a write to the project's
+  `.millennium/` is denied).
+- SR-24e: The CLI (`gate`, `audit`, `scope`, `config explain`,
+  `config apply`, `discover`) acts on the repository of its directory (or
+  `--dir`) only; `CLAUDE_PROJECT_DIR` only adds folders agents can write
+  (SR-1). Test: unit (`config apply` and `gate --tier fast` in Q with
+  `CLAUDE_PROJECT_DIR=P`: P's config file is unchanged byte for byte and
+  the report names Q).
+- SR-24f: When the project's run blocks and the working directory is
+  outside the project's checkout, the Stop's reason heads that report "in
+  the session's project <P> (`CLAUDE_PROJECT_DIR`), which every Stop of
+  this session checks", says that an agent whose task did not change those
+  files must not change them and should report them, and tells the user
+  the way out: commit or stash the project's own changes, or start the
+  session in the task's folder (U-32). Escalation after the existing
+  number of blocked Stops applies unchanged; no setting an agent can reach
+  skips it. A guard deny caused by the project's unreadable config or
+  worktree records names the project's file or folder and says only the
+  user can fix it. Test: unit (message text, quoted and bounded);
+  acceptance (working directory in Q, not opted in, and P with a failing
+  change: three Stops block naming P, the fourth escalates).
+- SR-22f1: A Stop is counted at most once: the 10 s timer and the block
+  path take one lock in the hook run; a pass that finds a count in flight
+  waits for that write, then resets; once the Stop is decided the timer
+  writes nothing. Test: unit with a fake store whose increment blocks
+  until released (a pass during the increment leaves no counter; a timer
+  firing after a pass writes nothing; a block before 10 s with the timer
+  firing counts once), under `-race`; removing the lock fails it.
+- SR-22f2: A pass removes a count left by earlier Stops; a pass with no
+  counter writes nothing and creates no folder. Test: unit (counter at 2,
+  a passing Stop at 1 s, then a failing Stop reports attempt 1; a missing
+  state folder is still missing after a pass).
+- SR-22f3: The counter is opened without following a final link and
+  without waiting, and refused unless it is a regular file, with a
+  message naming the file and the fix. Test: unit (a FIFO counter: the
+  Stop answers within 1 s; a counter that is a link: refused).
+- SR-22f4: At the budget, an uncounted Stop answers
+  `{"decision":"block",...}` with exit 0, saying it could not be counted,
+  never exit 2 alone (QT-2); the watchdog never waits for a counter write
+  in flight. Test: unit (the increment blocks forever and the budget is
+  lowered: a JSON block arrives within the budget plus 1 s, exit 0).
+- SR-22f5: A panic in the Stop's own path is recovered and answered as a
+  counted, blocked attempt ("engine bug"). Test: unit (a fake Stop use
+  case that panics: three Stops block, the fourth escalates).
+- SR-22f6: A counter error, from the timer or the block, blocks only when
+  a repository the Stop checked is opted in; the 10 s is measured from
+  the hook's start on the monotonic clock and injected in tests. Test:
+  unit (read-only state folder, a project not opted in, an 11 s Stop from
+  a fake slow git: passes; the same opted in: blocks with the counter
+  message).
 
 ## Re-checks
 
