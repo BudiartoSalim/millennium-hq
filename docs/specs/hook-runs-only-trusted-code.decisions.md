@@ -396,3 +396,7 @@ Round 4 integration and re-review (2026-12-22): G3 (start d946fdc, merged e2f5e3
 | SEC-1 (r5) | security | medium, pre-existing | on pi (no sandbox) replacing the session folder with a link to an empty folder leaves the project unchecked: Stop passes, the guard applies nothing | defer | the threat model's T5 residual (documented); the fix needs the pi extension to pin the session folder's identity at session start, which belongs with SR-24g and U-27 in the next change; docs/pi.md spells the limit out now | follow-up with SR-24g |
 
 Fix round 5 holds only low findings: the lead checks them, without fresh reviewers.
+
+Round 5 integration (2026-12-22): G4 (start 2a34241, merged 5fb23e9). Scope passed apart from `code-qc/main.go`, outside the package: accepted, two wiring fields in the composition root (the project folder's source and each repository's role). Full gate passed (25 files); each fix's test fails without it (the engineer's report, checked against the diff). Remaining limit, below finding level: only `node_modules` is looked into last; other bulk ignored folders (`target`, `.venv`, `dist`) can still use up the probe's looks, which costs only the pipe's name in a timeout message that blocks anyway.
+
+Final gate (2026-12-22): `gate --base 0e6359e --tier full --require-config` passed (7 gates, 264 files) at 5fb23e9; acceptance 561 of 561 pass with ACCEPTANCE_SLOW=1. verify.sh passes every step except the self-audit's OSV lookup (api.osv.dev times out from the sandbox): on the user's checklist.
