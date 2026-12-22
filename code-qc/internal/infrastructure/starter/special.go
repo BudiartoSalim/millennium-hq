@@ -10,25 +10,20 @@ import (
 	"millennium-code-qc/internal/infrastructure/strictfile"
 )
 
-// Inputs are what a program reads where agents can write: the repository
-// at Root, "" for none; Paths, files and folders it reads besides its own
-// folder and its arguments, absolute or relative to Root (for git, the
-// changed paths); and Trees, folders it loads whole with the folders below
-// them, as go vet ./... loads a module's packages and tsc a project. A
-// timeout's message names each special file found among them (see
-// SpecialFiles).
+// Inputs are what a program reads where agents can write, as its caller
+// names them: Paths, files and folders it reads besides its own folder and
+// its arguments (for git, the files of its own in the git directory, and
+// the changed paths); Trees, folders it loads whole with the folders below
+// them, as go vet ./... loads a module's packages and tsc a project; and
+// Root, the folder that relative Paths and Trees are relative to, "" for
+// none. A timeout's message names each special file found among them (see
+// SpecialFiles). The starter knows no program's files: a caller whose
+// program reads more, such as git's ignore files, names them.
 type Inputs struct {
 	Root  string
 	Paths []string
 	Trees []string
 }
-
-// gitFiles are the files of git's own in a repository that git, and every
-// program that asks it, reads (SR-22g).
-var gitFiles = []string{".git/HEAD", ".git/config", ".git/commondir", ".git/index", ".git/packed-refs", ".git/info/exclude"}
-
-// ignoreFiles are the files git reads in each folder on a path.
-var ignoreFiles = []string{".gitignore", ".gitattributes"}
 
 // maxLooks bounds the files one probe looks at, and maxTreeTime how long
 // it lists Trees: the probe runs only once a program reached its
@@ -40,16 +35,11 @@ const (
 )
 
 // SpecialFiles are the named pipes, devices and sockets among the files a
-// program that timed out may have waited on (SR-22g): git's files in the
-// repository at in.Root (see gitFiles); each of in.Paths, and the
-// .gitignore and .gitattributes files in every folder from the root down
-// to each path, and in a path that is a folder; and the entries of
-// in.Trees and of the folders below them (see treeSpecials). Each is
-// looked at without being opened or followed, so a probe cannot hang on
-// what it finds; at most maxLooks are. Paths and trees are absolute or
-// relative to the root; a path outside it is looked at alone. A linked
-// worktree's .git is a file, so git's files are not found under it: a
-// caller that knows the git directory gives its files in paths.
+// program that timed out may have waited on (SR-22g): each of in.Paths,
+// and the entries of in.Trees and of the folders below them (see
+// treeSpecials), and nothing else. Each is looked at without being opened
+// or followed, so a probe cannot hang on what it finds; at most maxLooks
+// are. Paths and trees are absolute or relative to in.Root.
 func SpecialFiles(in Inputs) []domain.SpecialFile {
 	files := probed(in.Root, in.Paths)
 	var found []domain.SpecialFile
@@ -112,62 +102,19 @@ func inRoot(root, p string) string {
 	return filepath.Join(root, filepath.FromSlash(p))
 }
 
-// probed are the files SpecialFiles looks at, each once, in order, at
-// most maxLooks.
+// probed are the files SpecialFiles looks at: paths, those that are
+// relative joined to root, each once, in order, at most maxLooks.
 func probed(root string, paths []string) []string {
-	files := &fileList{seen: map[string]bool{}}
-	if root != "" {
-		for _, name := range gitFiles {
-			files.add(filepath.Join(root, filepath.FromSlash(name)))
-		}
-	}
+	seen := make(map[string]bool, len(paths))
+	var files []string
 	for _, p := range paths {
-		if len(files.list) >= maxLooks {
+		if len(files) >= maxLooks {
 			break
 		}
-		abs := inRoot(root, p)
-		files.add(abs)
-		for _, dir := range foldersOn(root, abs) {
-			for _, name := range ignoreFiles {
-				files.add(filepath.Join(dir, name))
-			}
+		if abs := inRoot(root, p); !seen[abs] {
+			seen[abs] = true
+			files = append(files, abs)
 		}
 	}
-	return files.list[:min(len(files.list), maxLooks)]
-}
-
-// foldersOn are the folders from root down to abs, abs included when it
-// is a folder, or none when abs lies outside root.
-func foldersOn(root, abs string) []string {
-	rel, err := filepath.Rel(root, abs)
-	if root == "" || err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return nil
-	}
-	folders := []string{root}
-	dir := root
-	parts := strings.Split(rel, string(filepath.Separator))
-	if info, err := os.Lstat(abs); err != nil || !info.IsDir() {
-		parts = parts[:len(parts)-1]
-	}
-	for _, part := range parts {
-		if part == "." {
-			continue
-		}
-		dir = filepath.Join(dir, part)
-		folders = append(folders, dir)
-	}
-	return folders
-}
-
-// fileList is a list of files without repeats.
-type fileList struct {
-	list []string
-	seen map[string]bool
-}
-
-func (l *fileList) add(file string) {
-	if !l.seen[file] {
-		l.seen[file] = true
-		l.list = append(l.list, file)
-	}
+	return files
 }

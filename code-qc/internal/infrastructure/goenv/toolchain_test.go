@@ -2,6 +2,7 @@ package goenv
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,9 +14,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/goenv/fakego"
+	"millennium-code-qc/internal/infrastructure/starter"
 	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
 )
 
@@ -26,15 +29,20 @@ const (
 	fakeAnswers = "MILLENNIUM_TEST_FAKE_GO_ANSWERS"
 	// fakePick names what the fake prints, as it is, when asked for GOROOT
 	// and GOVERSION, the pick; fakePickFails what it prints on stderr
-	// instead, exiting 1.
+	// instead, exiting 1; fakePickHangs, when set, makes it wait without
+	// end instead.
 	fakePick      = "MILLENNIUM_TEST_FAKE_GO_PICK"
 	fakePickFails = "MILLENNIUM_TEST_FAKE_GO_PICK_FAILS"
+	fakePickHangs = "MILLENNIUM_TEST_FAKE_GO_PICK_HANGS"
 )
 
 // answer is the fake go env: args are go's arguments.
 func answer(answers string, args []string) int {
 	names := args[min(2, len(args)):]
 	if slices.Equal(names, []string{"GOROOT", "GOVERSION"}) {
+		if os.Getenv(fakePickHangs) != "" {
+			select {}
+		}
 		if failure := os.Getenv(fakePickFails); failure != "" {
 			_, _ = os.Stderr.WriteString(failure)
 			return 1
@@ -488,6 +496,22 @@ func TestAPickThatFailsOtherwiseQuotesGo(t *testing.T) {
 	t.Setenv(fakePickFails, "go: errors parsing go.mod:\n\x1b[31mgo.mod:1: unknown directive\n")
 	_, err := NewToolchains(New(root, toolpathtest.Trusted())).Pin(t.Context(), root, trustedRun(t))
 	assertHolds(t, err, "go env, asked which Go toolchain to run in", `go: errors parsing go.mod:\n\x1b[31mgo.mod:1: unknown directive`)
+}
+
+// A pick whose go env reached its deadline blocks, naming the folder, and
+// stays a timeout, whatever go printed: no answer is read from it (MR-4).
+func TestAPickThatTimesOutIsNoAnswer(t *testing.T) {
+	fakego.Install(t)
+	root := t.TempDir()
+	answering(t, trustedAnswers(root))
+	t.Setenv(fakePickHangs, "1")
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	_, err := NewToolchains(New(root, toolpathtest.Trusted())).Pin(ctx, root, trustedRun(t))
+	assertHolds(t, err, "go env, asked which Go toolchain to run in "+domain.QuoteUntrusted(root, 200)+": ", "; so no Go tool ran there")
+	if !errors.As(err, new(*starter.TimeoutError)) {
+		t.Fatalf("Pin = %v; want a timeout", err)
+	}
 }
 
 // The pick's environment loses exactly the switch variables, compared
