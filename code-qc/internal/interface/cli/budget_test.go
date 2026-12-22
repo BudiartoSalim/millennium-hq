@@ -15,15 +15,18 @@ import (
 	"testing"
 	"time"
 
+	"millennium-code-qc/internal/application/port"
 	"millennium-code-qc/internal/application/usecase"
 	"millennium-code-qc/internal/domain"
 )
 
-// testBudget is every hook's budget in these tests, and testReserve what
-// each keeps for its answer.
+// testBudget is every hook's budget in these tests, testReserve what each
+// keeps for its answer, and testCountAfter how long a Stop runs before it
+// is counted: well before the budget, as 10 s is before 540 s.
 const (
-	testBudget  = 300 * time.Millisecond
-	testReserve = 150 * time.Millisecond
+	testBudget     = 300 * time.Millisecond
+	testReserve    = 150 * time.Millisecond
+	testCountAfter = 50 * time.Millisecond
 )
 
 // stuck is a step of the engine's own work, outside any program, that
@@ -67,12 +70,18 @@ type budgetRun struct {
 // startHook runs event in the background, with deps building the
 // dependencies, attempts counting Stops, and killed what the watchdog
 // finds running.
-func startHook(t *testing.T, deps DepsFactory, attempts *memoryAttempts, event map[string]any, killed []domain.ProgramTimeout) *budgetRun {
+func startHook(t *testing.T, deps DepsFactory, attempts port.AttemptStore, event map[string]any, killed []domain.ProgramTimeout) *budgetRun {
+	t.Helper()
+	return startCountedHook(t, deps, attempts, event, killed, testCountAfter)
+}
+
+// startCountedHook is startHook with a Stop counted after countAfter.
+func startCountedHook(t *testing.T, deps DepsFactory, attempts port.AttemptStore, event map[string]any, killed []domain.ProgramTimeout, countAfter time.Duration) *budgetRun {
 	t.Helper()
 	r := &budgetRun{code: make(chan int, 1), exited: make(chan int, 1), start: time.Now()}
 	app := New("t", strings.NewReader(hookEvent(event)), &r.stdout, &r.stderr, deps).WithStopAttempts(usecase.NewStopAttempts(attempts))
 	app.budgets = map[string]time.Duration{"PreToolUse": testBudget, "Stop": testBudget, "SessionStart": testBudget}
-	app.reserve = testReserve
+	app.reserve, app.countAfter = testReserve, countAfter
 	app.WithWatchdog(func() []domain.ProgramTimeout { r.kills.Add(1); return killed }, func(code int) { r.exited <- code })
 	go func() { r.code <- app.Run(context.Background(), []string{"hook"}) }()
 	return r
@@ -324,4 +333,59 @@ func piTimeouts(t *testing.T, p string) map[string]time.Duration {
 		timeouts[string(entry[1])] = time.Duration(ms) * time.Millisecond
 	}
 	return timeouts
+}
+
+// stuckAttempts is a Stop counter whose writes never end by themselves,
+// as one on a file system that hangs: they wait for release alone.
+type stuckAttempts struct{ stuck }
+
+func (s stuckAttempts) Increment(string) (int, error) {
+	<-s.release
+	return 1, nil
+}
+
+func (s stuckAttempts) Reset(string) error {
+	<-s.release
+	return nil
+}
+
+// failingStop builds dependencies whose Stop fails at once.
+func failingStop(context.Context, string) (Deps, error) {
+	return Deps{Root: "/r", Stop: &fakeStop{report: projectFailing}}, nil
+}
+
+// SR-22f4: at the budget, a Stop that is not counted, or whose count is
+// still being written, is blocked by the watchdog with the JSON answer and
+// exit 0, within the budget, never with exit 2 alone, which Claude Code
+// would show the agent without holding it to the work; the watchdog never
+// waits for the count.
+func TestTheWatchdogNeverWaitsForAStopsCount(t *testing.T) {
+	tests := []struct {
+		name       string
+		deps       func(*testing.T) DepsFactory
+		countAfter time.Duration
+		want       string
+	}{
+		{"its count is being written", func(*testing.T) DepsFactory { return failingStop }, testCountAfter, "its count was still being written"},
+		{"it was not counted yet", func(t *testing.T) DepsFactory { return newStuck(t).deps }, time.Hour, "it was not counted before its budget ran out"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			attempts := stuckAttempts{newStuck(t)}
+			r := startCountedHook(t, tt.deps(t), attempts, map[string]any{"hook_event_name": "Stop", "cwd": "/r", "session_id": "s"}, nil, tt.countAfter)
+			code := receive(t, r.exited, testBudget+time.Second, "answer from the watchdog")
+			assertUncountedAnswer(t, code, r.stdout.String(), tt.want)
+		})
+	}
+}
+
+// assertUncountedAnswer checks a Stop blocked by the watchdog without a
+// count: one JSON block, exit 0, saying why.
+func assertUncountedAnswer(t *testing.T, code int, stdout, want string) {
+	t.Helper()
+	var out map[string]any
+	if err := json.Unmarshal([]byte(stdout), &out); err != nil || code != 0 || out["decision"] != "block" {
+		t.Fatalf("exit %d, answer %q (%v); want one JSON block and exit 0", code, stdout, err)
+	}
+	assertSaysAll(t, fmt.Sprint(out["reason"]), []string{"this Stop could not be counted", want})
 }

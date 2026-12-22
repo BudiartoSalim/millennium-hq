@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"millennium-code-qc/internal/application/usecase"
@@ -70,74 +70,28 @@ func (a *App) answerEvent(ctx context.Context, run *hookRun, in hookInput) *hook
 	return out
 }
 
-// handleEvent does what the event asks.
+// handleEvent does what the event asks, of every repository the session
+// checks (see Session).
 func (a *App) handleEvent(ctx context.Context, run *hookRun, in hookInput) error {
 	switch in.Event {
 	case "Stop", "SubagentStop":
 		return a.stopEvent(ctx, run, in)
-	}
-	return a.withHookDeps(ctx, in.Cwd, func(deps Deps) error {
-		switch in.Event {
-		case "PreToolUse":
-			return a.preToolUse(ctx, deps, in)
-		case "SessionStart", "SubagentStart":
-			return a.brief(ctx, deps, in.Event)
-		}
+	case "PreToolUse", "SessionStart", "SubagentStart":
+	default:
 		return nil
-	})
-}
-
-// maxVanishedLevels bounds the walk up from a hook event's cwd that no
-// longer exists. A removed worktree is one level; a session deep inside one
-// a few more.
-const maxVanishedLevels = 32
-
-// withHookDeps is withDepsIn for the event's cwd.
-func (a *App) withHookDeps(ctx context.Context, cwd string, use func(Deps) error) error {
-	deps, err := a.hookDeps(ctx, cwd)
-	if deps.Close != nil {
-		defer deps.Close()
+	}
+	session, err := a.session(ctx, in.Cwd)
+	if err == nil {
+		err = session.Problem
 	}
 	if err != nil {
 		return err
 	}
-	return use(deps)
-}
-
-// hookDeps builds the dependencies for the event's cwd. A cwd that no longer
-// exists, such as a worktree removed while the session was in it, is
-// evaluated in its nearest existing parent; otherwise every tool call, cd
-// included, would block. Each step is the lexical parent of an absolute,
-// clean path, so the walk reaches only directories the event names, and it
-// moves up only past a directory that does not exist: the first one that
-// does exist decides, and any other failure blocks.
-func (a *App) hookDeps(ctx context.Context, cwd string) (Deps, error) {
-	deps, err := a.deps(ctx, cwd)
-	if !errors.Is(err, ErrNoDirectory) {
-		return deps, err
+	check := a.checkSession(session, in)
+	if in.Event == "PreToolUse" {
+		return a.preToolUse(ctx, check)
 	}
-	release(deps)
-	if !filepath.IsAbs(cwd) || filepath.Clean(cwd) != cwd {
-		return Deps{}, fmt.Errorf("the hook's cwd %s does not exist, and the engine looks for an existing parent only of an absolute path in clean form "+
-			"(no . or .. parts, no trailing separator), so the hook blocks: change to a directory that exists, such as the repository root", cwd)
-	}
-	dir := cwd
-	for range maxVanishedLevels {
-		dir = filepath.Dir(dir)
-		deps, err := a.deps(ctx, dir)
-		if !errors.Is(err, ErrNoDirectory) {
-			return deps, err
-		}
-		release(deps)
-	}
-	return Deps{}, fmt.Errorf("the hook's cwd %s does not exist, nor do its %d nearest parents: change to a directory that exists", cwd, maxVanishedLevels)
-}
-
-// release frees what deps hold, if anything.
-func release(deps Deps) {
-	if deps.Close != nil {
-		deps.Close()
-	}
+	return a.brief(ctx, check, in.Event)
 }
 
 func readHookInput(r io.Reader) (hookInput, error) {
@@ -158,20 +112,13 @@ func readHookInput(r io.Reader) (hookInput, error) {
 	return in, nil
 }
 
-// preToolUse decides a tool call: the guard of the repository deps are
-// for decides it, and when the working directory lies in another
-// repository nested in that one, that repository's guard too, so a call
-// either denies is denied (SR-24).
-func (a *App) preToolUse(ctx context.Context, deps Deps, in hookInput) error {
-	decision, err := guardCall(ctx, deps, in)
-	if err == nil && !decision.Deny && deps.Nested != nil {
-		decision, err = guardNested(ctx, deps, in)
-	}
-	if err != nil {
+// preToolUse decides a tool call: the guard of every repository the
+// session checks decides it, so a call any of them denies is denied
+// (SR-24d).
+func (a *App) preToolUse(ctx context.Context, check *usecase.CheckSession) error {
+	decision, err := check.Guard(ctx)
+	if err != nil || !decision.Deny {
 		return err
-	}
-	if !decision.Deny {
-		return nil
 	}
 	return a.deny(decision.Reason)
 }
@@ -194,21 +141,6 @@ func guardCall(ctx context.Context, deps Deps, in hookInput) (domain.GuardDecisi
 	return deps.Guard.Execute(ctx, call), nil
 }
 
-// guardNested is the decision of the guard of the repository the working
-// directory lies in, nested in the one deps are for. One that cannot be
-// opened blocks, but for no repository at all.
-func guardNested(ctx context.Context, deps Deps, in hookInput) (domain.GuardDecision, error) {
-	nested, err := deps.Nested(ctx)
-	defer release(nested)
-	if errors.Is(err, ErrNoRepository) {
-		return domain.GuardDecision{}, nil
-	}
-	if err != nil {
-		return domain.GuardDecision{}, fmt.Errorf("the working directory's own repository, inside %s: %w", domain.QuoteUntrusted(deps.Root, maxRootShown), err)
-	}
-	return guardCall(ctx, nested, in)
-}
-
 func (a *App) deny(reason string) error {
 	return a.writeHookJSON(map[string]any{"hookSpecificOutput": map[string]any{
 		"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason,
@@ -220,97 +152,71 @@ func stringField(fields map[string]any, name string) string {
 	return value
 }
 
-// stopEvent decides a Stop. It is counted before anything else, so a Stop
-// that never answers still counts (SR-22f); then the gates run, and
-// dependencies that cannot be built are a problem like a gate run that
-// cannot decide: the agent is sent back, and let go with the user told once
-// usecase.MaxStopAttempts Stops in a row did not pass. A Stop whose budget
-// ran out meanwhile is left to the hook, which answers it as out of budget
-// (see overBudget): deciding it here would reset the count of one whose
-// gates passed late.
+// stopEvent decides a Stop: the gates of every repository the session
+// checks run, and dependencies that cannot be built are a problem like a
+// gate run that cannot decide: the agent is sent back, and let go with the
+// user told once usecase.MaxStopAttempts Stops in a row did not pass. The
+// Stop is counted once it has run countAfter, from the hook's start, so a
+// Stop the harness kills or that runs out of budget still counts, or when
+// it blocks; one that passes sooner writes nothing, and one with no
+// repository to check never touches the counter (SR-22f). A Stop whose
+// budget ran out meanwhile is left to the hook, which answers it as out of
+// budget (see overBudget): deciding it here would reset the count of one
+// whose gates passed late.
 func (a *App) stopEvent(ctx context.Context, run *hookRun, in hookInput) error {
 	if a.attempts == nil {
 		return errors.New("this engine was built without a place to count Stop attempts (an engine bug), so the Stop is blocked")
 	}
-	attempt, err := a.attempts.Start(in.SessionID + "/" + in.AgentID)
-	if err != nil {
-		return err
+	session, err := a.session(ctx, in.Cwd)
+	if err == nil {
+		err = session.Problem
 	}
-	run.countedAs(attempt)
-	runs := a.stopRuns(ctx, in.Cwd)
+	var check *usecase.CheckSession
+	if err == nil {
+		if check = a.checkSession(session, in); check.Empty() {
+			return nil
+		}
+	}
+	count := a.attempts.Begin(in.SessionID + "/" + in.AgentID)
+	run.counting(count)
+	timer := a.after(a.countAfter-time.Since(run.start), count.Count)
+	defer timer.Stop()
+	runs := []usecase.StopRun{{Problem: err}}
+	if err == nil {
+		runs = stopRuns(ctx, check, stopKind(in.Event))
+	}
 	run.ran(runs)
 	if budgetSpent(ctx) {
 		return nil
 	}
-	verdict, err := a.attempts.Finish(attempt, runs)
-	if err != nil {
-		return err
-	}
-	return a.answerStop(verdict)
+	return a.answerStop(count.Decide(runs))
 }
 
-// stopRuns are the runs of the gates a Stop makes in the repository of the
-// event's cwd: none outside any repository, where nothing is checked.
-func (a *App) stopRuns(ctx context.Context, cwd string) []usecase.StopRun {
-	var runs []usecase.StopRun
-	err := a.withHookDeps(ctx, cwd, func(deps Deps) error {
-		runs = repositoryRuns(ctx, deps)
-		return nil
-	})
-	switch {
-	case errors.Is(err, ErrNoRepository):
-		return nil
-	case err != nil:
-		return []usecase.StopRun{{Problem: err}}
+// stopKind is which agent's Stop event is.
+func stopKind(event string) usecase.StopKind {
+	if event == "SubagentStop" {
+		return usecase.SubagentStop
 	}
-	return runs
+	return usecase.MainStop
 }
 
-// repositoryRuns runs the gates of the repository deps are for and, when
-// the working directory lies in another repository nested in it that is
-// opted in, that one's too, each named then (SR-24).
-func repositoryRuns(ctx context.Context, deps Deps) []usecase.StopRun {
-	report, err := deps.Stop.Execute(ctx)
-	run := usecase.StopRun{Report: report, Problem: err}
-	if deps.Nested == nil {
-		return []usecase.StopRun{run}
-	}
-	nested, ok := nestedRun(ctx, deps)
-	if !ok {
-		return []usecase.StopRun{run}
-	}
-	run.Repository = repositoryName(deps.Root)
-	return []usecase.StopRun{run, nested}
-}
-
-// nestedRun is the run of the gates of the repository the working
-// directory lies in, nested in the one deps are for, and whether it is one
-// to report: not when that repository is not opted in.
-func nestedRun(ctx context.Context, deps Deps) (usecase.StopRun, bool) {
-	nested, err := deps.Nested(ctx)
-	defer release(nested)
-	switch {
-	case errors.Is(err, ErrNoRepository):
-		return usecase.StopRun{}, false
-	case err != nil:
-		return usecase.StopRun{Repository: "the working directory's own repository, inside " + repositoryName(deps.Root), Problem: err}, true
-	}
-	report, err := nested.Stop.Execute(ctx)
-	run := usecase.StopRun{Repository: repositoryName(nested.Root), Report: report, Problem: err}
-	return run, err != nil || report.Enabled
-}
-
-// maxRootShown bounds a repository's root in a message.
-const maxRootShown = 200
-
-// repositoryName names the repository at root in a Stop's answer.
-func repositoryName(root string) string {
-	return "the repository at " + domain.QuoteUntrusted(root, maxRootShown)
+// stopRuns are the Stop's runs of the gates. A panic on the way is an
+// engine bug, answered as a run that could not decide, so the Stop is
+// counted and blocked, and escalates as any other (SR-22f5).
+func stopRuns(ctx context.Context, check *usecase.CheckSession, kind usecase.StopKind) (runs []usecase.StopRun) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			runs = []usecase.StopRun{{Problem: fmt.Errorf("the engine failed while it checked this Stop (an engine bug; please report it): %v", recovered)}}
+		}
+	}()
+	return check.Stop(ctx, kind)
 }
 
 // answerStop tells the harness the verdict: nothing for a pass.
 func (a *App) answerStop(verdict usecase.StopVerdict) error {
 	switch {
+	case verdict.Uncounted != nil:
+		return a.writeHookJSON(map[string]any{"decision": "block", "reason": uncountedMessage(verdict)})
 	case verdict.Block:
 		return a.writeHookJSON(map[string]any{"decision": "block", "reason": stopMessage(verdict, "fix them before stopping")})
 	case verdict.Escalate:
@@ -320,11 +226,26 @@ func (a *App) answerStop(verdict usecase.StopVerdict) error {
 	return nil
 }
 
+// uncountedMessage is the answer of a Stop blocked without being counted,
+// which cannot escalate: its runs, and why it could not be counted.
+func uncountedMessage(v usecase.StopVerdict) string {
+	return fmt.Sprintf("%smillennium-code-qc: this Stop could not be counted, so it is blocked and cannot be let go after %d attempts: %v. "+
+		"The Stop counter lives in the engine's state folder (MILLENNIUM_STATE_DIR, else the plugin's data directory): make that folder writable by you, and remove a counter file there that is not a regular file; only the user can do this.",
+		runsText(v.Runs), usecase.MaxStopAttempts, v.Uncounted)
+}
+
 // stopMessage is each run's report, or the problem that kept it from
-// running, headed by the repository's name when there are more than one.
+// running, and the attempt.
 func stopMessage(v usecase.StopVerdict, ending string) string {
+	return fmt.Sprintf("%smillennium-code-qc gates (attempt %d): %s.", runsText(v.Runs), v.Attempt, ending)
+}
+
+// runsText is each run's report, or the problem that kept it from
+// running, headed by the repository's name where it has one, and followed
+// by its note.
+func runsText(runs []usecase.StopRun) string {
 	var body bytes.Buffer
-	for _, run := range v.Runs {
+	for _, run := range runs {
 		if run.Repository != "" {
 			fmt.Fprintf(&body, "millennium-code-qc: in %s:\n", run.Repository)
 		}
@@ -333,8 +254,11 @@ func stopMessage(v usecase.StopVerdict, ending string) string {
 		} else {
 			writeText(&body, run.Report, "changed files")
 		}
+		if run.Note != "" {
+			fmt.Fprintln(&body, run.Note)
+		}
 	}
-	return fmt.Sprintf("%smillennium-code-qc gates (attempt %d): %s.", body.String(), v.Attempt, ending)
+	return body.String()
 }
 
 // sessionContext tells every session in an opted-in repository how the work
@@ -396,14 +320,13 @@ func briefing(engine string, cfg domain.Config) string {
 
 // brief tells a new session or subagent in an opted-in repository how its
 // work is checked, with the guides of the repository's conventions.
-func (a *App) brief(ctx context.Context, deps Deps, event string) error {
-	cfg, enabled, err := deps.Config.Execute(ctx)
+func (a *App) brief(ctx context.Context, check *usecase.CheckSession, event string) error {
+	cfg, enabled, err := check.Briefing(ctx)
 	if err != nil || !enabled {
-		// A broken config is reported by the gates on the first stop.
-		return nil
+		return err
 	}
 	return a.writeHookJSON(map[string]any{"hookSpecificOutput": map[string]any{
-		"hookEventName": event, "additionalContext": briefing(deps.EngineCommand, cfg),
+		"hookEventName": event, "additionalContext": briefing(a.engineCommand, cfg),
 	}})
 }
 

@@ -123,6 +123,27 @@ decisions and evidence are in
   was a hook error (exit 2); it now sends the agent back with the reason,
   like a gate run that cannot decide, and after 3 such Stops in a row the
   turn ends with a warning to you. See docs/hooks.md.
+- **Every Stop checks the session's project, wherever the agent works.**
+  With `CLAUDE_PROJECT_DIR` set, Stop and SubagentStop run the gates of the
+  project's repository, and of every opted-in repository around it, and
+  the guard protects their rules, whether the agent works inside the
+  project, in a repository made inside it, in a submodule, in a worktree,
+  or in a folder outside every repository; the working directory's own
+  repository is checked as well when it is another opted-in one. So
+  failing work in the project, your own uncommitted edits included, now
+  blocks agents working elsewhere in the session, up to 3 times each; the
+  reason names the session's project and your way out (commit or stash
+  the project's changes, or start the session in the task's folder). Only
+  a subagent's Stop in a linked worktree of the project whose git record
+  points back, opted in by its committed config, checks the worktree in
+  the project's place. Before, a working directory outside the project, a
+  fake submodule or another letter case could leave the project
+  unchecked and its rules writable. See docs/hooks.md.
+- **A `CLAUDE_PROJECT_DIR` the engine cannot use blocks every hook**: a
+  relative path, one with a `..` part, or one that names no folder. So
+  does a folder from it up to the nearest `.git` that holds
+  `.millennium/config.json` but no `.git`, as when the project's `.git` was
+  renamed. See docs/checks.md.
 
 ### Engine
 
@@ -174,7 +195,8 @@ decisions and evidence are in
   stopped, is an error too, whatever it printed or its status says: a
   `mypy` killed while it ran no longer passes. No program gets the
   engine's stdin, stdout or stderr. On Windows only the program itself is
-  stopped. git runs the same way: a git call that does not finish blocks
+  stopped. On Linux and macOS a process that leaves the program's process
+  group (`setsid`) is not stopped with it. git runs the same way: a git call that does not finish blocks
   the run, naming a named pipe among git's own files (a linked worktree's
   included), and what a stopped git printed, `not a git repository`
   included, is never read as an answer. A tool that loads whole packages
@@ -192,17 +214,30 @@ decisions and evidence are in
   harness gave up first. See docs/hooks.md.
 - **A refused folder is shown quoted**, cut to 200 characters, in every
   message that names one.
-- **A repository nested in the project no longer moves Stop or turns the
-  guard off.** With `CLAUDE_PROJECT_DIR` set, a session working in a
-  repository of its own inside the project (`git init nested`) is checked
-  against the project's repository: Stop runs the project's gates and the
-  guard guards the project. When the nested repository is opted in, its
-  own gates run as well and its rules are protected too. The project's
-  worktrees and submodules are checked as their own repositories, as
-  before. See docs/hooks.md.
-- **Stops that never answer still escalate.** A Stop is counted when it
-  starts, so a Stop killed by the harness, cut off by its time budget or
-  crashed counts toward the 3, and the next one escalates.
+- **Stops that never answer still escalate, and a quick pass writes
+  nothing.** A Stop is counted once it has run 10 seconds, or when it
+  blocks, so a Stop killed by the harness, cut off by its time budget or
+  crashed after 10 seconds counts toward the 3, and the next one
+  escalates; one that passes within 10 seconds writes nothing to disk. A
+  Stop with no repository to check never touches the counter, and a
+  counter that cannot be written blocks only a Stop that checked an
+  opted-in repository, saying so. A counter file that is a named pipe or
+  a link is refused at once. See docs/hooks.md.
+- **A closed terminal (`SIGHUP`) ends the engine as `SIGTERM` does**: the
+  hook answers and every program it started is stopped.
+- **A `git version` that did not finish is no longer taken for an older
+  git**: it blocks naming that call and its deadline. When git fails with
+  `GIT_DIR` or `GIT_WORK_TREE` set in an opted-in repository, the message
+  names the variable and how to start without it. A git call that does not
+  finish names a named pipe left as a `.gitignore` or `.gitattributes` in
+  any folder it reads. See docs/checks.md.
+- **Commands act on their own folder's repository only**: `gate`,
+  `audit`, `scope`, `config explain`, `config apply` and `discover` never
+  act on the session's project instead.
+- **tsc build-info folders a killed run left are removed.** The next type
+  check removes `run-*` folders more than 15 minutes old from the engine's
+  private place; a pile of them it cannot remove blocks the type check
+  with the folder to clean. See docs/checks.md.
 - **`go.mod`, the Go files beside changed code and the convention-pack
   folders are read strictly**: a named pipe or a device there is refused
   at once, a `go.mod` or a pack folder that is a link is refused, and a Go

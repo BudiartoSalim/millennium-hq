@@ -86,3 +86,18 @@ func assertUntrusted(t *testing.T, s *Store, want string) {
 		}
 	}
 }
+
+// SR-22f2, U-12: a Reset with no count to forget writes nothing and
+// creates no folder, chosen or the shared fallback, so a Stop that passes
+// leaves the disk as it was.
+func TestResetCreatesNoFolder(t *testing.T) {
+	for _, place := range []domain.StateFolderPlace{domain.StateFolderChosen, domain.StateFolderSharedTemp} {
+		dir := filepath.Join(t.TempDir(), "a", "state")
+		if err := New(dir, place).Reset("k"); err != nil {
+			t.Fatalf("place %v: Reset = %v, want nothing to forget", place, err)
+		}
+		if _, err := os.Lstat(filepath.Dir(dir)); !os.IsNotExist(err) {
+			t.Fatalf("place %v: Reset created a folder: %v", place, err)
+		}
+	}
+}

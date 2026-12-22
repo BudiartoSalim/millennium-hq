@@ -41,6 +41,16 @@ func assertInNoRepository(t *testing.T, dir string) {
 	}
 }
 
+// sessionFolders are the folders agents can write in a session in dir, as
+// a command finds them.
+func sessionFolders(files *osFiles, dir string) (*agentFolders, error) {
+	s, err := newSession(files, dir, forCommand)
+	if err != nil {
+		return nil, err
+	}
+	return s.folders, nil
+}
+
 // sessionPaths are the folders agents can write around dir, each once.
 func sessionPaths(t *testing.T, dir string) []string {
 	t.Helper()

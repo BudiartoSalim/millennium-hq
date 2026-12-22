@@ -68,8 +68,8 @@ func TestEveryParsedGitOutputIsBounded(t *testing.T) {
 }
 
 // Open's own calls, the version and where the repository is, are bounded
-// too, as is the look for the base commit. A git whose version is refused
-// cannot check an opted-in repository.
+// too, as is the look for the base commit. A git whose version output is
+// refused gave no answer, so Open fails.
 func TestOpenIsBounded(t *testing.T) {
 	dir := newRepo(t)
 	gitT(t, dir, "commit", "-q", "--allow-empty", "-m", "one")
@@ -78,7 +78,11 @@ func TestOpenIsBounded(t *testing.T) {
 	lower(t, &maxLineOutput, 2)
 	_, err := repo.Changes(t.Context(), "")
 	assertRefusedOutput(t, err, "rev-parse --verify --quiet HEAD^{commit}", 2)
-	assertRefusedOutput(t, gitSupport(t.Context(), in), "version", 2)
+	unsupported, err := gitSupport(t.Context(), in)
+	if unsupported != nil {
+		t.Fatalf("a refused version output read as an older git: %v", unsupported)
+	}
+	assertRefusedOutput(t, err, "version", 2)
 	if _, err := Open(t.Context(), dir); err == nil {
 		t.Fatal("Open succeeded with every rev-parse refused")
 	}

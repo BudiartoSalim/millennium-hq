@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"millennium-code-qc/internal/application/port"
@@ -45,20 +46,27 @@ func TestGuardToolCall(t *testing.T) {
 			if got.Deny != tt.deny {
 				t.Fatalf("decision %+v, want deny %v", got, tt.deny)
 			}
-			if _, moved := tt.repo.(unsupportedRepo); moved && got.Deny && !strings.Contains(got.Reason, "until a human fixes where git takes this repository from: this repository is opted in, but cannot be checked here: git takes it from core.worktree") {
+			if _, moved := tt.repo.(unsupportedRepo); moved && got.Deny && !strings.Contains(got.Reason, "until a human fixes where git takes this repository from (only the user can fix it; agents must not try): this repository is opted in, but cannot be checked here: git takes it from core.worktree") {
 				t.Fatalf("reason %q, want it to say where git takes the repository from", got.Reason)
 			}
 		})
 	}
 }
 
+// memoryAttempts is an attempt store in memory, which fails as told. Its
+// lock lets a Stop's timer and its decision run at once, as they do.
 type memoryAttempts struct {
-	counts   map[string]int
-	err      error
-	resetErr error
+	mu         sync.Mutex
+	counts     map[string]int
+	err        error
+	resetErr   error
+	increments int
 }
 
 func (m *memoryAttempts) Increment(key string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.increments++
 	if m.err != nil {
 		return 0, m.err
 	}
@@ -67,24 +75,19 @@ func (m *memoryAttempts) Increment(key string) (int, error) {
 }
 
 func (m *memoryAttempts) Reset(key string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	delete(m.counts, key)
 	return m.resetErr
 }
 
-// stop runs one Stop as the hook does: counted as it starts, then decided
-// from the fast tier.
+// stop runs one Stop as the hook does: begun, then decided from the fast
+// tier.
 func stop(t *testing.T, check *StopCheck, attempts *StopAttempts, key string) StopVerdict {
 	t.Helper()
-	attempt, err := attempts.Start(key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	count := attempts.Begin(key)
 	report, problem := check.Execute(t.Context())
-	v, err := attempts.Finish(attempt, []StopRun{{Report: report, Problem: problem}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return v
+	return count.Decide([]StopRun{{Report: report, Problem: problem}})
 }
 
 func TestStopCheckBlocksThenEscalates(t *testing.T) {
@@ -96,8 +99,8 @@ func TestStopCheckBlocksThenEscalates(t *testing.T) {
 	for range MaxStopAttempts + 1 {
 		v := stop(t, check, attempts, "session/agent")
 		verdicts = append(verdicts, map[bool]string{true: "block", false: "escalate"}[v.Block])
-		if v.Escalate == v.Block {
-			t.Fatalf("a verdict either blocks or escalates: %+v", v)
+		if v.Escalate == v.Block || v.Uncounted != nil {
+			t.Fatalf("a verdict either blocks or escalates, counted: %+v", v)
 		}
 	}
 	if want := []string{"block", "block", "block", "escalate"}; !slices.Equal(verdicts, want) {
@@ -112,30 +115,35 @@ func TestStopCheckBlocksThenEscalates(t *testing.T) {
 	}
 }
 
-// SR-22f: a Stop is counted as it starts, so Stops that never answer (the
-// hook's budget, a harness kill, a crash: no Finish) still count, and the
-// next one that answers escalates once MaxStopAttempts did not pass.
+// SR-22f, U-29: a Stop counted by its timer counts even when it never
+// answers (the hook's budget, a harness kill, a crash: no Decide), so the
+// next one that answers escalates once MaxStopAttempts did not pass; a
+// Stop already counted is not counted again when it blocks.
 func TestStopAttemptsCountStopsThatNeverAnswer(t *testing.T) {
 	store := &memoryAttempts{counts: map[string]int{}}
 	attempts := NewStopAttempts(store)
 	for range MaxStopAttempts {
-		if _, err := attempts.Start("s/a"); err != nil {
-			t.Fatal(err)
-		}
+		attempts.Begin("s/a").Count()
 	}
-	attempt, err := attempts.Start("s/a")
-	if err != nil {
-		t.Fatal(err)
+	count := attempts.Begin("s/a")
+	count.Count()
+	count.Count()
+	v := count.Decide([]StopRun{{Problem: errors.New("git timed out")}})
+	if v.Block || !v.Escalate || v.Attempt != MaxStopAttempts+1 || len(v.Runs) != 1 || v.Runs[0].Problem.Error() != "git timed out" {
+		t.Fatalf("after %d Stops that never answered: %+v; want it escalated", MaxStopAttempts, v)
 	}
-	v, err := attempts.Finish(attempt, []StopRun{{Problem: errors.New("git timed out")}})
-	if err != nil || v.Block || !v.Escalate || v.Attempt != MaxStopAttempts+1 || len(v.Runs) != 1 || v.Runs[0].Problem.Error() != "git timed out" {
-		t.Fatalf("after %d Stops that never answered: %+v, %v; want it escalated", MaxStopAttempts, v, err)
+	if store.increments != MaxStopAttempts+1 {
+		t.Fatalf("%d counts written, want each Stop counted once", store.increments)
 	}
-	if _, err := attempts.Start("s/other"); err != nil || store.counts["s/other"] != 1 {
-		t.Fatalf("another agent's count is its own: %v, %v", store.counts, err)
+	attempts.Begin("s/other").Count()
+	if store.counts["s/other"] != 1 {
+		t.Fatalf("another agent's count is its own: %v", store.counts)
 	}
 }
 
+// SR-22f6: a Stop that cannot be counted, or whose earlier count cannot be
+// removed, is blocked uncounted with why when a repository it checked is
+// opted in, or could not be checked; with none, it passes.
 func TestStopCheckProblems(t *testing.T) {
 	repo := &fakeRepo{tracked: true}
 	broken := NewRunGates(NewLoadConfig(fakeSource{err: port.ErrConfigNotFound}, repo), repo, []port.Gate{&fakeGate{name: "g"}})
@@ -143,13 +151,25 @@ func TestStopCheckProblems(t *testing.T) {
 	if !v.Block || len(v.Runs) != 1 || !strings.Contains(fmt.Sprint(v.Runs[0].Problem), "tracked at HEAD") {
 		t.Fatalf("a gate run that cannot decide blocks with the problem: %+v", v)
 	}
-	failingStore := &memoryAttempts{err: errors.New("disk full")}
-	if _, err := NewStopAttempts(failingStore).Start("k"); err == nil || !strings.Contains(err.Error(), "disk full") {
-		t.Fatalf("an attempt store failure must be an error: %v", err)
+	opted := []StopRun{{Report: domain.Report{Enabled: true, Results: []domain.GateResult{{Gate: "g"}}}}}
+	tests := []struct {
+		name  string
+		store *memoryAttempts
+		runs  []StopRun
+		want  string
+	}{
+		{"a failing Stop not counted", &memoryAttempts{err: errors.New("disk full")}, []StopRun{{Problem: errors.New("broken")}}, "disk full"},
+		{"a passing Stop not reset", &memoryAttempts{counts: map[string]int{}, resetErr: errors.New("read-only")}, opted, "read-only"},
+		{"a passing Stop counted by its timer", &memoryAttempts{err: errors.New("disk full")}, opted, "disk full"},
+		{"not opted in", &memoryAttempts{err: errors.New("disk full"), resetErr: errors.New("read-only")}, []StopRun{{Report: domain.Report{}}}, ""},
 	}
-	failingStore.resetErr = errors.New("read-only")
-	if _, err := NewStopAttempts(failingStore).Finish(StopAttempt{key: "k", number: 1}, nil); err == nil || !strings.Contains(err.Error(), "read-only") {
-		t.Fatalf("a reset that fails must be an error: %v", err)
+	for _, tt := range tests {
+		count := NewStopAttempts(tt.store).Begin("k")
+		count.Count()
+		v := count.Decide(tt.runs)
+		if tt.want == "" && (v.Block || v.Uncounted != nil) || tt.want != "" && (!v.Block || v.Escalate || !strings.Contains(fmt.Sprint(v.Uncounted), tt.want)) {
+			t.Errorf("%s: %+v; want blocked uncounted for %q", tt.name, v, tt.want)
+		}
 	}
 }
 
@@ -173,14 +193,12 @@ func TestStopAttemptsDecideEveryRun(t *testing.T) {
 	}
 	for _, tt := range tests {
 		store := &memoryAttempts{counts: map[string]int{}}
-		attempts := NewStopAttempts(store)
-		attempt, err := attempts.Start("k")
-		if err != nil {
-			t.Fatal(err)
+		v := NewStopAttempts(store).Begin("k").Decide(tt.runs)
+		if v.Block == tt.pass || len(v.Runs) != len(tt.runs) || (store.counts["k"] == 0) != tt.pass {
+			t.Errorf("%s: %+v, count %d; want passed %v", tt.name, v, store.counts["k"], tt.pass)
 		}
-		v, err := attempts.Finish(attempt, tt.runs)
-		if err != nil || v.Block == tt.pass || len(v.Runs) != len(tt.runs) || (store.counts["k"] == 0) != tt.pass {
-			t.Errorf("%s: %+v, %v, count %d; want passed %v", tt.name, v, err, store.counts["k"], tt.pass)
+		if tt.pass && store.increments != 0 {
+			t.Errorf("%s: a pass wrote %d counts, want none", tt.name, store.increments)
 		}
 	}
 }

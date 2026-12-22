@@ -137,11 +137,11 @@ interrupted. What such a program printed, and its exit status, are never
 read as an answer: a `mypy` or `shellcheck` killed while it ran blocks,
 though its status could look like "findings" or "none". The message names
 the program, its arguments, the deadline, and any named pipe, device or
-socket found among the folder it ran in and the files it was given, the
-`.gitignore` and `.gitattributes` files on their way, and git's own files
-(`.git/HEAD`, `.git/config`, `.git/commondir`, `.git/index`,
-`.git/packed-refs`, `.git/info/exclude`): a program that reads such a
-file waits on it without end. A tool that loads whole packages or a whole
+socket found among the folder it ran in, its arguments and the other files
+it reads: a program that reads such a file waits on it without end. Only
+the files that program reads are looked at: git's own files and the
+`.gitignore` and `.gitattributes` files only for git (below), not for
+`bash -n`, `shellcheck` or `gofmt`. A tool that loads whole packages or a whole
 project (`go vet`, `go test`, `tsc`, `mypy`, `npm`) also reads files no
 one gave it, so for it the engine looks through the folder it ran in and
 the folders below it, but those the tools skip (names that start with `.`
@@ -161,7 +161,11 @@ program waits on (run it yourself with the arguments the message shows).
 The files are looked at without being opened, so the look itself never
 waits. On Windows only the program itself is stopped, not the processes it
 started, and the engine waits at most 2 more seconds for its output (see
-[Deadlines](hooks.md#deadlines)). The analyzer helpers serve a whole run;
+[Deadlines](hooks.md#deadlines)). On Linux and macOS, too, a process that
+leaves the program's process group, as one that calls `setsid` does, is
+not stopped with it and may go on running after the check has blocked;
+the engine stops process groups and does not follow each process. This is
+a known limit. The analyzer helpers serve a whole run;
 each file they analyze has its own limit of 60 seconds, or less when the
 run has less time left.
 
@@ -173,8 +177,12 @@ message says which step needed git, then names git, its arguments, the
 deadline and any named pipe, device or socket among git's own files, in
 the git directory and in the common directory where a linked worktree
 keeps them apart (`HEAD`, `config`, `commondir`, `index`, `packed-refs`,
-`info/exclude`), the `.gitignore` and `.gitattributes` files on the way
-to the folder it ran in, and the paths it was asked about:
+`info/exclude`), the `.gitignore` and `.gitattributes` files in each
+folder on the way to the folder it ran in and to each path it was asked
+about, and those paths; for a call that reads the whole working tree
+(listing untracked files, a diff of every tracked file), the engine also
+looks through the tree as it does for a tool that loads whole packages,
+so a named pipe left as a `.gitignore` in any folder is named:
 
 ```
 millennium-code-qc: BLOCKED: find repository root: git rev-parse --absolute-git-dir --path-format=absolute --git-common-dir --show-toplevel: "git" did not finish within 10m0s, so the engine stopped it and what it checks was not checked; it ran as "git" "-c" "core.fsmonitor=false" "-c" "safe.bareRepository=explicit" "-c" "alias.remote-%.command=" "-C" "/work/app" "rev-parse" "--absolute-git-dir" "--path-format=absolute" "--git-common-dir" "--show-toplevel"; "/work/app/.git/HEAD" is a named pipe: a program that reads such a file waits on it without end, so replace each with a regular file or remove it
@@ -182,7 +190,9 @@ millennium-code-qc: BLOCKED: find repository root: git rev-parse --absolute-git-
 
 What git printed before it was stopped is never read: a git stopped
 while it said `not a git repository` does not make the folder one
-outside any repository, which would pass.
+outside any repository, which would pass. Nor is a `git version` that
+was stopped taken for an older git: the message names that call and the
+deadline it had.
 
 What this does not cover:
 
@@ -211,7 +221,8 @@ What this does not cover:
   itself, or a Windows `subst` drive used at its root, is not protected.
 - **Outside any repository.** Where no folder at or above the working
   directory has a `.git` entry and no git can be trusted, a hook passes, as
-  it does in any folder outside a repository; with `GIT_DIR` or
+  it does in any folder outside a repository (the session's project is
+  still checked, see [Hooks](hooks.md#which-repositories-the-hooks-check)); with `GIT_DIR` or
   `GIT_WORK_TREE` set it blocks instead, since git would find the
   repository they name.
 
@@ -495,8 +506,12 @@ only, in the private place of the copy (see
 removed when `tsc` is done. `tsc` runs with a build-info file at all
 because a project that sets `composite` refuses to run without one, and
 turning `composite` off would change what `tsc` reports. A run that is
-stopped before it ends (a hook timeout) can leave its folder behind;
-nothing reads it, and deleting it is safe. Options on the command line win
+stopped before it ends (a hook's budget, a killed engine) can leave its
+folder behind; nothing reads it, and the next run of `tsc` removes every
+`run-*` folder more than 15 minutes old. One it cannot remove is tried
+again by later runs; if such folders pile up past 256 entries, the type
+check blocks with `tool-failed`, naming the folder: remove its `run-*`
+folders that are more than 15 minutes old. Options on the command line win
 over `tsconfig.json`, so
 `tsc` writes no file at a place `tsconfig.json` names (its
 `tsBuildInfoFile` or `generateTrace`), and reads no build-info file
@@ -1019,7 +1034,7 @@ What blocks, and what to do:
 |---|---|---|
 | `git, which the engine needs to find the repository, cannot be run` | No `git` on `PATH`, or only one in a folder agents can write, such as the repository's `.venv/bin` (see [The programs the engine runs](#the-programs-the-engine-runs)). Every hook blocks, in any repository with a `.git` entry at or above the working directory. | Install git outside the repository, in a folder on `PATH`. |
 | `this repository is opted in, but cannot be checked here: git X is too old` | Git older than 2.31 cannot take the config that switches filters off. Only an opted-in repository is refused. | Update git (see [Install](install.md#what-every-setup-needs)). |
-| `cannot read git's version`, `ask git for its version` | `git version` printed something the engine does not recognise, or failed. Only an opted-in repository is refused. | Check which `git` is first on `PATH`. |
+| `cannot read git's version`, `ask git for its version` | `git version` printed something the engine does not recognise, or failed. Only an opted-in repository is refused; a `git version` that did not finish, or that a signal ended, blocks every repository, as any git call that does not finish does (see [Programs that do not finish](#programs-that-do-not-finish)). | Check which `git` is first on `PATH`. |
 | `git's config sets "filter.x", which names no filter driver` | A filter setting without a driver name (`[filter] clean = ...`) cannot be told apart from a config the engine misread. Git ignores it. | Remove it from the config. |
 | `git's config defines N filter drivers, more than the 100 the engine neutralises` | Each driver adds four settings to the environment of each diff. | Remove the drivers the repository does not use. |
 | `git's config sets "filter.x"..., whose filter driver's name is N bytes long, more than the 1024` | A driver's name goes into four environment variables, and systems limit their size. | Remove the driver, or give it a shorter name. |
@@ -1028,8 +1043,11 @@ What blocks, and what to do:
 | `GIT_CONFIG_COUNT is "x", which is not a count` | The environment holds a `GIT_CONFIG_COUNT` the engine cannot number its own settings after. | Fix or unset it. |
 | `cannot use bare repository` | The directory is a bare repository, or inside one. | Run the engine in a working tree. |
 | `this repository is opted in, but cannot be checked here: git does not take this repository from where the engine found it ... git takes the working tree from "X", not "Y"` | `core.worktree`, in the repository's config or, with `extensions.worktreeConfig`, in `config.worktree`, points git at another folder, so git would check another tree than the one being changed, such as a clean copy. The engine always checks the folder whose `.git` it found itself, and never runs git in the folder `core.worktree` names. Only an opted-in repository is refused, judged from the config committed at `HEAD` or the local config, never the working tree. | `git config --unset core.worktree`, and `git config --worktree --unset core.worktree`. While `core.worktree` names a folder that is missing, git refuses every command, `git config` included: then delete the `worktree` line of the file the message names by hand. |
-| `GIT_DIR=... set in the environment the engine was started with` (or `GIT_WORK_TREE`) | Git takes the repository from the environment, not from the folder's `.git`, whatever it names. Only an opted-in repository is refused. | Start Claude Code or pi from a shell where neither is set: `env -u GIT_DIR -u GIT_WORK_TREE claude`, not from a git hook or a tool that sets them. |
+| `GIT_DIR=... set in the environment the engine was started with` (or `GIT_WORK_TREE`) | Git takes the repository from the environment, not from the folder's `.git`, whatever it names. Only an opted-in repository is refused. When git fails with them set (`GIT_DIR` naming a bare repository: "must be run in a work tree"), an opted-in repository gets this message too, followed by what git said. | Start Claude Code or pi from a shell where neither is set: `env -u GIT_DIR -u GIT_WORK_TREE claude`, not from a git hook or a tool that sets them. |
 | `git says "X" is in no repository, but the engine found the .git of "Y", whose working tree holds .millennium/config.json` | `GIT_DIR`, `GIT_CEILING_DIRECTORIES` or a mount boundary hides an opted-in repository from git, so the hooks would pass it unchecked. Without the config file there, git's answer stands: outside any repository. | Unset them (`env -u GIT_DIR -u GIT_CEILING_DIRECTORIES claude`), or set `GIT_DISCOVERY_ACROSS_FILESYSTEM=1` across a mount. |
+| `CLAUDE_PROJECT_DIR is "X", which is not an absolute path` (or `has a .. part`, `is not a directory but ...`, `cannot be looked at`) | Every hook checks the session's project, the repository `CLAUDE_PROJECT_DIR` lies in (see [Which repositories the hooks check](hooks.md#which-repositories-the-hooks-check)), and a value that names no folder leaves the project unknown. Every hook blocks; a Stop blocked so counts toward the 3 like any other. | Start the session again from the project's folder without setting the variable yourself, or leave it empty: Claude Code sets it. |
+| ``the project's `.git` is missing or moved: "X" holds .millennium/config.json but no `.git` `` | A folder from `CLAUDE_PROJECT_DIR` up to the nearest `.git` above it, or up to the root, holds the config but no `.git`, as when the project's `.git` was renamed: the project is opted in but cannot be checked, and the hooks would otherwise check another repository or none. Every hook blocks. | Only you can fix it: put the `.git` back. Agents must not touch it. |
+| `this Stop could not be counted, so it is blocked and cannot be let go after 3 attempts: ...` | The Stop counter (see [Hooks](hooks.md#what-each-hook-does)) could not be read or written: the state folder cannot be written, a counter file is not a regular file, or the hook's budget ran out while the count was being written. Only a Stop that checked an opted-in repository, or one that could not be checked, is blocked; such a Stop is not counted, so it does not escalate. | Make the state folder (`MILLENNIUM_STATE_DIR`, else the plugin's data directory) writable by you, and remove a counter file there that is not a regular file; the message names the folder. Only you can do this. |
 | `git does not take this repository from where the engine found it: git's git directory "X" and common directory "Y" are not ...` | `GIT_COMMON_DIR` in the environment, or a `.git` file or `commondir` changed while the engine read it. Only an opted-in repository is refused. | Unset `GIT_COMMON_DIR`; otherwise run the hook again. |
 | `git reported "a\\b", whose name holds a backslash` | A changed, untracked or listed file's name holds a backslash. A backslash separates paths on Windows, where the same name leads elsewhere, so the engine accepts none in a name. | Rename the file. |
 | `git reported a path outside the repository` | Git listed a path the engine cannot place inside the repository (absolute, or with an empty, `.` or `..` part), so it blocks rather than guess where the file is. | Check for a symbolic link on the way to the file, or a path git was given from outside the repository. |

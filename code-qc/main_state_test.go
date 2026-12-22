@@ -27,9 +27,9 @@ func withoutUserCacheDir(t *testing.T) string {
 }
 
 // With no chosen state folder, a fallback folder in the temporary
-// directory that another process made writable to all stops the stop
-// hook with a message naming the folder and MILLENNIUM_STATE_DIR (on
-// Windows the fallback always does).
+// directory that another process made writable to all blocks the Stop of
+// an opted-in repository, uncounted, with a message naming the folder and
+// MILLENNIUM_STATE_DIR (on Windows the fallback always does; SR-22f6).
 func TestStopRefusesAnUntrustedFallbackStateFolder(t *testing.T) {
 	root, _, _ := optedInRepo(t)
 	t.Setenv("MILLENNIUM_STATE_DIR", "")
@@ -42,7 +42,8 @@ func TestStopRefusesAnUntrustedFallbackStateFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out := runHook(t, map[string]any{"hook_event_name": "Stop", "cwd": root, "session_id": "s"})
-	if code != 2 || !strings.Contains(out, "MILLENNIUM_STATE_DIR") || !strings.Contains(out, strconv.Quote(folder)) {
+	if code != 0 || !strings.Contains(out, `"decision":"block"`) || !strings.Contains(out, "could not be counted") ||
+		!strings.Contains(out, "MILLENNIUM_STATE_DIR") || !strings.Contains(out, strings.Trim(strconv.Quote(strconv.Quote(folder)), `"`)) {
 		t.Fatalf("exit %d, output %q; want a refusal naming %s and MILLENNIUM_STATE_DIR", code, out, folder)
 	}
 }

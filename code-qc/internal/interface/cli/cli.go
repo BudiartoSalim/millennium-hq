@@ -99,11 +99,10 @@ type StopChecker interface {
 	Execute(ctx context.Context) (domain.Report, error)
 }
 
-// StopCounter counts an agent's Stops in a row and decides each from the
-// gates' report; usecase.StopAttempts implements it.
+// StopCounter counts an agent's Stops in a row; usecase.StopAttempts
+// implements it.
 type StopCounter interface {
-	Start(key string) (usecase.StopAttempt, error)
-	Finish(attempt usecase.StopAttempt, runs []usecase.StopRun) (usecase.StopVerdict, error)
+	Begin(key string) *usecase.StopCount
 }
 
 // ScopeChecker checks a branch against its work package; usecase.CheckScope
@@ -189,15 +188,10 @@ type Deps struct {
 	// Close releases what the dependencies hold, such as analyzer
 	// processes; nil when there is nothing to release.
 	Close func()
-	// Nested builds the dependencies of the repository the directory lies
-	// in when that is another repository than Root's, one nested inside
-	// the project's working tree (SR-24), whose gates and guard act as
-	// well; nil otherwise. What it returns is released by its caller.
-	Nested func(ctx context.Context) (Deps, error)
-	// EngineCommand is how an agent's shell runs the engine: the plugin's
-	// launcher, which is not on PATH, or plain "millennium-code-qc" outside the
-	// plugin.
-	EngineCommand string
+	// CommittedConfig reports whether the repository is opted in by a
+	// config committed at its HEAD that its working tree holds
+	// (usecase.LoadConfig.Committed); nil tells no.
+	CommittedConfig func(ctx context.Context) (bool, error)
 }
 
 // DepsFactory builds Deps on demand for the repository containing dir ("" is
@@ -244,9 +238,19 @@ type App struct {
 	// terminal reports whether stdin is an interactive terminal, where
 	// `config apply` may ask for confirmation.
 	terminal func() bool
-	// attempts counts Stops; it needs no repository, so a Stop is counted
-	// before the dependencies are built (see stopEvent).
+	// sessions finds what a hook checks (see WithSessions).
+	sessions SessionFactory
+	// attempts counts Stops; it needs no repository (see stopEvent).
 	attempts StopCounter
+	// countAfter is how long a Stop runs, from the hook's start, before
+	// it is counted, and after starts the timer that counts it then
+	// (time.AfterFunc, but in tests).
+	countAfter time.Duration
+	after      func(d time.Duration, f func()) stopper
+	// engineCommand is how an agent's shell runs the engine: the plugin's
+	// launcher, which is not on PATH, or plain "millennium-code-qc" outside the
+	// plugin.
+	engineCommand string
 	// budgets are the hooks' budgets, and reserve what each keeps for its
 	// answer (hookBudgets and answerTime, but in tests).
 	budgets map[string]time.Duration
@@ -262,7 +266,27 @@ type App struct {
 // hooks pick them up; JSON reports go to stdout; hook events arrive on stdin.
 func New(version string, stdin io.Reader, stdout, stderr io.Writer, deps DepsFactory) *App {
 	return &App{version: version, stdin: stdin, stdout: stdout, stderr: stderr, deps: deps, terminal: func() bool { return isTerminal(stdin) },
-		budgets: hookBudgets, reserve: answerTime, killAll: func() []domain.ProgramTimeout { return nil }, exit: func(int) {}}
+		budgets: hookBudgets, reserve: answerTime, killAll: func() []domain.ProgramTimeout { return nil }, exit: func(int) {},
+		countAfter: countAfter, after: afterFunc}
+}
+
+// countAfter is how long a Stop runs before it is counted (SR-22f, U-29):
+// past it, the harness may kill the hook or its budget run out before it
+// answers, and such Stops must still escalate; a Stop that passes sooner
+// writes nothing.
+const countAfter = 10 * time.Second
+
+// stopper stops a timer, as *time.Timer does.
+type stopper interface{ Stop() bool }
+
+// afterFunc is time.AfterFunc. Its timer runs on the monotonic clock.
+func afterFunc(d time.Duration, f func()) stopper { return time.AfterFunc(d, f) }
+
+// WithEngineCommand sets how agents' shells run the engine, which the
+// session context names.
+func (a *App) WithEngineCommand(command string) *App {
+	a.engineCommand = command
+	return a
 }
 
 // WithWatchdog sets what a hook's watchdog does at the budget: killAll

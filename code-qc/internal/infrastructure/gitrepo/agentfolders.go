@@ -29,20 +29,19 @@ const projectDirVariable = "CLAUDE_PROJECT_DIR"
 // agentFolders collects the folders agents can write.
 type agentFolders struct {
 	files *osFiles
-	// anchors are the repositories addAround found already, by their
-	// folder, and listings the worktree records of each common git
-	// directory read already, by its real path. paths are the folders
-	// found, in the order found.
+	// anchors are the repositories found already, by their folder, and
+	// added those whose folders were added; listings are the worktree
+	// records of each common git directory read already, by its real
+	// path. paths are the folders found, in the order found.
 	anchors  map[string]anchor
+	added    map[string]bool
 	listings map[string]*worktreeListing
 	paths    []toolpath.Folder
-	// here is the repository around the directory a hook or command runs
-	// in, start, and project the one around CLAUDE_PROJECT_DIR,
-	// projectDir, both as named, absolute and clean; project is the zero
-	// anchor when the variable names no absolute path (see target).
-	here, project     anchor
-	start, projectDir string
-	ids               identities
+	ids      identities
+}
+
+func newAgentFolders(files *osFiles) *agentFolders {
+	return &agentFolders{files: files, anchors: map[string]anchor{}, added: map[string]bool{}, listings: map[string]*worktreeListing{}, ids: fileIdentity}
 }
 
 // add adds path, which counts for the reason origin gives, if any, with
@@ -61,29 +60,6 @@ func (a *agentFolders) known() []string {
 	return paths
 }
 
-// sessionFolders are the folders agents can write in a session: the
-// worktrees of the repositories around dir (the event's cwd), the engine's
-// own working directory and CLAUDE_PROJECT_DIR, and that folder itself. One
-// that is the root of a file system does not count (see
-// toolpath.Tools.Refuse).
-func sessionFolders(files *osFiles, dir string) (*agentFolders, error) {
-	start, err := filepath.Abs(dir)
-	if err != nil {
-		return nil, fmt.Errorf("find the directory %s names: %w", dir, err)
-	}
-	a := &agentFolders{files: files, anchors: map[string]anchor{}, listings: map[string]*worktreeListing{}, start: filepath.Clean(start), ids: fileIdentity}
-	a.here = a.addAround(start)
-	if own, err := os.Getwd(); err == nil { // one that is gone holds no tool
-		a.addAround(own)
-	}
-	if project := os.Getenv(projectDirVariable); filepath.IsAbs(project) {
-		a.projectDir = filepath.Clean(project)
-		a.add(project, "")
-		a.project = a.addAround(project)
-	}
-	return a, nil
-}
-
 // addAround adds the nearest folder at or above dir, its links followed,
 // that has a `.git` entry of any kind, and the worktrees of the repository
 // that entry leads to, and returns that repository as the engine finds it
@@ -93,16 +69,32 @@ func (a *agentFolders) addAround(dir string) anchor {
 	if err != nil || nearest == "" {
 		return anchor{err: err, ids: a.ids}
 	}
-	if found, seen := a.anchors[nearest]; seen {
+	found := a.anchorOf(nearest)
+	a.addRepository(found)
+	return found
+}
+
+// anchorOf is the repository whose `.git` entry is in folder, read once.
+func (a *agentFolders) anchorOf(folder string) anchor {
+	if found, seen := a.anchors[folder]; seen {
 		return found
 	}
-	found := anchorAt(a.files, nearest, a.ids)
-	a.anchors[nearest] = found
-	a.add(nearest, "")
-	if found.commonDir != "" {
-		a.addWorktrees(found.commonDir)
-	}
+	found := anchorAt(a.files, folder, a.ids)
+	a.anchors[folder] = found
 	return found
+}
+
+// addRepository adds the folder of the repository at, and its worktrees,
+// once.
+func (a *agentFolders) addRepository(at anchor) {
+	if a.added[at.root] {
+		return
+	}
+	a.added[at.root] = true
+	a.add(at.root, "")
+	if at.commonDir != "" {
+		a.addWorktrees(at.commonDir)
+	}
 }
 
 // nearestRepository is the nearest folder at or above dir, an absolute path

@@ -410,11 +410,13 @@ Additional rules:
   entries; and starts the tool by absolute path with a `PATH` of the
   folders left (on Windows also `NoDefaultCurrentDirectoryInExePath=1`).
   Git is the first program a hook runs and the one that says where the
-  repository is, so `gitrepo` works the folders out from files first, as
-  git finds a repository (the nearest `.git` entry at or above the event's
-  cwd, the engine's own directory and `CLAUDE_PROJECT_DIR`, the main
-  checkout and the records under `.git/worktrees/`), and adds git's own
-  answer before any other tool is looked up (SR-1). The root of a file
+  repository is, so `gitrepo` works the folders out from files alone,
+  before git first runs, as git finds a repository (the nearest `.git`
+  entry at or above the event's cwd, the engine's own directory and
+  `CLAUDE_PROJECT_DIR`, each opted-in repository around the project, the
+  main checkout and the records under `.git/worktrees/`) (SR-1). Git's
+  answer adds no folder: it must agree, by identity, with the repository
+  found from files, or the repository is refused as moved (SR-23). The root of a file
   system never counts, since it would leave no tool to trust; outside any
   repository with no git to trust, a hook passes, unless `GIT_DIR` or
   `GIT_WORK_TREE` is set. The helper's Python runs with `-I -S`: `-I` alone
@@ -451,7 +453,16 @@ Additional rules:
   and keeps git's stderr, which `openError` reads for "not a git
   repository", only from a git that exited by itself; its `Inputs` name
   the files git reads in the git directory and the common directory,
-  apart in a linked worktree, and the paths after `--`. A tool that loads
+  apart in a linked worktree, the paths after `--`, and the `.gitignore`
+  and `.gitattributes` in each folder from the root down to the folder git
+  runs in and to each of those paths (MR-3: built from the path text, with
+  no file system access on a normal run). A git call that walks the
+  working tree (`status`, `ls-files` listing untracked files, a diff of
+  the whole tree) also names the root as one of its `Inputs.Trees`
+  (CR-5), so an ignore file anywhere in it is found; the tree's listing is
+  bounded, which is why the ignore files on the way are named as well. A
+  `git version` stopped at its deadline or by a signal is that call's
+  error, never an older git (QT-1). A tool that loads
   whole packages or a project names the folder it loads as one of its
   `Inputs.Trees` (goenv's go commands, buildtools' tsc, mypy and npm):
   only on a timeout, the probe lists those folders and the ones below
@@ -480,11 +491,77 @@ Additional rules:
   stderr, and a hook that lost the claim waits for the watchdog's exit.
   The out-of-budget answer is the event's own: the guard denies; a Stop
   is decided as one whose gates did not pass, with the attempt it was
-  counted as when it started, so the fourth escalates; a briefing fails
-  with exit 2 as on any engine failure. A Stop out of budget is not
-  decided by its own work, which would reset the count of one whose gates
-  passed late. The policy is the hook protocol's, so it lives in
-  `interface/cli`; `main` only wires `starter.KillAll` and `os.Exit`.
+  counted as, so the fourth escalates; a briefing fails with exit 2 as on
+  any engine failure. A Stop out of budget is not decided by its own
+  work, which would reset the count of one whose gates passed late. The
+  policy is the hook protocol's, so it lives in `interface/cli`; `main`
+  only wires `starter.KillAll`, `os.Exit` and `SIGHUP`, which ends the
+  engine as `SIGTERM` does.
+- **A Stop is counted after 10 s** (SR-22f to SR-22f6, user decision
+  U-29). Counting every Stop as it started wrote and
+  removed a counter file on every passing Stop, against U-12. A Stop is
+  now counted once it has run 10 s (`cli.countAfter`, a timer measured
+  from the hook's start on the monotonic clock, injected in tests) or when
+  it blocks, whichever is first: a Stop the harness kills, or the budget
+  ends, after 10 s still counts, and one that passes sooner writes
+  nothing. `usecase.StopCount` holds one Stop's count: the timer's
+  `Count` and the decision (`Decide`) take one lock, so a Stop is counted
+  at most once, a pass that finds a count being written waits for it and
+  removes it, and a decided Stop's timer writes nothing. At the budget the
+  watchdog decides with `DecideNow`, which takes the lock only if it is
+  free and writes nothing: a Stop not counted by then is blocked with the
+  JSON block answer and exit 0, saying it could not be counted, never
+  exit 2 alone (QT-2). A counter that cannot be read or written blocks
+  only a Stop that checked an opted-in repository, or one that could not
+  be checked, uncounted; a Stop with nothing to check never touches the
+  counter (CR-2). The store reads a counter with `strictfile.ReadRegularIn`
+  through its `os.Root` (no final link, no wait on a special file), and
+  `Reset` creates no folder. A panic in the Stop's path is an engine bug
+  answered as a run that could not decide, counted and blocked.
+- **The repository is the one found from files** (SR-23, U-22, U-26).
+  `core.worktree`, `GIT_WORK_TREE` or `GIT_DIR` made git check a copy, or
+  run in a folder of the attacker's choosing. `gitrepo` finds the
+  repository from files first (the nearest `.git` entry at or above the
+  directory git runs in, its gitfile and `commondir` followed as git
+  does), and accepts git's `--show-toplevel`, `--absolute-git-dir` and
+  common directory only when each is, by identity, what the files lead
+  to; from then on every call names the root it walked itself as
+  `GIT_WORK_TREE`. A mismatch blocks only a repository opted in by its
+  committed or local config. `GIT_DIR` or `GIT_WORK_TREE` set in an
+  opted-in repository blocks with U-26's message, also when git fails
+  with them set (QT-3), naming the variable and how to start the session
+  without it.
+- **The session's project, always** (SR-24 to SR-24f, U-25; user
+  decisions U-28 project always, U-30 strict swap, U-31 fix T3 and T4 now,
+  U-32 accept the block message). Three rounds of findings
+  showed that deciding which repository a hook checks by comparing the
+  working directory with the project (inside it, nested in it, a
+  submodule of it) could always be got around: a fake submodule, another
+  letter case, a working directory outside the project. Hooks now check
+  the session's project wherever the agent works. `gitrepo.FindSession`
+  finds, from files and before git runs, the project (the nearest
+  repository at or above a validated `CLAUDE_PROJECT_DIR`, plus every
+  opted-in repository around it, T3) and the working directory's own
+  repository; a folder up to the first `.git` that holds the config but
+  no `.git` is the session's problem, which blocks every hook (T4).
+  `usecase.CheckSession` combines the repositories' answers: every one of
+  the project's repositories is asked, then the working directory's own
+  when it is another one; a call any guard denies is denied, and a Stop
+  passes only when every kept run passes (a repository not opted in adds
+  nothing). Only a SubagentStop substitutes, and only a linked worktree
+  whose record under the project's `worktrees/` is a real entry of the
+  strict listing whose `commondir` and `gitdir` point back, by identity,
+  and that is opted in by the config committed at its HEAD (strict swap,
+  U-30); an unreadable record never helps a substitution, unlike SR-17,
+  where it counts as agent-writable. The guard is never substituted. No
+  path text and no submodule recognition decide anything. A failing run
+  of the project while the agent works in another repository, or none, is
+  headed as the session's project, with the agent's duty and the user's
+  way out (U-32); the trade-off the user accepted is that failing work in
+  the project blocks agents elsewhere in the session up to 3 times each.
+  The CLI acts on its own folder's repository only (SR-24e); without
+  `CLAUDE_PROJECT_DIR` (pi) a hook checks the working directory's
+  repository alone.
 - **Hooks run only genuine TypeScript** (T34, user decision U-1,
   2026-12-14). A planted `node_modules/typescript` ran from the hooks (E-1),
   and even a genuine compiler run in place loads modules from the

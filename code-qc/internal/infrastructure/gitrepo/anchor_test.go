@@ -128,65 +128,6 @@ func TestOpenBlocksAnOptedInRepositoryGitCannotFind(t *testing.T) {
 	}
 }
 
-// T17, SR-24: from a repository the agent made inside the project (`git
-// init nested`), Open anchors on the project's repository when
-// CLAUDE_PROJECT_DIR names it, so the gates check the project and the
-// guard guards it, and says the directory's own repository is elsewhere:
-// OpenOwn opens that one, whose own gates run as well when it is opted
-// in. The project's own worktrees and submodules stay theirs, and without
-// the variable nothing moves.
-func TestOpenAnchorsOnTheProjectsRepository(t *testing.T) {
-	project, linked, _ := worktreeRepo(t)
-	nested := filepath.Join(project, "nested")
-	mkdir(t, filepath.Join(nested, "deep"))
-	mkdir(t, filepath.Join(project, "src"))
-	gitT(t, nested, "init", "-q", "-b", "main")
-	sub := submoduleIn(t, project, "sub")
-	tests := []struct {
-		name, projectDir, cwd, root, own string
-	}{
-		{"a nested repository", project, nested, project, nested},
-		{"below a nested repository", project, filepath.Join(nested, "deep"), project, nested},
-		{"the session started in a subfolder", filepath.Join(project, "src"), nested, project, nested},
-		{"a linked worktree inside the project", project, linked, linked, linked},
-		{"a submodule", project, sub, sub, sub},
-		{"without CLAUDE_PROJECT_DIR", "", nested, nested, nested},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv(projectDirVariable, tt.projectDir)
-			repo := open(t, tt.cwd)
-			if repo.Root() != tt.root || repo.Supported() != nil || repo.OwnRepositoryElsewhere() != (tt.own != tt.root) {
-				t.Fatalf("Open(%s) with CLAUDE_PROJECT_DIR=%q: root %s, Supported() = %v, OwnRepositoryElsewhere() = %v; want %s, its own %s", tt.cwd, tt.projectDir, repo.Root(), repo.Supported(), repo.OwnRepositoryElsewhere(), tt.root, tt.own)
-			}
-			own, err := OpenOwn(t.Context(), tt.cwd)
-			if err != nil || own.Root() != tt.own || own.Supported() != nil || own.OwnRepositoryElsewhere() {
-				t.Fatalf("OpenOwn(%s) = %v; want the repository at %s", tt.cwd, err, tt.own)
-			}
-		})
-	}
-}
-
-// SR-23 (T12): a nested repository whose core.worktree names the project,
-// worked in from inside it, would have git diff the project's tree against
-// the nested repository's commits. With CLAUDE_PROJECT_DIR naming the
-// project, the project's repository is checked; without it, the nested
-// one is reported as taken from elsewhere.
-func TestOpenFromANestedRepositoryWhoseWorkTreeIsTheProject(t *testing.T) {
-	project := committedRepo(t)
-	nested := filepath.Join(project, "n")
-	mkdir(t, nested)
-	gitT(t, nested, "init", "-q", "-b", "main")
-	gitT(t, nested, "config", "core.worktree", project)
-	t.Setenv(projectDirVariable, project)
-	repo := open(t, nested)
-	if repo.Root() != project || repo.commonDir != filepath.Join(project, ".git") || repo.Supported() != nil {
-		t.Fatalf("root %s, common directory %s, Supported() = %v; want the project's repository", repo.Root(), repo.commonDir, repo.Supported())
-	}
-	t.Setenv(projectDirVariable, "")
-	assertMoved(t, open(t, nested), "core.worktree", quote(project))
-}
-
 // submoduleIn adds a submodule at name in the repository main, from a new
 // repository, and returns its folder.
 func submoduleIn(t *testing.T, main, name string) string {
@@ -316,5 +257,26 @@ func TestMovedErrorQuotesThePaths(t *testing.T) {
 	long := fmt.Sprint(&movedError{anchor: anchor{root: strings.Repeat("a", 10*maxPathShown)}, reason: movedWorkTree})
 	if strings.Contains(long, strings.Repeat("a", maxPathShown+1)) {
 		t.Errorf("a long path is shown whole: %d bytes", len(long))
+	}
+}
+
+// QT-3, U-26: GIT_DIR naming a bare repository makes git fail with an
+// error of its own ("this operation must be run in a work tree"), which
+// names neither the variable nor the way out. In an opted-in repository the
+// failure is U-26's message, naming GIT_DIR, how to start the session
+// without it, and what git said; in one not opted in it stays git's.
+func TestGitFailingWithGitDirSetGivesTheEnvironmentMessage(t *testing.T) {
+	plain, opted := committedRepo(t), committedRepo(t)
+	write(t, opted, domain.ConfigPath, "{}")
+	bare := filepath.Join(resolvedTempDir(t), "bare.git")
+	gitT(t, plain, "init", "-q", "--bare", bare)
+	t.Setenv("GIT_DIR", bare)
+	_, err := Open(t.Context(), opted)
+	if !errors.Is(err, port.ErrMovedRepository) {
+		t.Fatalf("opted in: err = %v, want the environment named", err)
+	}
+	assertErrorSays(t, err, "GIT_DIR="+quote(bare), "session without them", "env -u GIT_DIR -u GIT_WORK_TREE claude", "must be run in a work tree")
+	if _, err := Open(t.Context(), plain); err == nil || errors.Is(err, port.ErrMovedRepository) {
+		t.Fatalf("not opted in: err = %v, want git's own failure", err)
 	}
 }

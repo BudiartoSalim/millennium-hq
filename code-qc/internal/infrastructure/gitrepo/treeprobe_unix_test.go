@@ -1,0 +1,68 @@
+//go:build unix
+
+package gitrepo
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+
+	"millennium-code-qc/internal/infrastructure/starter"
+)
+
+// pipeRepo is a repository whose committed sub/x.go is changed, with a
+// named pipe at name, relative to its root, made after the commit.
+func pipeRepo(t *testing.T, name string) (dir, pipe string) {
+	t.Helper()
+	dir = newRepo(t)
+	write(t, dir, "sub/x.go", "package sub\n")
+	commitAll(t, dir, "base")
+	write(t, dir, "sub/x.go", "package sub\n\nvar X = 1\n")
+	pipe = filepath.Join(dir, filepath.FromSlash(name))
+	if err := syscall.Mkfifo(pipe, 0o644); err != nil {
+		t.Skipf("cannot create a named pipe here: %v", err)
+	}
+	return dir, pipe
+}
+
+// assertTimeoutNames fails unless err is a timeout naming pipe.
+func assertTimeoutNames(t *testing.T, err error, pipe string) {
+	t.Helper()
+	var timeout *starter.TimeoutError
+	if !errors.As(err, &timeout) || !strings.Contains(err.Error(), quote(pipe)+" is a named pipe") {
+		t.Fatalf("err = %v, want a timeout naming %s", err, pipe)
+	}
+}
+
+// CR-5: a git call that walks the working tree, such as the listing of
+// untracked files, waits on a named pipe at a `.gitignore` in any folder,
+// one on a changed path included; its timeout names that pipe, which the
+// call's Trees lead the probe to.
+func TestATimeoutOfAWalkOfTheTreeNamesAPipeOnAChangedPath(t *testing.T) {
+	dir, pipe := pipeRepo(t, "sub/.gitignore")
+	repo := open(t, dir)
+	ctx, cancel := context.WithTimeout(t.Context(), deadlineForTests)
+	defer cancel()
+	_, err := repo.Changes(ctx, "")
+	assertTimeoutNames(t, err, pipe)
+}
+
+// MR-3: a git call asked about one path, which walks no tree, waits on a
+// named pipe at a `.gitattributes` in a folder on the way to that path, the
+// root's or a subfolder's; its timeout names that pipe, which the call's
+// Inputs name: the starter looks only at what they name.
+func TestATimeoutOfACallOnAPathNamesTheAttributesOnItsWay(t *testing.T) {
+	for _, name := range []string{".gitattributes", "sub/.gitattributes"} {
+		t.Run(name, func(t *testing.T) {
+			dir, pipe := pipeRepo(t, name)
+			repo := open(t, dir)
+			ctx, cancel := context.WithTimeout(t.Context(), deadlineForTests)
+			defer cancel()
+			_, err := repo.ChangedLines(ctx, "HEAD", "sub/x.go")
+			assertTimeoutNames(t, err, pipe)
+		})
+	}
+}
