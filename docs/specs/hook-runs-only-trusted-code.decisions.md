@@ -360,3 +360,27 @@ Round-3 fixes, integration notes (2026-12-22):
 - G1's reading of SR-24b: a session started inside a linked worktree under the main checkout gets the opted-in main checkout as an enclosing repository, so its Stops and guard check the main checkout too. That follows SR-24b (T3) and is kept; the normal subagent case, where the project is the main checkout, is SR-24c's.
 - QA's four "from a linked worktree only the worktree is checked" tests sent a main-agent Stop and expected the swap (U-28's first text); wrong against SR-24c; returned to QA. G1's run: QA's files 62/66, full suite 501 pass, 4 fail (those), slow not run.
 - Measurements (G1, against 39fb729): Stop from a worktree 76 -> 145 ms and from an outside folder 10 -> 76 ms (the project's run, U-28; within the Stop budget); guard on drvfs from a worktree 74 -> 108 ms (two guards, SR-24d). The drvfs guard against the base (U-17) is for the performance re-review to measure.
+
+Round-4 review of the round-3 fixes (dfb98cb..76dc9fd; 2026-12-22). Panel: security (changes requested), correctness (approved), maintainability (approved), performance (changes requested). HEAD and status matched the recorded values after the panel; two new untracked entries under `code-qc/` were sandbox placeholders (character devices) from a command run there. Previous findings confirmed fixed: SEC-1, SEC-2, CR-1, CR-2, CR-4, QT-1, QT-2, QT-3, QT-5, MR-1 to MR-5, PERF-1; CR-5 only in part (round 4's CR-3).
+
+| id | from | severity | finding | disposition | reason | test |
+|---|---|---|---|---|---|---|
+| SEC-1 (r4) | security | high | the SubagentStop swap takes a folder whose `.git` is a hard link or symlink to a real worktree's `.git` (`cp -al`), skipping the project | fix | U-33: no swap at all | SR-24c tests |
+| SEC-3 (r4) / T2a | security | low | a subagent that moves into another agent's real opted-in worktree is checked only there | fix | U-33 | SR-24c tests |
+| PERF-2 | performance | medium | every hook from a worktree scans the project's worktree records one by one; drvfs pre-git +68 ms over base against 55 ms | fix | U-33 removes the scan | re-measure |
+| SEC-2 (r4) = CR-1 (r4) | security, correctness | medium | `git init` in the session folder plus the project's `.git` renamed escapes: the missing-`.git` walk stops at the first `.git` | fix | U-31, U-34 | the reviewer's main_review_test.go case, rewritten |
+| SEC-4 (r4) = CR-2 (r4) | security, correctness | medium | on pi (no CLAUDE_PROJECT_DIR) T3 and T4 stay open | fix | U-34: the walk runs from the hook's cwd | SR-24b tests without the variable |
+| CR-3 (r4) | correctness | low | the timeout probe of a git tree walk skips folders git walks (`testdata/`, `.github/`, `_x/`, unignored `node_modules/`) | fix | SR-22g, CR-5 | the reviewer's treeprobe_skipped cases, rewritten |
+| CR-4 (r4) | correctness | low | a panic outside check.Stop (finding the session, deciding, answering) is not recovered | fix | SR-22f5 | a panicking session lookup escalates |
+| CR-5 (r4) = MR-9 | correctness, maintainability | low | an uncounted Stop always gets the state-folder advice, also when the budget ran out; checks.md says the message names the folder | fix | wrong advice to agents | message per cause |
+| MR-6 | maintainability | low | `kept` and `optedIn` are one predicate twice | fix | duplication added here | - |
+| MR-7 | maintainability | low | `gitrepo.Open`'s doc says git's answer adds refused folders, against SR-23d | fix | stale doc | - |
+| MR-8 | maintainability | low | "only the user can fix this" worded four ways; `domain.UserOnlyFix` not reused | fix | agents act on the words | - |
+| MR-10 | maintainability | low | the project guard's deny names the project twice and doubles the `millennium-code-qc:` prefix; the test's fake reason hides it | fix | message quality | test with a real reason |
+| SEC-1 limit (r4) | security | - | case-insensitive behaviour is proven with fake identities only; no macOS CI | defer | no macOS runner here; on the summary's checklist | - |
+
+Component rule: the repository-anchoring component drew medium or higher findings in consecutive fix rounds, and this was past three fix rounds; brought to the user with options before round 4.
+
+- U-33: "Never swap": Stop and SubagentStop always check the project, and the working directory's own opted-in repository as well; SR-24c's worktree record check is removed. Replaces U-30. Rejected: hardening the swap (a fourth round on one mechanism; moving into another agent's real worktree would stay open without binding to the agent, which rests on unverified harness behaviour). Cost accepted: a subagent in its own worktree is blocked by failing work left in the main checkout (U-32's trade-off), about +70 ms per SubagentStop.
+- U-34: both T3/T4 gaps fixed now: the missing-`.git` walk goes to the root; without CLAUDE_PROJECT_DIR the hook's cwd is the project folder for SR-24b. Rejected: pi in the next change; both as limits.
+- U-35: a fourth fix round, one package, then fresh security and correctness reviewers. Rejected: stopping with the findings as documented limits.

@@ -606,8 +606,8 @@ list of what did not run, and pi's handling of an engine failure on Stop
   the project, in a repository nested in it, in a submodule, or outside
   it (U-25, U-28). The working directory's repository is checked as well
   when it is another repository and opted in; a call either guard denies
-  is denied, and Stop passes only when both pass. A linked worktree takes
-  the project's place only as SR-24c allows. No path-text comparison and
+  is denied, and Stop passes only when both pass. No repository ever takes
+  the project's place (SR-24c). No path-text comparison and
   no submodule recognition decides which repositories are checked. Test:
   unit and acceptance (`git init nested` inside an opted-in project with
   a failing change, working directory `nested`: Stop blocks naming the
@@ -630,36 +630,34 @@ list of what did not run, and pi's handling of an engine failure on Stop
   opted in (as SR-23c judges, or whose working tree holds the config
   file); Stop checks each, and each one's guard applies (U-31, T3). An
   enclosing `.git` that cannot be read counts only if its folder holds the
-  config file. A folder from `CLAUDE_PROJECT_DIR` up to the first `.git`
-  found, or up to the root, that holds the config file but has no `.git`
-  makes every hook block: "the project's `.git` is missing or moved" (T4).
-  Test: unit and acceptance, real git (session in `P/sub`, `git init`
-  there, `sub` inside a component of P: Stop blocks with P's finding and a
-  write to P's `.millennium/` is denied; P with the config and `.git`
-  renamed: Stop blocks and the guard denies; a mode-000 `.git` placeholder
-  above `$TMPDIR` with no config above it: passes). Removing the walk above
-  the nearest `.git` fails the first case.
-- SR-24c: A `Stop` (the main agent) never substitutes: it checks the
-  project's own checkout, and the working directory's repository as well
-  when that is another checkout (linked worktrees of the project
-  included) and opted in. A `SubagentStop` checks a linked worktree W
-  instead of the project only when all of these hold, each by file
-  identity: W's git directory is an entry of `<project common>/worktrees/`
-  read through the strict listing, not a link; that record's `commondir`
-  leads to the project's common directory; its `gitdir` names `W/.git`;
-  and W is opted in by the committed config at its HEAD with the config
-  file in its working tree (U-30). Anything that cannot be told means both
-  are checked; unlike SR-17, an unreadable record never helps a
-  substitution, and the code keeps the two rules apart. Test: unit, real
-  git (the forged gitfile and `commondir` of T1: Stop and SubagentStop
-  both block with the project's finding and a write to the project's
-  `.millennium/` is denied; a record whose `gitdir` names another folder:
-  both checked; `git worktree add` at a commit before opt-in: SubagentStop
-  blocks with the project's finding; a real opted-in
-  `.claude/worktrees/x`: SubagentStop checks only x, Stop checks the
-  project and x; a record's `gitdir` with mode 000: both checked). Removing
-  the record condition fails the first case; removing the opt-in
-  condition fails the third.
+  config file. Any folder from `CLAUDE_PROJECT_DIR` up to the root that
+  holds the config file but has no `.git` makes every hook block: "the
+  project's `.git` is missing or moved" (T4); the walk does not stop at
+  the first `.git` it meets, so a repository made below a moved one does
+  not hide it (U-34, round 4's SEC-2). When `CLAUDE_PROJECT_DIR` is unset
+  (pi, which runs hooks with the fixed session folder as their `cwd`),
+  the hook's `cwd` is the project folder for this rule and the rest of
+  SR-24b (U-34); the CLI never walks (SR-24e). Test: unit and acceptance,
+  real git (session in `P/sub`, `git init` there, `sub` inside a
+  component of P: Stop blocks with P's finding and a write to P's
+  `.millennium/` is denied; P with the config and `.git` renamed: Stop
+  blocks and the guard denies; both at once, session in `P/sub` with a
+  new repository and P's `.git` renamed: every hook blocks; the renamed
+  case and the `git init` case with `CLAUDE_PROJECT_DIR` unset and `cwd`
+  the session folder: blocked as with it set; a mode-000 `.git`
+  placeholder above `$TMPDIR` with no config above it: passes). Removing
+  the walk above the nearest `.git` fails the first and third cases.
+- SR-24c: No repository takes the project's place: `Stop` and
+  `SubagentStop` check the project's repositories, and the working
+  directory's repository as well when that is another one (a linked
+  worktree of the project included) and opted in, every time (U-33). No
+  worktree record is read to decide what is checked. Test: unit and
+  acceptance, real git (a real opted-in `.claude/worktrees/x` with a
+  clean change while the project has a failing one: Stop and
+  SubagentStop from x both block with the project's finding; x's own
+  failing change blocks both, naming x's file; T1's forged gitfile and
+  `commondir`, and a folder whose `.git` is a hard link or symlink to a
+  real worktree's `.git`: both block with the project's finding).
 - SR-24d: The guard is never substituted: the project's guard always
   applies, wherever the working directory is, and the working directory's
   repository's guard as well when that is another opted-in repository
