@@ -165,6 +165,19 @@ millennium's off.
   process started in), and the engine keeps its copies
   of TypeScript in your user cache directory. The extension's own git
   calls, which make agents' worktrees, take `git` from pi's `PATH`.
+- **A renamed session folder leaves the project unchecked.** pi sets no
+  `CLAUDE_PROJECT_DIR`, so the hooks take the folder pi started in, each
+  hook's working directory, as the session's folder, and find the project
+  from it as it is when the hook runs. With no sandbox, an agent that can
+  rename that folder, or replace it with a link to an empty folder, leaves
+  the project unchecked: its Stops pass and the guard applies none of the
+  project's rules. The extension will pin the session folder's identity
+  when the session starts, in the next change. Until then, run pi in a
+  container or VM where the folder that holds the project is read-only, so
+  that no agent can rename the project's folder, and run the final
+  `millennium-code-qc gate --tier full --require-config` yourself in the
+  project before you take the work. See
+  [Hooks: which repositories the hooks check](hooks.md#which-repositories-the-hooks-check).
 - **Your own extensions and settings.** An extension you install runs inside
   pi with full access and can change any tool call after the guard has
   checked it. Files outside the repository, such as `~/.pi/agent/`, are not

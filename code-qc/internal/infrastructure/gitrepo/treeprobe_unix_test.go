@@ -5,6 +5,7 @@ package gitrepo
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -65,6 +66,33 @@ func TestATimeoutOfACallOnAPathNamesTheAttributesOnItsWay(t *testing.T) {
 			assertTimeoutNames(t, err, pipe)
 		})
 	}
+}
+
+// CR-1 (round 5): an ignored node_modules, which git does not walk, holds
+// more entries than the probe looks at; a named-pipe `.gitignore` deeper
+// in the tracked folders, which git does wait on, is still named on a
+// timeout of git's walk, since the probe looks into node_modules last.
+func TestATimeoutOfAWalkNamesAPipeBeyondAnIgnoredBulkFolder(t *testing.T) {
+	dir := newRepo(t)
+	write(t, dir, ".gitignore", "/node_modules/\n")
+	write(t, dir, "sub/x.go", "package sub\n")
+	write(t, dir, "src/a/b/keep.txt", "kept\n")
+	commitAll(t, dir, "base")
+	for pkg := range 70 {
+		for file := range 64 {
+			write(t, dir, fmt.Sprintf("node_modules/pkg%d/index%d.js", pkg, file), "")
+		}
+	}
+	write(t, dir, "sub/x.go", "package sub\n\nvar X = 2\n")
+	pipe := filepath.Join(dir, "src", "a", "b", ".gitignore")
+	if err := syscall.Mkfifo(pipe, 0o644); err != nil {
+		t.Skipf("cannot create a named pipe here: %v", err)
+	}
+	repo := open(t, dir)
+	ctx, cancel := context.WithTimeout(t.Context(), deadlineForTests)
+	defer cancel()
+	_, err := repo.Changes(ctx, "")
+	assertTimeoutNames(t, err, pipe)
 }
 
 // CR-3 (round 4): git walks every folder that is not ignored, testdata,

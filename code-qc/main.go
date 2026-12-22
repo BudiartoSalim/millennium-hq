@@ -87,9 +87,9 @@ func buildSession(_ context.Context, cwd string) (cli.Session, error) {
 	if err != nil {
 		return cli.Session{}, err
 	}
-	session := cli.Session{Problem: found.Problem(), Outside: found.Outside(), OwnRoot: found.OwnRoot()}
+	session := cli.Session{Problem: found.Problem(), Outside: found.Outside(), OwnRoot: found.OwnRoot(), Source: found.ProjectSource()}
 	for i, root := range found.ProjectRoots() {
-		session.Project = append(session.Project, cli.SessionRepository{Root: root, Open: func(ctx context.Context) (cli.Deps, error) {
+		session.Project = append(session.Project, cli.SessionRepository{Root: root, Role: found.ProjectRole(i), Open: func(ctx context.Context) (cli.Deps, error) {
 			return openedDeps(ctx, root, func(ctx context.Context, _ string) (*gitrepo.Repository, error) { return found.OpenProject(ctx, i) })
 		}})
 	}

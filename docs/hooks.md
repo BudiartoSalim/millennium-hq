@@ -30,9 +30,13 @@ a Stop that checked an opted-in repository, saying so: such a Stop is not
 counted, so it cannot escalate until you fix the counter; elsewhere it
 passes. A Stop whose budget runs out before it is counted is blocked
 uncounted too, saying that stopping again retries; nothing needs fixing
-then. A Stop on which the engine itself fails (a panic, an engine bug),
-anywhere from finding the session to answering, is blocked and counted
-like one that could not be checked, so it escalates after 3. The
+then. One whose count was still being written when its budget ran out is
+blocked uncounted as well, but that write in the state folder had run for
+minutes, so the message names the folder, says its file system may be
+hung, and that only you can fix it. A Stop on which the engine itself
+fails (a panic, an engine bug), anywhere from finding the session to
+answering, is blocked and counted like one that could not be checked,
+so it escalates after 3. The
 counter of blocked stops is kept per session and agent in
 the plugin's data directory, where sandboxed agents cannot write. `MILLENNIUM_STATE_DIR`
 sets another folder (see
@@ -370,17 +374,23 @@ the worktree's.
 When the project's gates block while the agent works outside the
 project's checkout, the reason heads the project's findings
 ``in the session's project "<P>" (`CLAUDE_PROJECT_DIR`), which every Stop
-of this session checks``, tells the agent that one whose task did not
-change those files must not change them and should report them instead,
-and gives your way out: commit or stash the project's own changes, or
-start the session in the task's folder. The agent is sent back up to 3
-times, then the turn ends with the warning, as for any failing Stop: so
-failing work in the project, your own uncommitted edits included, blocks
-agents working anywhere else in that session. A repository around the
-project is named the same way. A tool call the project's guard denies
-from there names the project, and a guard that cannot decide because of
-the project's own files (its config, its worktree records) names them and
-says that only you can fix it.
+of this session checks`` (without `CLAUDE_PROJECT_DIR`, ``(the hook's
+`cwd`, as under pi, which sets no `CLAUDE_PROJECT_DIR`)`` says where the
+project's folder came from instead), tells the agent that one whose task
+did not change those files must not change them and should report them
+instead, and gives your way out: commit or stash the project's own
+changes, or start the session in the task's folder. The agent is sent
+back up to 3 times, then the turn ends with the warning, as for any
+failing Stop: so failing work in the project, your own uncommitted edits
+included, blocks agents working anywhere else in that session. A
+repository around the project is named the same way, as ``"<R>", an
+opted-in repository around the session's project``, wherever the agent
+works, and so is the first one checked when the nearest repository at
+the session's folder is left out (its `.git` cannot be read and it holds
+no config). A tool call the project's guard denies from there names the
+project, and a guard that cannot decide because of the project's own
+files (its config, its worktree records) names them and says that only
+you can fix it.
 
 `CLAUDE_PROJECT_DIR` is checked before anything else: a value that is not
 an absolute path, has a `..` part or names no folder blocks every hook,
@@ -393,6 +403,22 @@ project's `.git` is missing or moved, and only you can put it back. The
 walk goes on past every `.git` it meets, so a repository an agent makes
 below the moved one hides nothing. A Stop blocked so counts like any
 other, so it escalates after 3.
+
+A known limit, without a sandbox (pi, and Claude Code with its sandbox
+off or, as on native Windows, not available): the hooks find the project
+from the session's folder as it is when each hook runs, and do not yet
+remember which folder that was when the session started. An agent that
+can rename the session's folder, or put a link to an empty folder in its
+place, can leave the project unchecked: its Stops pass and its guard
+applies none of the project's rules. Claude Code's sandbox prevents
+this, since agents cannot write the folder that holds the session's
+folder. The pi extension will pin the session's folder when the session
+starts, in the next change. Until then, run pi in a container or VM
+where the folder holding the project is read-only (see
+[millennium in pi](pi.md#what-pi-cannot-enforce)), keep Claude Code's
+sandbox on, and run the final
+`millennium-code-qc gate --tier full --require-config` yourself, in the
+project, before you take the work.
 
 Commands you run (`gate`, `audit`, `scope`, `config explain`, `config
 apply`, `discover`) act on the repository of their own folder only, and

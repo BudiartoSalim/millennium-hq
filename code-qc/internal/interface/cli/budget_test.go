@@ -358,37 +358,44 @@ func failingStop(context.Context, string) (Deps, error) {
 // still being written, is blocked by the watchdog with the JSON answer and
 // exit 0, within the budget, never with exit 2 alone, which Claude Code
 // would show the agent without holding it to the work; the watchdog never
-// waits for the count.
+// waits for the count. A count still being written at the budget is a
+// state folder that hangs, named, which only the user can fix (CR-2,
+// round 5); one not counted yet is retried by stopping again.
 func TestTheWatchdogNeverWaitsForAStopsCount(t *testing.T) {
 	tests := []struct {
 		name       string
 		deps       func(*testing.T) DepsFactory
 		countAfter time.Duration
-		want       string
+		wants      []string
+		unwants    string
 	}{
-		{"its count is being written", func(*testing.T) DepsFactory { return failingStop }, testCountAfter, "its count was still being written"},
-		{"it was not counted yet", func(t *testing.T) DepsFactory { return newStuck(t).deps }, time.Hour, "it was not counted before its budget ran out"},
+		{"its count is being written", func(*testing.T) DepsFactory { return failingStop }, testCountAfter,
+			[]string{"its count was still being written", `"/state/here" (MILLENNIUM_STATE_DIR), did not finish`, domain.UserOnlyFix}, "stopping again retries it"},
+		{"it was not counted yet", func(t *testing.T) DepsFactory { return newStuck(t).deps }, time.Hour,
+			[]string{"it was not counted before its budget ran out", "stopping again retries it"}, "state folder"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("MILLENNIUM_STATE_DIR", "/state/here")
 			attempts := stuckAttempts{newStuck(t)}
 			r := startCountedHook(t, tt.deps(t), attempts, map[string]any{"hook_event_name": "Stop", "cwd": "/r", "session_id": "s"}, nil, tt.countAfter)
 			code := receive(t, r.exited, testBudget+time.Second, "answer from the watchdog")
-			assertUncountedAnswer(t, code, r.stdout.String(), tt.want)
+			assertUncountedAnswer(t, code, r.stdout.String(), tt.wants, tt.unwants)
 		})
 	}
 }
 
 // assertUncountedAnswer checks a Stop blocked by the watchdog without a
-// count: one JSON block, exit 0, saying why.
-func assertUncountedAnswer(t *testing.T, code int, stdout, want string) {
+// count: one JSON block, exit 0, saying why and what to do (wants), and
+// not unwants.
+func assertUncountedAnswer(t *testing.T, code int, stdout string, wants []string, unwants string) {
 	t.Helper()
 	var out map[string]any
 	if err := json.Unmarshal([]byte(stdout), &out); err != nil || code != 0 || out["decision"] != "block" {
 		t.Fatalf("exit %d, answer %q (%v); want one JSON block and exit 0", code, stdout, err)
 	}
-	assertSaysAll(t, fmt.Sprint(out["reason"]), []string{"this Stop could not be counted", want, "stopping again retries it"})
-	if strings.Contains(fmt.Sprint(out["reason"]), "state folder") {
-		t.Fatalf("%q: the state folder is not why a Stop out of budget was not counted (CR-5)", out["reason"])
+	assertSaysAll(t, fmt.Sprint(out["reason"]), append([]string{"this Stop could not be counted"}, wants...))
+	if strings.Contains(fmt.Sprint(out["reason"]), unwants) {
+		t.Fatalf("%q says %q, which is not what to do about why it was not counted (CR-5, CR-2 round 5)", out["reason"], unwants)
 	}
 }

@@ -29,21 +29,27 @@ type HookRepository struct {
 	// Root is its folder as found from files, for messages; "" when no
 	// file shows it.
 	Root string
+	// Role is which of the project's repositories it is, for one of them.
+	Role domain.ProjectRole
 	Open func(ctx context.Context) (RepositoryHooks, error)
 }
 
 // SessionRepositories are the repositories one hook event checks (SR-24
 // to SR-24d).
 type SessionRepositories struct {
-	// Project are the project's repositories: the nearest at or above
-	// CLAUDE_PROJECT_DIR first, then each enclosing one.
+	// Project are the project's repositories: the nearest at or above the
+	// project's folder first, unless it is left out, then each enclosing
+	// one, each with its Role.
 	Project []HookRepository
+	// Source is where the project's folder came from, which the
+	// project's name gives (SR-24f).
+	Source domain.ProjectFolderSource
 	// Own is the working directory's repository when that may be another
 	// one, a linked worktree of the project included, or nil. It is
 	// checked as well, never in the project's place (SR-24c).
 	Own *HookRepository
 	// Outside says that the working directory lies outside the checkout
-	// of Project[0] (SR-24f).
+	// of Project[0], the nearest one when it is kept (SR-24f).
 	Outside bool
 }
 
@@ -73,13 +79,13 @@ func (u *CheckSession) Empty() bool {
 // outside its checkout, names that repository; a failure, which comes
 // from the project's own files, says that only the user can fix it.
 func (u *CheckSession) Guard(ctx context.Context) (domain.GuardDecision, error) {
-	for i, r := range u.repos.Project {
+	for _, r := range u.repos.Project {
 		decision, err := guard(ctx, r)
 		if err != nil {
-			return domain.GuardDecision{}, u.projectFailure(i, r.Root, err)
+			return domain.GuardDecision{}, u.projectFailure(r, err)
 		}
 		if decision.Deny {
-			return u.projectDeny(i, r.Root, decision), nil
+			return u.projectDeny(r, decision), nil
 		}
 	}
 	if u.repos.Own == nil {
@@ -106,33 +112,40 @@ func guard(ctx context.Context, r HookRepository) (domain.GuardDecision, error) 
 	return hooks.Guard(ctx)
 }
 
-// projectDeny is decision, a deny of the project's repository i at root,
-// headed by that repository's name when the agent works outside it, with
-// the engine's prefix once (MR-10).
-func (u *CheckSession) projectDeny(i int, root string, decision domain.GuardDecision) domain.GuardDecision {
-	if u.repos.Outside || i > 0 {
-		decision.Reason = domain.ReasonPrefix + u.projectGuard(i, root) + ": " + strings.TrimPrefix(decision.Reason, domain.ReasonPrefix)
+// projectDeny is decision, a deny of the project's repository r, headed
+// by that repository's name when the agent works outside it, with the
+// engine's prefix once (MR-10).
+func (u *CheckSession) projectDeny(r HookRepository, decision domain.GuardDecision) domain.GuardDecision {
+	if u.headed(r.Role) {
+		decision.Reason = domain.ReasonPrefix + domain.SessionProjectGuard(u.projectName(r.Role, r.Root)) + ": " + strings.TrimPrefix(decision.Reason, domain.ReasonPrefix)
 	}
 	return decision
 }
 
 // projectFailure is err, the failure of the guard of the project's
-// repository i at root, which comes from that repository's own files,
-// headed by its name when the agent works outside it.
-func (u *CheckSession) projectFailure(i int, root string, err error) error {
-	if u.repos.Outside || i > 0 {
-		return fmt.Errorf("%s: %w; %s", u.projectGuard(i, root), err, domain.UserOnlyFix)
+// repository r, which comes from that repository's own files, headed by
+// its name when the agent works outside it.
+func (u *CheckSession) projectFailure(r HookRepository, err error) error {
+	if u.headed(r.Role) {
+		return fmt.Errorf("%s: %w; %s", domain.SessionProjectGuard(u.projectName(r.Role, r.Root)), err, domain.UserOnlyFix)
 	}
 	return fmt.Errorf("%w; %s", err, domain.UserOnlyFix)
 }
 
-// projectGuard heads what the guard of the project's repository i, at
-// root, says.
-func (u *CheckSession) projectGuard(i int, root string) string {
-	if i > 0 {
-		return domain.SessionProjectGuard(domain.EnclosingProject(root))
+// headed reports whether what a project's repository in role says to the
+// agent is headed by its name: always for one around the project, and
+// for the nearest while the agent works outside its checkout (SR-24f).
+func (u *CheckSession) headed(role domain.ProjectRole) bool {
+	return role == domain.EnclosingRepository || u.repos.Outside
+}
+
+// projectName names the project's repository in role at root, the
+// nearest by where the project's folder came from (SEC-2, round 5).
+func (u *CheckSession) projectName(role domain.ProjectRole, root string) string {
+	if role == domain.EnclosingRepository {
+		return domain.EnclosingProject(root)
 	}
-	return domain.SessionProjectGuard(domain.SessionProject(root))
+	return domain.SessionProject(root, u.repos.Source)
 }
 
 // Briefing is the config of the repository a new session or subagent

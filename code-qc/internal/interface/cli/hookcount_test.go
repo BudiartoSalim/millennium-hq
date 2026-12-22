@@ -96,27 +96,40 @@ func TestAStopThatPanicsIsCountedAndEscalates(t *testing.T) {
 	}
 }
 
-// CR-5 (MR-9): an uncounted Stop's advice follows its cause: the state
-// folder, which only the user can fix, only when the counter's store
-// failed; a Stop whose budget ran out before it was counted, or while its
-// count was being written, is told that stopping again retries it.
+// CR-5 (MR-9), CR-2 (round 5): an uncounted Stop's advice follows its
+// cause. A Stop whose budget ran out before it was counted is told that
+// stopping again retries it. One whose count was still being written at
+// the budget, a write that ran for minutes, is told that the state
+// folder's file system may hang, with the folder named as the hook's
+// environment sets it, and that only the user can fix it, not to stop
+// again. A failing store gets the state folder's requirements, which only
+// the user can fix.
 func TestAnUncountedStopsAdviceFollowsItsCause(t *testing.T) {
-	const stateFolder, retry = "engine's state folder (MILLENNIUM_STATE_DIR", "stopping again retries it"
+	const stateFolder, retry, hung = "engine's state folder (MILLENNIUM_STATE_DIR", "stopping again retries it", "the file system there may be hung"
 	tests := []struct {
-		name          string
-		cause         error
-		want, unwants string
+		name           string
+		cause          error
+		stateDir, data string
+		wants          []string
+		unwants        string
 	}{
-		{"the store failed", fmt.Errorf("count stop attempts: %w", errors.New("read-only file system")), stateFolder, retry},
-		{"not counted before the budget", usecase.ErrNotCounted, retry, stateFolder},
-		{"its count still being written", usecase.ErrCountInFlight, retry, stateFolder},
+		{"the store failed", fmt.Errorf("count stop attempts: %w", errors.New("read-only file system")), "", "", []string{stateFolder, domain.UserOnlyFix}, retry},
+		{"not counted before the budget", usecase.ErrNotCounted, "/state", "", []string{retry}, "state folder"},
+		{"its count still being written, MILLENNIUM_STATE_DIR set", usecase.ErrCountInFlight, "/state\n\x1b[2J", "/data",
+			[]string{hung, `state folder, "/state\n\x1b[2J" (MILLENNIUM_STATE_DIR), did not finish`, domain.UserOnlyFix}, retry},
+		{"its count still being written, in the plugin's data", usecase.ErrCountInFlight, "", "/data",
+			[]string{hung, `within the plugin's data directory "/data" (CLAUDE_PLUGIN_DATA)`, domain.UserOnlyFix}, retry},
+		{"its count still being written, neither set", usecase.ErrCountInFlight, "", "",
+			[]string{hung, "millennium's folder in your user cache directory", domain.UserOnlyFix}, retry},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("MILLENNIUM_STATE_DIR", tt.stateDir)
+			t.Setenv("CLAUDE_PLUGIN_DATA", tt.data)
 			message := uncountedMessage(usecase.StopVerdict{Block: true, Uncounted: tt.cause, Runs: []usecase.StopRun{{Report: projectFailing}}})
-			if !strings.Contains(message, "this Stop could not be counted") || !strings.Contains(message, tt.cause.Error()) ||
-				!strings.Contains(message, tt.want) || strings.Contains(message, tt.unwants) {
-				t.Fatalf("%q: want it to say why, %q, and not %q", message, tt.want, tt.unwants)
+			assertSaysAll(t, message, append([]string{"this Stop could not be counted", tt.cause.Error()}, tt.wants...))
+			if strings.Contains(message, tt.unwants) || strings.Contains(message, "\x1b") {
+				t.Fatalf("%q: want it not to say %q, and every folder quoted", message, tt.unwants)
 			}
 		})
 	}

@@ -165,6 +165,7 @@ type fakeSession struct {
 	project []*sessionRepository
 	own     *sessionRepository
 	outside bool
+	source  domain.ProjectFolderSource
 	// panics, when set, is what finding the session panics with.
 	panics any
 }
@@ -174,9 +175,9 @@ func (s *fakeSession) find(context.Context, string) (Session, error) {
 	if s.panics != nil {
 		panic(s.panics)
 	}
-	session := Session{Problem: s.problem, Outside: s.outside}
+	session := Session{Problem: s.problem, Outside: s.outside, Source: s.source}
 	for _, r := range s.project {
-		session.Project = append(session.Project, SessionRepository{Root: r.root, Open: r.open})
+		session.Project = append(session.Project, SessionRepository{Root: r.root, Role: r.role, Open: r.open})
 	}
 	if s.own != nil {
 		session.OwnRoot = s.own.root
@@ -193,6 +194,8 @@ type sessionRepository struct {
 	root   string
 	err    error
 	closed int
+	// role is which of the project's repositories it is.
+	role domain.ProjectRole
 }
 
 // open is the repository's dependencies, or its error.

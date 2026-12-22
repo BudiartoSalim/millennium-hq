@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/toolpath"
 )
 
@@ -27,11 +28,15 @@ type Session struct {
 	folders  *agentFolders
 	// here is the repository around the directory, start, and project the
 	// project's repositories: the nearest at or above the project's
-	// folder, then each enclosing one (see enclosingRepositories). problem
-	// says why every hook blocks, or is nil.
+	// folder, unless it is left out (see walkProject), then each enclosing
+	// one (see enclosingRepositories). nearest says whether project begins
+	// with the nearest, and source where the project's folder came from.
+	// problem says why every hook blocks, or is nil.
 	here    anchor
 	start   string
 	project []anchor
+	nearest bool
+	source  domain.ProjectFolderSource
 	problem error
 }
 
@@ -79,7 +84,7 @@ func (s *Session) findProject(kind sessionKind) {
 	value := os.Getenv(projectDirVariable)
 	if value == "" {
 		if kind == forHook {
-			s.walkProject(s.start, fromHookCwd)
+			s.walkProject(s.start, domain.FromHookCwd)
 		}
 		return
 	}
@@ -97,17 +102,19 @@ func (s *Session) findProject(kind sessionKind) {
 		s.folders.addAround(dir)
 		return
 	}
-	s.walkProject(dir, fromProjectDir)
+	s.walkProject(dir, domain.FromProjectDir)
 }
 
 // walkProject finds the project's repositories from its folder, dir, as
 // SR-24b says: the nearest at or above it, then each enclosing one, and a
 // folder from dir up to the root that holds the config file but no `.git`
-// is the session's problem, unless it has one already.
-func (s *Session) walkProject(dir string, source projectSource) {
+// is the session's problem, unless it has one already. The nearest is left
+// out when its `.git` cannot be read and it holds no config file.
+func (s *Session) walkProject(dir string, source domain.ProjectFolderSource) {
+	s.source = source
 	nearest := s.folders.addAround(dir)
 	if nearest.root != "" && (nearest.err == nil || holdsConfig(nearest.root)) {
-		s.project = append(s.project, nearest)
+		s.project, s.nearest = append(s.project, nearest), true
 	}
 	if nearest.root != "" {
 		s.project = append(s.project, s.folders.enclosingRepositories(nearest.root)...)
@@ -132,6 +139,21 @@ func (s *Session) ProjectRoots() []string {
 	}
 	return roots
 }
+
+// ProjectRole is which of the project's repositories the one ProjectRoots
+// lists at i is: the nearest at or above the project's folder, or one
+// around it, told by what the walk found, not by where it is listed, since
+// the nearest may be left out (SEC-2, round 5).
+func (s *Session) ProjectRole(i int) domain.ProjectRole {
+	if i == 0 && s.nearest {
+		return domain.NearestRepository
+	}
+	return domain.EnclosingRepository
+}
+
+// ProjectSource is where the project's folder came from:
+// CLAUDE_PROJECT_DIR or, without it, the hook's cwd.
+func (s *Session) ProjectSource() domain.ProjectFolderSource { return s.source }
 
 // OwnRepository reports whether the directory may lie in a repository that
 // is none of the project's, so that a hook opens it as well (see
