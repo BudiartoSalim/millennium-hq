@@ -78,19 +78,6 @@ func splitBy(p string, syntax pathSyntax) []string {
 	return append(parts, p[start:])
 }
 
-// projectSource is where the project's folder comes from, as a message
-// names it.
-type projectSource string
-
-const (
-	// fromProjectDir is CLAUDE_PROJECT_DIR, which Claude Code sets.
-	fromProjectDir projectSource = "the folder the session started in (" + projectDirVariable + ")"
-	// fromHookCwd is the hook's cwd, which stands for the project's folder
-	// when CLAUDE_PROJECT_DIR is not set: pi runs every hook with the
-	// session's fixed folder as its cwd (U-34).
-	fromHookCwd projectSource = "the hook's working directory (`cwd`), which stands for the session's folder while " + projectDirVariable + " is not set (as under pi)"
-)
-
 // missingGitError is the error of a project whose `.git` is missing or
 // moved, or nil (SR-24b, T4): a folder from dir, the project's folder, up
 // to the root of the file system that holds the config file and is none
@@ -100,7 +87,7 @@ const (
 // hook would see one; so is one whose `.git` cannot be looked at. The walk
 // goes past every `.git` it meets, so a repository an agent made below
 // the moved one hides nothing (U-34).
-func missingGitError(files *osFiles, dir string, repositories []string, source projectSource) error {
+func missingGitError(files *osFiles, dir string, repositories []string, source domain.ProjectFolderSource) error {
 	if resolved, err := resolvePath(files, dir); err == nil {
 		dir = resolved
 	}
@@ -108,7 +95,7 @@ func missingGitError(files *osFiles, dir string, repositories []string, source p
 		if !slices.Contains(repositories, dir) && holdsConfig(dir) {
 			return fmt.Errorf("the project's `.git` is missing or moved: %s holds %s but no `.git`, and it is %s or a folder above it, so this repository is opted in but cannot be checked; "+
 				"restore its `.git` (a renamed `.git` stops every check); %s",
-				domain.QuoteUntrusted(dir, maxPathShown), domain.ConfigPath, source, domain.UserOnlyFix)
+				domain.QuoteUntrusted(dir, maxPathShown), domain.ConfigPath, source.Folder(), domain.UserOnlyFix)
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {

@@ -987,6 +987,41 @@ func TestARepositoryMadeInTheSessionsFolderDoesNotHideTheOneAroundIt(t *testing.
 	}
 }
 
+// SEC-2 (round 5): when the nearest repository at the session's folder is
+// left out (a `.git` there that cannot be read, and no config), the
+// opted-in repository around it, the first the session checks, is named
+// as one around the session's project, never as the session's project,
+// with CLAUDE_PROJECT_DIR set or, as under pi, not.
+func TestARepositoryAroundALeftOutNearestOneIsNamedSo(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a folder's read permission is no mode bit on Windows")
+	}
+	for _, source := range projectDirs {
+		t.Run(source.name, func(t *testing.T) {
+			outer := optedInProject(t)
+			sub := filepath.Join(outer, "svc")
+			unreadable := filepath.Join(sub, ".git")
+			if err := os.MkdirAll(unreadable, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(unreadable, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(unreadable, 0o755) })
+			if _, err := os.ReadDir(unreadable); err == nil {
+				t.Skip("this user reads folders of mode 000 (root?)")
+			}
+			setProjectDir(t, source.of(sub))
+			failingChange(t, outer, "outer change")
+			_, out := runHook(t, stopEvent("Stop", sub))
+			assertSays(t, "Stop", out, `"decision":"block"`, "outer change", "an opted-in repository around the session's project")
+			if strings.Contains(out, "in the session's project") {
+				t.Fatalf("Stop: %q names the repository around the project as the session's project", out)
+			}
+		})
+	}
+}
+
 // moveGit renames the `.git` of the repository at root, as T4's agent does.
 func moveGit(t *testing.T, root string) {
 	t.Helper()

@@ -82,21 +82,25 @@ func (t *Tools) runPinned(ctx context.Context, dir string, toolchain domain.GoTo
 
 // runProject runs a project tool from dir, found on the user's PATH, with
 // the engine's environment, unchanged (a nil cmd.Env is the process's own):
-// the engine never sets, overrides or appends a variable.
-func (t *Tools) runProject(ctx context.Context, dir, name string, args ...string) (output, error) {
+// the engine never sets, overrides or appends a variable. skip is the
+// tool's rule for the folders below dir (see loadingItsFolder).
+func (t *Tools) runProject(ctx context.Context, dir string, skip starter.TreeSkip, name string, args ...string) (output, error) {
 	cmd := starter.Command(ctx, name, args...)
 	cmd.Dir = t.abs(dir)
-	return t.run(loadingItsFolder(cmd))
+	return t.run(loadingItsFolder(cmd, skip))
 }
 
 // loadingItsFolder is cmd, a tool that loads the folder it runs in whole,
 // with the folders below it (tsc -p ., mypy following imports, npm reading
-// the packages), with that tree among its Inputs: a timeout's message
-// names a special file found there, such as a named pipe left as a source
-// file (SR-22g). The tree is looked at only on a timeout. The go command
-// gets its module's tree from goenv.
-func loadingItsFolder(cmd *starter.Cmd) *starter.Cmd {
+// the packages), with that tree among its Inputs, and skip, the tool's
+// own rule for the folders below it: a timeout's message names a special
+// file found there, such as a named pipe left as a source file in a
+// folder the tool loads, `_internal` included for tsc and mypy (SR-22g,
+// CR-3). The tree is looked at only on a timeout. The go command gets its
+// module's tree, and its rule, from goenv.
+func loadingItsFolder(cmd *starter.Cmd, skip starter.TreeSkip) *starter.Cmd {
 	cmd.Inputs.Trees = []string{cmd.Dir}
+	cmd.Inputs.Skip = skip
 	return cmd
 }
 
@@ -244,7 +248,7 @@ func (t *Tools) runTsc(ctx context.Context, compiler *tsrelease.Compiler, dir st
 	if err != nil {
 		return output{}, err
 	}
-	return t.run(loadingItsFolder(cmd))
+	return t.run(loadingItsFolder(cmd, starter.SkipTypeScript))
 }
 
 // Mypy type-checks files from dir.
@@ -253,7 +257,7 @@ func (t *Tools) Mypy(ctx context.Context, dir string, files []string) ([]domain.
 	for _, f := range files {
 		args = append(args, filepath.FromSlash(domain.Relative(f, dir)))
 	}
-	out, err := t.runProject(ctx, dir, "mypy", args...)
+	out, err := t.runProject(ctx, dir, starter.SkipMypy, "mypy", args...)
 	if err != nil || out.exitCode > 1 {
 		return nil, toolFailure("mypy", out, err)
 	}
@@ -365,7 +369,7 @@ func (t *Tools) NpmAuditSignatures(ctx context.Context, dir string) error {
 	if info, err := os.Stat(filepath.Join(t.abs(dir), "node_modules")); err != nil || !info.IsDir() {
 		return nil
 	}
-	out, err := t.runProject(ctx, dir, "npm", "audit", "signatures")
+	out, err := t.runProject(ctx, dir, starter.SkipUnloaded, "npm", "audit", "signatures")
 	if err != nil || out.exitCode != 0 {
 		return toolFailure("npm audit signatures", out, err)
 	}

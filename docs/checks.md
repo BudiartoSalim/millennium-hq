@@ -146,9 +146,14 @@ the files that program reads are looked at: git's own files and the
 `bash -n`, `shellcheck` or `gofmt`. A tool that loads whole packages or a whole
 project (`go vet`, `go test`, `tsc`, `mypy`, `npm`) also reads files no
 one gave it, so for it the engine looks through the folder it ran in and
-the folders below it, but those the tools skip (names that start with `.`
-or `_`, `testdata`, `node_modules`) and links: a named pipe left as a
-`.go` file in a package `go vet` loads is named too. The engine looks at
+the folders below it, but links and the folders that tool skips: for the
+go command (and `npm`) names that start with `.` or `_`, `testdata` and
+`node_modules`; for `tsc` names that start with `.`, `node_modules`,
+`bower_components` and `jspm_packages`; for `mypy` names that start with
+`.` (its `.mypy_cache` included), `__pycache__`, `site-packages` and
+`node_modules`. A named pipe left as a `.go` file in a package `go vet`
+loads is named too, and so is one left in `src/_internal/` for `tsc` or
+in a `_private` package for `mypy`, which load those folders. The engine looks at
 most at 4,096 files, and through folders for at most a second, and only
 once a program did not finish. Each value is quoted and cut to 200
 characters:
@@ -186,7 +191,11 @@ about, and those paths; for a call that reads the whole working tree
 looks through the tree as it does for a tool that loads whole packages,
 but passing over `.git` alone, since git enters every folder it does not
 ignore, `testdata`, `.github`, `_tools` and `node_modules` included: so a
-named pipe left as a `.gitignore` in any folder is named:
+named pipe left as a `.gitignore` in any folder is named. `node_modules`
+folders, which git mostly ignores and which can hold more files than the
+engine looks at, are looked through last, after every other folder, so a
+large one does not keep a named pipe deeper in your own folders from
+being named:
 
 ```
 millennium-code-qc: BLOCKED: find repository root: git rev-parse --absolute-git-dir --path-format=absolute --git-common-dir --show-toplevel: "git" did not finish within 10m0s, so the engine stopped it and what it checks was not checked; it ran as "git" "-c" "core.fsmonitor=false" "-c" "safe.bareRepository=explicit" "-c" "alias.remote-%.command=" "-C" "/work/app" "rev-parse" "--absolute-git-dir" "--path-format=absolute" "--git-common-dir" "--show-toplevel"; "/work/app/.git/HEAD" is a named pipe: a program that reads such a file waits on it without end, so replace each with a regular file or remove it
@@ -1051,7 +1060,7 @@ What blocks, and what to do:
 | `git says "X" is in no repository, but the engine found the .git of "Y", whose working tree holds .millennium/config.json` | `GIT_DIR`, `GIT_CEILING_DIRECTORIES` or a mount boundary hides an opted-in repository from git, so the hooks would pass it unchecked. Without the config file there, git's answer stands: outside any repository. | Unset them (`env -u GIT_DIR -u GIT_CEILING_DIRECTORIES claude`), or set `GIT_DISCOVERY_ACROSS_FILESYSTEM=1` across a mount. |
 | `CLAUDE_PROJECT_DIR is "X", which is not an absolute path` (or `has a .. part`, `is not a directory but ...`, `cannot be looked at`) | Every hook checks the session's project, the repository `CLAUDE_PROJECT_DIR` lies in (see [Which repositories the hooks check](hooks.md#which-repositories-the-hooks-check)), and a value that names no folder leaves the project unknown. Every hook blocks; a Stop blocked so counts toward the 3 like any other. | Start the session again from the project's folder without setting the variable yourself, or leave it empty: Claude Code sets it. |
 | ``the project's `.git` is missing or moved: "X" holds .millennium/config.json but no `.git` `` | A folder from the session's folder (`CLAUDE_PROJECT_DIR`, or the hook's working directory when the variable is not set, as under pi) up to the root holds the config but no `.git`, as when the project's `.git` was renamed: the project is opted in but cannot be checked, and the hooks would otherwise check another repository or none. The walk goes past every `.git` on the way, so a repository made below the moved one changes nothing. Every hook blocks. | Only you can fix it: put the `.git` back. Agents must not touch it. |
-| `this Stop could not be counted, so it is blocked and cannot be let go after 3 attempts: ...` | The Stop could not be counted (see [Hooks](hooks.md#what-each-hook-does)): the counter's store failed (the state folder cannot be written, or a counter file is not a regular file), or the hook's budget ran out before the Stop was counted or while its count was being written. Only a Stop that checked an opted-in repository, or one that could not be checked, is blocked; such a Stop is not counted, so it does not escalate. | When the store failed, the message names the state folder (`MILLENNIUM_STATE_DIR`, else the plugin's data directory): make it writable by you, and remove a counter file there that is not a regular file; only you can do this. When the budget ran out, the message says so: stopping again retries, and nothing needs fixing. |
+| `this Stop could not be counted, so it is blocked and cannot be let go after 3 attempts: ...` | The Stop could not be counted (see [Hooks](hooks.md#what-each-hook-does)): the counter's store failed (the state folder cannot be written, or a counter file is not a regular file), or the hook's budget ran out before the Stop was counted or while its count was being written. Only a Stop that checked an opted-in repository, or one that could not be checked, is blocked; such a Stop is not counted, so it does not escalate. | When the store failed, the message names the state folder (`MILLENNIUM_STATE_DIR`, else the plugin's data directory): make it writable by you, and remove a counter file there that is not a regular file; only you can do this. When the budget ran out before the Stop was counted, the message says so: stopping again retries, and nothing needs fixing. When its count was still being written at the budget, the counter's write in the state folder had run for minutes, so the file system there may be hung (a stuck network or Windows drive, a full or failing disk): the message names the folder (`MILLENNIUM_STATE_DIR`, else the one in the plugin's data directory, `CLAUDE_PLUGIN_DATA`) and says only you can fix it; stopping again would hang the same way. Make that folder's file system respond again, or set `MILLENNIUM_STATE_DIR` to a folder on another one. |
 | `the engine failed while it checked this Stop (an engine bug; please report it): ...` | The engine panicked somewhere on a Stop's way, from finding the session to answering. The Stop is blocked and counted like any that could not be checked, so it escalates after 3. | Report it, with the message. |
 | `git does not take this repository from where the engine found it: git's git directory "X" and common directory "Y" are not ...` | `GIT_COMMON_DIR` in the environment, or a `.git` file or `commondir` changed while the engine read it. Only an opted-in repository is refused. | Unset `GIT_COMMON_DIR`; otherwise run the hook again. |
 | `git reported "a\\b", whose name holds a backslash` | A changed, untracked or listed file's name holds a backslash. A backslash separates paths on Windows, where the same name leads elsewhere, so the engine accepts none in a name. | Rename the file. |

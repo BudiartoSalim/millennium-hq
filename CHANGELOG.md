@@ -142,7 +142,12 @@ decisions and evidence are in
   Without `CLAUDE_PROJECT_DIR`, as under pi, the hook's working directory,
   the folder the session started in, stands for it: pi's sessions, and
   the agents `millennium_agent` starts in `.pi/worktrees/`, now also check
-  every opted-in repository around their folder. See docs/hooks.md and
+  every opted-in repository around their folder; their messages name the
+  hook's `cwd`, not `CLAUDE_PROJECT_DIR`, as where the project's folder
+  came from, and a repository around the project is never called the
+  session's project. Without a sandbox, an agent that renames the
+  session's folder can still leave the project unchecked: a known limit
+  until the pi extension pins that folder. See docs/hooks.md and
   docs/pi.md.
 - **A `CLAUDE_PROJECT_DIR` the engine cannot use blocks every hook**: a
   relative path, one with a `..` part, or one that names no folder. So
@@ -208,7 +213,8 @@ decisions and evidence are in
   included, is never read as an answer. A tool that loads whole packages
   or a project (`go vet`, `go test`, `tsc`, `mypy`) that does not finish
   names a named pipe left anywhere in the folders it loads, such as a
-  `.go` file no one gave it. See docs/checks.md and docs/hooks.md.
+  `.go` file no one gave it, or a file in `src/_internal/` for `tsc` and
+  `mypy`, each looked for by that tool's own rule of what it skips. See docs/checks.md and docs/hooks.md.
 - **Every hook answers within a budget below its harness timeout**: the
   guard 20 s, Stop and SubagentStop 540 s, SessionStart and SubagentStart
   100 s. A hook whose programs ran out of time answers as out of budget:
@@ -229,7 +235,9 @@ decisions and evidence are in
   counter that cannot be written blocks only a Stop that checked an
   opted-in repository, saying so; a Stop whose budget ran out before it
   was counted says that stopping again retries, with no advice about the
-  state folder. A counter file that is a named pipe or a link is refused
+  state folder; one whose count was still being written when its budget
+  ran out names the state folder, says its file system may be hung, and
+  that only you can fix it. A counter file that is a named pipe or a link is refused
   at once. An engine bug that panics anywhere on a Stop's way, from
   finding the session to answering, is a blocked Stop, counted, so it
   escalates after 3. See docs/hooks.md.
@@ -241,7 +249,8 @@ decisions and evidence are in
   names the variable and how to start without it. A git call that does not
   finish names a named pipe left as a `.gitignore` or `.gitattributes` in
   any folder it reads, `testdata`, `.github`, `_tools` and `node_modules`
-  included. See docs/checks.md.
+  included; `node_modules` is looked through last, so a large one does not
+  hide a pipe in your own folders. See docs/checks.md.
 - **Commands act on their own folder's repository only**: `gate`,
   `audit`, `scope`, `config explain`, `config apply` and `discover` never
   act on the session's project instead, and never look for repositories

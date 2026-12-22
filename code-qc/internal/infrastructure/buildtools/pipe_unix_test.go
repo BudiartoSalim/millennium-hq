@@ -71,3 +71,38 @@ func TestMypyTimeoutNamesAPipeInItsFolder(t *testing.T) {
 	_, err := newTools(t, root, toolpathtest.Trusted()).Mypy(ctx, "pkg", []string{"pkg/a.py"})
 	assertNamesThePipe(t, err, pipe)
 }
+
+// CR-3 (round 5): mypy loads a package whose folder starts with "_",
+// which the go command would skip; its timeout names a named pipe left
+// there as a module.
+func TestMypyTimeoutNamesAPipeInAnUnderscorePackage(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "mypy"), []byte("#!/bin/sh\nexec sleep 600\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	toolpathtest.FirstOnPath(t, bin)
+	root := repoWith(t, map[string]string{"pkg/a.py": "from _private import b\n", "pkg/_private/__init__.py": ""})
+	pipe := pipeIn(t, root, "pkg/_private/b.py")
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	_, err := newTools(t, root, toolpathtest.Trusted()).Mypy(ctx, "pkg", []string{"pkg/a.py"})
+	assertNamesThePipe(t, err, pipe)
+}
+
+// CR-3 (round 5): tsc's wildcards match folders starting with "_", which
+// the go command would skip; a type check that does not finish names a
+// named pipe left as a source file in src/_internal. The first check, of
+// the project as it is, makes the engine's copy of the compiler, so the
+// second's short deadline is spent in tsc.
+func TestTypeCheckTimeoutNamesAPipeInAnUnderscoreFolder(t *testing.T) {
+	root := tsProject(t, nil, map[string]string{"web/src/_internal/keep.ts": "export const k = 1;\n"})
+	tools := newTools(t, root, toolpathtest.Trusted(root))
+	if issues, err := tools.TypeCheck(t.Context(), "web"); err != nil || len(issues) != 0 {
+		t.Fatalf("TypeCheck = %+v, %v", issues, err)
+	}
+	pipe := pipeIn(t, root, "web/src/_internal/x.ts")
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_, err := tools.TypeCheck(ctx, "web")
+	assertNamesThePipe(t, err, pipe)
+}

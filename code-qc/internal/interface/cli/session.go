@@ -17,9 +17,12 @@ type Session struct {
 	// Problem, when set, blocks every hook: CLAUDE_PROJECT_DIR cannot be
 	// the project's, or the project's `.git` is missing (SR-24a, SR-24b).
 	Problem error
-	// Project are the project's repositories, the nearest at or above
-	// CLAUDE_PROJECT_DIR first.
+	// Project are the project's repositories, the nearest at or above the
+	// project's folder first, unless it is left out, each with its role.
 	Project []SessionRepository
+	// Source is where the project's folder came from: CLAUDE_PROJECT_DIR
+	// or, as under pi, the hook's cwd.
+	Source domain.ProjectFolderSource
 	// Own opens the repository a directory lies in: the event's cwd or,
 	// when that no longer exists, one of its parents. It is nil when the
 	// working directory's repository is one of the project's, or there
@@ -36,6 +39,9 @@ type Session struct {
 type SessionRepository struct {
 	// Root is its folder, as found from files.
 	Root string
+	// Role says whether it is the nearest repository at or above the
+	// project's folder or one around it.
+	Role domain.ProjectRole
 	Open func(ctx context.Context) (Deps, error)
 }
 
@@ -60,9 +66,9 @@ func (a *App) session(ctx context.Context, cwd string) (Session, error) {
 // checkSession is the use case that combines the answers of what s holds
 // for the hook event in.
 func (a *App) checkSession(s Session, in hookInput) *usecase.CheckSession {
-	repos := usecase.SessionRepositories{Outside: s.Outside}
+	repos := usecase.SessionRepositories{Outside: s.Outside, Source: s.Source}
 	for _, r := range s.Project {
-		repos.Project = append(repos.Project, usecase.HookRepository{Root: r.Root, Open: opener(in, r.Open)})
+		repos.Project = append(repos.Project, usecase.HookRepository{Root: r.Root, Role: r.Role, Open: opener(in, r.Open)})
 	}
 	if s.Own != nil {
 		own := func(ctx context.Context) (Deps, error) { return ownDeps(ctx, s.Own, in.Cwd) }

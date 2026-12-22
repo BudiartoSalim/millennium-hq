@@ -98,6 +98,33 @@ func TestAnUnreadableGitAboveCountsOnlyWithTheConfig(t *testing.T) {
 	}
 }
 
+// SEC-2 (round 5): each of the project's repositories has the role the
+// walk found it in, not the one its place in the list suggests: with the
+// nearest repository at the project's folder left out (its `.git` cannot
+// be read and it holds no config), the first listed is one around the
+// project. The session says where the project's folder came from.
+func TestTheProjectsRolesFollowTheWalk(t *testing.T) {
+	wantSource := []domain.ProjectFolderSource{domain.FromProjectDir, domain.FromHookCwd}
+	for i, source := range projectSources {
+		t.Run(source.name, func(t *testing.T) {
+			isolateGit(t)
+			outer, svc := optedInAround(t)
+			s := findSession(t, source.set(t, svc))
+			if !slices.Equal(s.ProjectRoots(), []string{svc, outer}) || s.ProjectRole(0) != domain.NearestRepository || s.ProjectRole(1) != domain.EnclosingRepository || s.ProjectSource() != wantSource[i] {
+				t.Fatalf("project %q, roles %d %d, source %d; want %s nearest, %s around it, source %d", s.ProjectRoots(), s.ProjectRole(0), s.ProjectRole(1), s.ProjectSource(), svc, outer, wantSource[i])
+			}
+			left := filepath.Join(outer, "left")
+			placeholder := filepath.Join(left, ".git")
+			mkdir(t, placeholder)
+			lockedT(t, placeholder)
+			s = findSession(t, source.set(t, left))
+			if !slices.Equal(s.ProjectRoots(), []string{outer}) || s.ProjectRole(0) != domain.EnclosingRepository {
+				t.Fatalf("with the nearest left out: project %q, role %d; want %s, around the project", s.ProjectRoots(), s.ProjectRole(0), outer)
+			}
+		})
+	}
+}
+
 // SR-24b: the same above an enclosing repository's place: an unreadable
 // enclosing `.git` counts only when its folder holds the config.
 func TestAnUnreadableEnclosingGitCountsOnlyWithTheConfig(t *testing.T) {

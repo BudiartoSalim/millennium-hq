@@ -11,10 +11,52 @@ func RepositoryAt(root string) string {
 	return "the repository at " + QuoteUntrusted(root, maxRootShown)
 }
 
+// ProjectFolderSource is where the hooks take the session's project
+// folder from (SR-24b).
+type ProjectFolderSource int
+
+const (
+	// FromProjectDir is CLAUDE_PROJECT_DIR, which Claude Code sets.
+	FromProjectDir ProjectFolderSource = iota
+	// FromHookCwd is the hook's cwd, which stands for the project's folder
+	// while CLAUDE_PROJECT_DIR is not set: pi runs every hook with the
+	// session's fixed folder as its cwd (U-34).
+	FromHookCwd
+)
+
+// Folder names the project's folder as it comes from source, in a
+// message.
+func (s ProjectFolderSource) Folder() string {
+	if s == FromHookCwd {
+		return "the hook's working directory (`cwd`), which stands for the session's folder while CLAUDE_PROJECT_DIR is not set (as under pi)"
+	}
+	return "the folder the session started in (CLAUDE_PROJECT_DIR)"
+}
+
+// ProjectRole is which of the session's project's repositories one is
+// (SR-24b).
+type ProjectRole int
+
+const (
+	// NearestRepository is the nearest repository at or above the
+	// project's folder: the session's project itself.
+	NearestRepository ProjectRole = iota
+	// EnclosingRepository is an opted-in repository around the project's
+	// folder, above the nearest one, or above where the nearest would be
+	// when that one is left out (its `.git` cannot be read and it holds no
+	// config).
+	EnclosingRepository
+)
+
 // SessionProject names the session's project, the repository at root
-// that CLAUDE_PROJECT_DIR lies in, which every hook of the session checks
-// wherever the agent works (SR-24f).
-func SessionProject(root string) string {
+// that the project's folder, from source, lies in, which every hook of
+// the session checks wherever the agent works (SR-24f): it names where
+// that folder comes from, CLAUDE_PROJECT_DIR or, as under pi, the hook's
+// cwd.
+func SessionProject(root string, source ProjectFolderSource) string {
+	if source == FromHookCwd {
+		return fmt.Sprintf("the session's project %s (the hook's `cwd`, as under pi, which sets no `CLAUDE_PROJECT_DIR`)", QuoteUntrusted(root, maxRootShown))
+	}
 	return fmt.Sprintf("the session's project %s (`CLAUDE_PROJECT_DIR`)", QuoteUntrusted(root, maxRootShown))
 }
 

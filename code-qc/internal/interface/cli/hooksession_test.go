@@ -100,10 +100,51 @@ func TestStopHookNamesTheSessionsProject(t *testing.T) {
 	if code, out := runHook(t, h, event); code != 0 || !strings.Contains(fmt.Sprint(out["systemMessage"]), "the work is NOT done") {
 		t.Fatalf("the fourth Stop: exit %d, output %v; want it escalated", code, out)
 	}
-	enclosing := &sessionRepository{stop: &fakeStop{report: projectFailing}, root: "/mono"}
+	enclosing := &sessionRepository{stop: &fakeStop{report: projectFailing}, root: "/mono", role: domain.EnclosingRepository}
 	h = &harness{session: &fakeSession{project: []*sessionRepository{{root: "/mono/svc"}, enclosing}}}
 	_, out := runHook(t, h, event)
 	assertSaysAll(t, fmt.Sprint(out["reason"]), []string{`in "/mono", an opted-in repository around the session's project`, "must not change them"})
+}
+
+// SEC-2 (round 5): the Stop's and the guard's headings name where the
+// project's folder came from, CLAUDE_PROJECT_DIR or, as under pi, the
+// hook's cwd, and a repository by its role: with the nearest left out,
+// the first one listed is named as one around the project.
+func TestHookHeadingsNameTheProjectsSourceAndRole(t *testing.T) {
+	skipUnixPaths(t)
+	tests := []struct {
+		name    string
+		source  domain.ProjectFolderSource
+		role    domain.ProjectRole
+		heading string
+		unwants string
+	}{
+		{"CLAUDE_PROJECT_DIR set", domain.FromProjectDir, domain.NearestRepository, "in the session's project \"/p\" (`CLAUDE_PROJECT_DIR`)", "the hook's `cwd`"},
+		{"CLAUDE_PROJECT_DIR not set", domain.FromHookCwd, domain.NearestRepository,
+			"in the session's project \"/p\" (the hook's `cwd`, as under pi, which sets no `CLAUDE_PROJECT_DIR`)", "(`CLAUDE_PROJECT_DIR`)"},
+		{"the nearest left out", domain.FromHookCwd, domain.EnclosingRepository, "in \"/p\", an opted-in repository around the session's project", "the session's project \"/p\""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			deny := &fakeGuard{decision: domain.GuardDecision{Deny: true, Reason: "millennium-code-qc: project rules are protected"}}
+			project := &sessionRepository{stop: &fakeStop{report: projectFailing}, guard: deny, root: "/p", role: tt.role}
+			h := &harness{session: &fakeSession{project: []*sessionRepository{project}, outside: true, source: tt.source}}
+			_, out := runHook(t, h, map[string]any{"hook_event_name": "Stop", "cwd": "/q", "session_id": "s"})
+			assertHeaded(t, fmt.Sprint(out["reason"]), tt.heading, tt.unwants)
+			h.stdout.Reset()
+			_, out = runHook(t, h, map[string]any{"hook_event_name": "PreToolUse", "cwd": "/q", "tool_name": "Write", "tool_input": map[string]any{"file_path": "/q/f.go"}})
+			specific, _ := out["hookSpecificOutput"].(map[string]any)
+			assertHeaded(t, fmt.Sprint(specific["permissionDecisionReason"]), tt.heading, tt.unwants)
+		})
+	}
+}
+
+// assertHeaded fails unless text says heading and not unwants.
+func assertHeaded(t *testing.T, text, heading, unwants string) {
+	t.Helper()
+	if !strings.Contains(text, heading) || strings.Contains(text, unwants) {
+		t.Errorf("%q: want it headed %q, and not to say %q", text, heading, unwants)
+	}
 }
 
 // SR-24c (U-33): a SubagentStop is decided as a Stop is: from a linked

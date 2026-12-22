@@ -5,6 +5,7 @@ package starter
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -267,6 +268,89 @@ func TestSpecialFilesUnderGitsRuleSkipsOnlyGit(t *testing.T) {
 	slices.SortFunc(got, func(a, b domain.SpecialFile) int { return strings.Compare(a.Path, b.Path) })
 	slices.SortFunc(want, func(a, b domain.SpecialFile) int { return strings.Compare(a.Path, b.Path) })
 	if !equalSpecials(got, want) {
+		t.Fatalf("SpecialFiles = %v\nwant %v", got, want)
+	}
+}
+
+// sortedSpecials is files sorted by path, to compare where a listing's
+// order does not matter.
+func sortedSpecials(files []domain.SpecialFile) []domain.SpecialFile {
+	sorted := slices.Clone(files)
+	slices.SortFunc(sorted, func(a, b domain.SpecialFile) int { return strings.Compare(a.Path, b.Path) })
+	return sorted
+}
+
+// pipeInEach makes each of folders in root, with a named pipe x in it.
+func pipeInEach(t *testing.T, root string, folders []string) {
+	t.Helper()
+	for _, dir := range folders {
+		if err := os.Mkdir(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Mkfifo(filepath.Join(root, dir, "x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// CR-3 (round 5): the rules of the tools that load whole packages or
+// projects each pass over the folders that tool does not load, and only
+// those: tsc and mypy load folders starting with "_", and testdata, which
+// the go command skips (git's rule has its own test above).
+func TestEachToolsRuleSkipsOnlyWhatItDoesNotLoad(t *testing.T) {
+	folders := []string{"src", "_internal", "testdata", ".hidden", "node_modules", "bower_components", "__pycache__", "site-packages"}
+	tests := []struct {
+		name   string
+		rule   TreeSkip
+		looked []string
+	}{
+		{"go", SkipUnloaded, []string{"src", "bower_components", "site-packages"}},
+		{"tsc", SkipTypeScript, []string{"src", "_internal", "testdata", "__pycache__", "site-packages"}},
+		{"mypy", SkipMypy, []string{"src", "_internal", "testdata", "bower_components"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			pipeInEach(t, root, folders)
+			var want []domain.SpecialFile
+			for _, dir := range tt.looked {
+				want = append(want, domain.SpecialFile{Path: filepath.Join(root, dir, "x"), Kind: domain.SpecialNamedPipe})
+			}
+			got := SpecialFiles(Inputs{Root: root, Trees: []string{"."}, Skip: tt.rule})
+			if !equalSpecials(sortedSpecials(got), sortedSpecials(want)) {
+				t.Fatalf("SpecialFiles = %v\nwant %v", got, want)
+			}
+		})
+	}
+}
+
+// CR-1 (round 5): under git's rule a node_modules folder, which git
+// mostly ignores and which may hold more entries than the probe looks at,
+// is looked into only after every other folder, so it cannot use up the
+// looks before a named pipe deeper in the folders git walks.
+func TestABulkNodeModulesCannotHideAPipeFromGitsProbe(t *testing.T) {
+	root := t.TempDir()
+	for i := range 80 {
+		dir := filepath.Join(root, "node_modules", fmt.Sprintf("p%02d", i))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for j := range 60 {
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%02d.js", j)), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	deep := filepath.Join(root, "src", "a", "b")
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pipe := filepath.Join(deep, ".gitignore")
+	if err := syscall.Mkfifo(pipe, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := []domain.SpecialFile{{Path: pipe, Kind: domain.SpecialNamedPipe}}
+	if got := SpecialFiles(Inputs{Root: root, Trees: []string{"."}, Skip: SkipGitDir}); !equalSpecials(got, want) {
 		t.Fatalf("SpecialFiles = %v\nwant %v", got, want)
 	}
 }

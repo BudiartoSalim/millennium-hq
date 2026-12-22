@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -254,15 +255,39 @@ func uncountedMessage(v usecase.StopVerdict) string {
 }
 
 // uncountedAdvice is what to do about cause, why a Stop was not counted:
-// a Stop whose budget ran out first needs nothing but another Stop (MR-9);
-// anything else is the counter's store, the engine's state folder, which
+// a Stop whose budget ran out before it was counted needs nothing but
+// another Stop (MR-9); a count still being written at the budget is a
+// write to the state folder that has run for minutes, so the file system
+// there is stuck, and stopping again would only loop (CR-2, round 5);
+// anything else is the counter's store, the state folder. Both of those
 // only the user can fix.
 func uncountedAdvice(cause error) string {
-	if errors.Is(cause, usecase.ErrNotCounted) || errors.Is(cause, usecase.ErrCountInFlight) {
+	switch {
+	case errors.Is(cause, usecase.ErrNotCounted):
 		return "The Stop ran out of its budget before it could be counted; stopping again retries it."
+	case errors.Is(cause, usecase.ErrCountInFlight):
+		return "The Stop counter's write in the engine's state folder, " + stateFolderShown() + ", did not finish within the Stop's budget, so the file system there may be hung; " +
+			"check that folder and the disk it is on; " + domain.UserOnlyFix + "."
 	}
 	return "The Stop counter lives in the engine's state folder (MILLENNIUM_STATE_DIR, else the plugin's data directory), which must be writable by the user who runs the hooks and hold no counter file that is not a regular file; " +
 		domain.UserOnlyFix + "."
+}
+
+// maxStateFolderShown bounds the state folder in a message.
+const maxStateFolderShown = 200
+
+// stateFolderShown names the engine's state folder as the hook's
+// environment sets it, quoted and bounded: MILLENNIUM_STATE_DIR, else the
+// folder within the plugin's data directory, else where the engine looks
+// when neither is set.
+func stateFolderShown() string {
+	if dir := os.Getenv("MILLENNIUM_STATE_DIR"); dir != "" {
+		return domain.QuoteUntrusted(dir, maxStateFolderShown) + " (MILLENNIUM_STATE_DIR)"
+	}
+	if dir := os.Getenv("CLAUDE_PLUGIN_DATA"); dir != "" {
+		return "within the plugin's data directory " + domain.QuoteUntrusted(dir, maxStateFolderShown) + " (CLAUDE_PLUGIN_DATA)"
+	}
+	return "which neither MILLENNIUM_STATE_DIR nor the plugin's data directory (CLAUDE_PLUGIN_DATA) sets, so millennium's folder in your user cache directory"
 }
 
 // stopMessage is each run's report, or the problem that kept it from

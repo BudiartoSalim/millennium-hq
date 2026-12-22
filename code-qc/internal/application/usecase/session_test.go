@@ -25,6 +25,8 @@ type fakeHooks struct {
 	// closed how often it was released.
 	openErr       error
 	stops, closed int
+	// role is which of the project's repositories it is, for one of them.
+	role domain.ProjectRole
 }
 
 func (f *fakeHooks) Root() string { return f.root }
@@ -42,7 +44,7 @@ func (f *fakeHooks) Close() { f.closed++ }
 
 // repository is f as a HookRepository.
 func (f *fakeHooks) repository() HookRepository {
-	return HookRepository{Root: f.root, Open: func(context.Context) (RepositoryHooks, error) {
+	return HookRepository{Root: f.root, Role: f.role, Open: func(context.Context) (RepositoryHooks, error) {
 		if f.openErr != nil {
 			return nil, f.openErr
 		}
@@ -69,8 +71,8 @@ var (
 // is released.
 func TestCheckSessionStopsInEveryRepository(t *testing.T) {
 	project := &fakeHooks{root: "/p/svc", report: sessionPassing}
-	enclosing := &fakeHooks{root: "/p", report: sessionPassing}
-	quiet := &fakeHooks{root: "/q"}
+	enclosing := &fakeHooks{root: "/p", report: sessionPassing, role: domain.EnclosingRepository}
+	quiet := &fakeHooks{root: "/q", role: domain.EnclosingRepository}
 	own := &fakeHooks{root: "/p/svc/n", report: sessionFailing}
 	check := NewCheckSession(SessionRepositories{Project: []HookRepository{project.repository(), enclosing.repository(), quiet.repository()}, Own: own.own()})
 	runs := check.Stop(t.Context())
@@ -115,7 +117,7 @@ func TestCheckSessionNamesTheSessionsRepositories(t *testing.T) {
 			}
 		})
 	}
-	failing := &fakeHooks{root: "/mono", report: sessionFailing}
+	failing := &fakeHooks{root: "/mono", report: sessionFailing, role: domain.EnclosingRepository}
 	runs := NewCheckSession(SessionRepositories{Project: []HookRepository{(&fakeHooks{root: "/mono/svc"}).repository(), failing.repository()}}).Stop(t.Context())
 	if len(runs) != 1 || runs[0].Repository != "\"/mono\", an opted-in repository around the session's project, which every Stop of this session checks" || runs[0].Note != domain.SessionProjectNote {
 		t.Fatalf("runs %+v; want the enclosing repository named with the note", runs)
@@ -165,7 +167,7 @@ func TestCheckSessionStopProblems(t *testing.T) {
 // failing run blocks while the worktree's passes.
 func TestCheckSessionNeverChecksAWorktreeInTheProjectsPlace(t *testing.T) {
 	project := &fakeHooks{root: "/p", report: sessionFailing}
-	enclosing := &fakeHooks{root: "/", report: sessionPassing}
+	enclosing := &fakeHooks{root: "/", report: sessionPassing, role: domain.EnclosingRepository}
 	worktree := &fakeHooks{root: "/p/.claude/worktrees/x", report: sessionPassing}
 	check := NewCheckSession(SessionRepositories{Project: []HookRepository{project.repository(), enclosing.repository()}, Own: worktree.own(), Outside: true})
 	for stop := 1; stop <= 2; stop++ {
@@ -198,12 +200,12 @@ func TestCheckSessionGuard(t *testing.T) {
 		{"the project denies, inside", []*fakeHooks{{root: "/p", decision: deny}}, &fakeHooks{}, false, "millennium-code-qc: protected", nil},
 		{"the project denies, outside", []*fakeHooks{{root: "/p", decision: deny}}, &fakeHooks{}, true,
 			"millennium-code-qc: in the session's project \"/p\" (`CLAUDE_PROJECT_DIR`), whose rules apply to every tool call of this session: protected", nil},
-		{"an enclosing one denies", []*fakeHooks{{root: "/p"}, {root: "/mono", decision: deny}}, nil, false,
+		{"an enclosing one denies", []*fakeHooks{{root: "/p"}, {root: "/mono", decision: deny, role: domain.EnclosingRepository}}, nil, false,
 			"millennium-code-qc: in \"/mono\", an opted-in repository around the session's project, whose rules apply to every tool call of this session: protected", nil},
 		{"the own one denies", []*fakeHooks{{}}, &fakeHooks{decision: deny}, true, "millennium-code-qc: protected", nil},
 		{"the project fails, inside", []*fakeHooks{{guardErr: errors.New("record unreadable")}}, &fakeHooks{}, false, "", []string{"record unreadable", domain.UserOnlyFix}},
 		{"the project fails, outside", []*fakeHooks{{root: "/p", openErr: errors.New("record unreadable")}}, &fakeHooks{}, true, "",
-			[]string{domain.SessionProject("/p"), "record unreadable", domain.UserOnlyFix}},
+			[]string{domain.SessionProject("/p", domain.FromProjectDir), "record unreadable", domain.UserOnlyFix}},
 		{"the own one fails", []*fakeHooks{{}}, &fakeHooks{openErr: errors.New("git timed out")}, true, "", []string{"the working directory's own repository: git timed out"}},
 		{"only the own one, failing", nil, &fakeHooks{openErr: errors.New("git timed out")}, false, "", []string{"git timed out"}},
 		{"no repository after all", []*fakeHooks{{openErr: nothingThere}}, &fakeHooks{openErr: nothingThere}, true, "", nil},
@@ -216,6 +218,48 @@ func TestCheckSessionGuard(t *testing.T) {
 				t.Fatalf("decision %+v, err %v; want reason %q, error %v", decision, err, tt.wantReason, tt.wantErr)
 			}
 			assertErrSays(t, err, tt.wantErr)
+		})
+	}
+}
+
+// SEC-2 (round 5): the project's repositories are named by their role,
+// not by where they are listed, and the project by where its folder came
+// from: under pi, the hook's cwd. With the nearest repository left out
+// (its `.git` unreadable and no config), the first one listed is one
+// around the project, never called the session's project; its deny, its
+// failure and its failing Stop are headed as such even while the agent
+// works inside it.
+func TestCheckSessionNamesTheProjectByRoleAndSource(t *testing.T) {
+	enclosing := "\"/mono\", an opted-in repository around the session's project"
+	underPi := "the session's project \"/p\" (the hook's `cwd`, as under pi, which sets no `CLAUDE_PROJECT_DIR`)"
+	tests := []struct {
+		name    string
+		project *fakeHooks
+		source  domain.ProjectFolderSource
+		outside bool
+		want    string
+	}{
+		{"the nearest left out, inside", &fakeHooks{root: "/mono", role: domain.EnclosingRepository}, domain.FromProjectDir, false, enclosing},
+		{"the nearest left out, outside", &fakeHooks{root: "/mono", role: domain.EnclosingRepository}, domain.FromProjectDir, true, enclosing},
+		{"the nearest under pi, outside", &fakeHooks{root: "/p"}, domain.FromHookCwd, true, underPi},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.project.decision = domain.GuardDecision{Deny: true, Reason: "millennium-code-qc: protected"}
+			tt.project.report = sessionFailing
+			repos := SessionRepositories{Project: []HookRepository{tt.project.repository()}, Source: tt.source, Outside: tt.outside}
+			guardHead := "in " + tt.want + ", whose rules apply to every tool call of this session"
+			if decision, err := NewCheckSession(repos).Guard(t.Context()); err != nil || decision.Reason != domain.ReasonPrefix+guardHead+": protected" {
+				t.Fatalf("Guard = %+v, %v; want the deny headed %q", decision, err, guardHead)
+			}
+			stopHead := tt.want + ", which every Stop of this session checks"
+			if runs := NewCheckSession(repos).Stop(t.Context()); len(runs) != 1 || runs[0].Repository != stopHead || runs[0].Note != domain.SessionProjectNote {
+				t.Fatalf("Stop = %+v; want the run named %q with the note", runs, stopHead)
+			}
+			tt.project.openErr = errors.New("record unreadable")
+			if _, err := NewCheckSession(repos).Guard(t.Context()); err == nil || !strings.HasPrefix(err.Error(), guardHead+": record unreadable") {
+				t.Fatalf("Guard's failure = %v; want it headed %q", err, guardHead)
+			}
 		})
 	}
 }
