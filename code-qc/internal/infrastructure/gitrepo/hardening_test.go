@@ -208,13 +208,15 @@ func TestNeutralisingEnvIsBounded(t *testing.T) {
 }
 
 // Open's rev-parse must give three absolute paths, a line each; a path
-// with a newline in it makes more lines and is refused.
+// with a newline in it makes more lines and is refused. Each is taken in
+// the OS's form: git for Windows prints `C:/x/y` (WIN-2).
 func TestPinnedRepository(t *testing.T) {
-	abs := func(name string) string { return t.TempDir() + "/" + name }
+	abs := func(name string) string { return filepath.Join(t.TempDir(), name) }
 	gitDir, common, top := abs(".git"), abs("common"), abs("top")
-	repo, err := pinnedRepository([]byte(gitDir + "\n" + common + "\n" + top + "\n"))
+	printed := filepath.ToSlash(gitDir) + "\n" + filepath.ToSlash(common) + "\n" + filepath.ToSlash(top) + "\n"
+	repo, err := pinnedRepository([]byte(printed))
 	if err != nil || repo.gitDir != gitDir || repo.commonDir != common || repo.top != top {
-		t.Fatalf("pinnedRepository = %+v, %v", repo, err)
+		t.Fatalf("pinnedRepository(%q) = %+v, %v; want %s, %s and %s", printed, repo, err, gitDir, common, top)
 	}
 	for name, out := range map[string]string{
 		"two lines":     gitDir + "\n" + top + "\n",
@@ -230,8 +232,8 @@ func TestPinnedRepository(t *testing.T) {
 
 // SR-30: an old git prints the git and common directories, asked at the
 // top level, absolute or relative to it; each relative one is joined to
-// it. A line that is empty, or that a git echoes for an option it does not
-// know, is refused.
+// it, and every one is taken in the OS's form (WIN-2). A line that is
+// empty, or that a git echoes for an option it does not know, is refused.
 func TestPinnedFromTop(t *testing.T) {
 	top := t.TempDir()
 	linked, common := filepath.Join(t.TempDir(), "worktrees", "x"), t.TempDir()
@@ -241,6 +243,7 @@ func TestPinnedFromTop(t *testing.T) {
 	}{
 		{"a main checkout", ".git\n.git\n", filepath.Join(top, ".git"), filepath.Join(top, ".git")},
 		{"a linked worktree", linked + "\n" + common + "\n", linked, common},
+		{"paths as git for Windows prints them", filepath.ToSlash(linked) + "\n" + filepath.ToSlash(common) + "\n", linked, common},
 		{"a relative common directory", linked + "\n../shared\n", linked, filepath.Join(filepath.Dir(top), "shared")},
 	}
 	for _, tt := range tests {

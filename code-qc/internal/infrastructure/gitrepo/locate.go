@@ -20,9 +20,10 @@ func locateAbsolute(ctx context.Context, in gitCall, at anchor) (located, error)
 
 // pinnedRepository reads the rev-parse of locateAbsolute: the git
 // directory, the common directory and the top level, an absolute path a
-// line. A path holding a newline makes more lines, and is refused.
+// line, each in the OS's form (see printedPaths). A path holding a newline
+// makes more lines, and is refused.
 func pinnedRepository(out []byte) (located, error) {
-	lines := strings.Split(trimLine(out), "\n")
+	lines := printedPaths(out)
 	if len(lines) != 3 || slices.ContainsFunc(lines, func(p string) bool { return !filepath.IsAbs(p) }) {
 		return located{}, fmt.Errorf("find repository root: git rev-parse printed %q, not the git directory, common directory and top level as an absolute path a line", out)
 	}
@@ -43,7 +44,7 @@ func locateFromTop(ctx context.Context, in gitCall, at anchor) (located, error) 
 	if err != nil {
 		return located{}, at.openError(in.dir, err)
 	}
-	top := trimLine(out)
+	top := filepath.FromSlash(trimLine(out))
 	if !filepath.IsAbs(top) || strings.Contains(top, "\n") {
 		return located{}, fmt.Errorf("find repository root: git rev-parse printed %q, not the top level as an absolute path", out)
 	}
@@ -69,10 +70,11 @@ func (a anchor) secondCall(first gitCall) gitCall {
 
 // pinnedFromTop reads the second rev-parse of locateFromTop, run in dir:
 // the git directory and the common directory, a line each, absolute or
-// relative to dir. A line that is empty or starts with "-", as a git
-// echoes an option it does not know, is refused.
+// relative to dir, in the OS's form (see printedPaths). A line that is
+// empty or starts with "-", as a git echoes an option it does not know, is
+// refused.
 func pinnedFromTop(dir string, out []byte) (located, error) {
-	lines := strings.Split(trimLine(out), "\n")
+	lines := printedPaths(out)
 	if len(lines) != 2 || slices.ContainsFunc(lines, func(p string) bool { return p == "" || strings.HasPrefix(p, "-") }) {
 		return located{}, fmt.Errorf("find the git directory of %s: git rev-parse printed %q, not the git directory and common directory a line", dir, out)
 	}
@@ -82,4 +84,16 @@ func pinnedFromTop(dir string, out []byte) (located, error) {
 		}
 	}
 	return located{gitDir: lines[0], commonDir: lines[1]}, nil
+}
+
+// printedPaths are the lines of out, paths git printed, each in the OS's
+// form. Git for Windows prints `C:/x/y`, which names the folder `C:\x\y`
+// does but compares unequal to it and reads otherwise in a message, so
+// every path git prints enters the engine with the OS's separator.
+func printedPaths(out []byte) []string {
+	lines := strings.Split(trimLine(out), "\n")
+	for i, line := range lines {
+		lines[i] = filepath.FromSlash(line)
+	}
+	return lines
 }

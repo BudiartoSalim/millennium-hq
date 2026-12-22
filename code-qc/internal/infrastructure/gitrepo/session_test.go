@@ -205,7 +205,8 @@ func TestASessionWhoseProjectGitIsMissingHasAProblem(t *testing.T) {
 // folder of its own: a `.git` file naming a git directory there whose
 // `commondir` names the project's `.git`, which git takes as the project's
 // worktree without checking any record. It proves, with real git, that git
-// takes it so, and returns the folder.
+// takes it so, and returns the folder. Git prints paths with `/` between
+// names, on Windows too, so its answer is compared in the OS's form.
 func forgedWorktree(t *testing.T, project string) string {
 	t.Helper()
 	forged := resolvedTempDir(t)
@@ -215,7 +216,7 @@ func forgedWorktree(t *testing.T, project string) string {
 	writeFile(t, filepath.Join(gitDir, "commondir"), filepath.Join(project, ".git")+"\n")
 	writeFile(t, filepath.Join(gitDir, "HEAD"), "ref: refs/heads/main\n")
 	out, err := gitOutput(forged, "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel")
-	if want := filepath.Join(project, ".git") + "\n" + forged + "\n"; err != nil || string(out) != want {
+	if want := filepath.Join(project, ".git") + "\n" + forged + "\n"; err != nil || filepath.FromSlash(string(out)) != want {
 		t.Fatalf("git takes the forged worktree as %q (%v), want %q: the forgery is not what T1 says", out, err, want)
 	}
 	return forged
