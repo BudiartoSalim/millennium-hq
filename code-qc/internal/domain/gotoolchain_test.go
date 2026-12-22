@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -250,6 +251,21 @@ func TestGoPickFailed(t *testing.T) {
 	message := GoPickFailed("/repo/svc", errors.New("go env could not run: \x1b[31mboom\n"))
 	if want := `go env, asked which Go toolchain to run in "/repo/svc": "go env could not run: \x1b[31mboom\n"; so no Go tool ran there`; message != want {
 		t.Fatalf("GoPickFailed = %q, want %q", message, want)
+	}
+}
+
+// A pick that gave no answer says where, the folder quoted and shortened,
+// and stays the error that says why, so a timeout is still one.
+func TestGoPickNoAnswer(t *testing.T) {
+	why := context.DeadlineExceeded
+	folder := "/repo/\x1b" + strings.Repeat("s", 300)
+	err := GoPickNoAnswer(folder, why)
+	want := `go env, asked which Go toolchain to run in "/repo/\x1b` + strings.Repeat("s", 193) + `"...: context deadline exceeded; so no Go tool ran there`
+	if err.Error() != want {
+		t.Fatalf("GoPickNoAnswer =\n%q\nwant\n%q", err.Error(), want)
+	}
+	if !errors.Is(err, why) {
+		t.Fatalf("GoPickNoAnswer(%v) does not wrap it", why)
 	}
 }
 

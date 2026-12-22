@@ -1,10 +1,14 @@
 // Package strictfile reads files the engine cannot trust strictly: only
-// regular files, never through a symlink, without waiting on a named pipe,
-// bounded in size. It lists such folders alike (see ReadDir), through the
-// one opener of both (see open). The files that hold millennium's rules (the config,
-// convention packs, proposals, approval records) are read so, as JSON with
-// unknown fields, duplicate keys and trailing data all rejected; so are
-// the test reports suites write and git's worktree records.
+// regular files, without waiting on a named pipe, bounded in size. Reads
+// are of two kinds. ReadRegular, and ReadDir, which lists such folders
+// alike through the same opener (see open), never follow a link: use them
+// for a file the engine reads for itself, where a link could lead it
+// anywhere. The files that hold millennium's rules (the config, convention
+// packs, proposals, approval records) are read so, as JSON with unknown
+// fields, duplicate keys and trailing data all rejected; so are the test
+// reports suites write and git's worktree records. ReadFollowed follows
+// every link, as the program that reads the file would: use it only to
+// see what that program sees, such as the sources go build compiles.
 package strictfile
 
 import (

@@ -1,11 +1,13 @@
 package tsrelease
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // placedCompiler is a compiler of testRelease whose copy is in the plugin's
@@ -101,5 +103,113 @@ func TestBuildInfoFileThatCannotBeKept(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(base, 0o700) })
 	if err := remove(); err == nil || !strings.HasPrefix(err.Error(), "remove tsc's build-info file: ") || !strings.Contains(err.Error(), filepath.Dir(file)) {
 		t.Fatalf("a build-info folder that cannot be removed: %v", err)
+	}
+}
+
+// makeAged makes the folder rel in base, with a file in it, last written
+// age ago.
+func makeAged(t *testing.T, base, rel string, age time.Duration) string {
+	t.Helper()
+	dir := filepath.Join(base, rel)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "tsbuildinfo"), "what a killed run's tsc wrote")
+	setAge(t, dir, age)
+	return dir
+}
+
+// setAge sets the time p was last written to age ago, without following a
+// link.
+func setAge(t *testing.T, p string, age time.Duration) {
+	t.Helper()
+	when := time.Now().Add(-age)
+	if err := os.Chtimes(p, when, when); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// CR-4: a new run removes the folders runs left more than 15 minutes ago,
+// as an engine that was killed leaves them, and nothing else: not a
+// younger run's folder, which may still be in use, not another folder or
+// a file, and not what a link leads to.
+func TestBuildInfoFileRemovesWhatKilledRunsLeft(t *testing.T) {
+	c, base := placedCompiler(t)
+	outside := makeAged(t, t.TempDir(), "elsewhere", time.Hour)
+	stale := makeAged(t, base, "run-killed", 16*time.Minute)
+	staleDeep := makeAged(t, base, "run-deep/a/b", time.Hour)
+	setAge(t, filepath.Join(base, "run-deep"), time.Hour)
+	young := makeAged(t, base, "run-going", 14*time.Minute)
+	other := makeAged(t, base, "kept", time.Hour)
+	writeFile(t, filepath.Join(base, "run-file"), "not a folder")
+	setAge(t, filepath.Join(base, "run-file"), time.Hour)
+	if err := os.Symlink(outside, filepath.Join(base, "run-link")); err != nil {
+		t.Fatal(err)
+	}
+	file, remove := buildInfoFile(t, c)
+	defer func() { _ = remove() }()
+	for _, gone := range []string{stale, filepath.Dir(filepath.Dir(staleDeep))} {
+		if _, err := os.Lstat(gone); !os.IsNotExist(err) {
+			t.Errorf("%s, left more than 15 minutes ago, was kept: %v", gone, err)
+		}
+	}
+	kept := []string{young, other, filepath.Join(base, "run-file"), filepath.Join(base, "run-link"), filepath.Join(outside, "tsbuildinfo"), filepath.Dir(file)}
+	for _, p := range kept {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("%s was removed: %v", p, err)
+		}
+	}
+}
+
+// U-12: where nothing is stale, looking for stale folders writes nothing:
+// the place is as it was.
+func TestRemoveStaleWritesNothingWhenNothingIsStale(t *testing.T) {
+	base := t.TempDir()
+	makeAged(t, base, "run-going", time.Minute)
+	makeAged(t, base, "kept", time.Hour)
+	setAge(t, base, time.Hour)
+	before, err := os.Stat(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := removeStale(base, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(base)
+	if err != nil || !after.ModTime().Equal(before.ModTime()) {
+		t.Fatalf("the place changed: %v, %v; was %v", after, err, before)
+	}
+	if entries, err := os.ReadDir(base); err != nil || len(entries) != 2 {
+		t.Fatalf("the place holds %v, %v; want both entries", entries, err)
+	}
+}
+
+// A place with more entries than the bound is not listed: the run fails,
+// naming the place and saying what to remove, and makes no folder.
+func TestBuildInfoFileWithTooManyLeftFolders(t *testing.T) {
+	c, base := placedCompiler(t)
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxBuildInfoEntries + 1 {
+		writeFile(t, filepath.Join(base, fmt.Sprintf("run-%d", i)), "")
+	}
+	_, _, err := c.BuildInfoFile()
+	if err == nil || !strings.HasPrefix(err.Error(), "keep tsc's build-info file: "+base) || !strings.Contains(err.Error(), "remove the run-* folders in it that are more than 15m0s old") {
+		t.Fatalf("too many entries: %v", err)
+	}
+	if entries, err := os.ReadDir(base); err != nil || len(entries) != maxBuildInfoEntries+1 {
+		t.Fatalf("the place holds %d entries, %v; want no new one", len(entries), err)
+	}
+}
+
+// A place that is a link is not listed through: the run fails.
+func TestBuildInfoFileRefusesALinkedPlace(t *testing.T) {
+	c, base := placedCompiler(t)
+	if err := os.Symlink(t.TempDir(), base); err != nil {
+		t.Skipf("no symbolic link here: %v", err)
+	}
+	if _, _, err := c.BuildInfoFile(); err == nil || !strings.Contains(err.Error(), "look for folders earlier runs left: ") {
+		t.Fatalf("a linked place: %v", err)
 	}
 }

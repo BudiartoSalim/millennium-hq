@@ -79,7 +79,9 @@ func TestSignalIsNoExitStatus(t *testing.T) {
 	}
 }
 
-// A timeout names a named pipe at .git/HEAD, where git waits (SR-22g).
+// A timeout names a named pipe at .git/HEAD, where git waits, when the
+// caller names that file among the program's inputs, as git's caller does
+// (SR-22g).
 func TestTimeoutNamesANamedPipeAtHEAD(t *testing.T) {
 	root := t.TempDir()
 	head := filepath.Join(root, ".git", "HEAD")
@@ -91,10 +93,34 @@ func TestTimeoutNamesANamedPipeAtHEAD(t *testing.T) {
 	}
 	cmd := Command(t.Context(), "/bin/sh", "-c", "sleep 600")
 	cmd.Limit = shortLimit
-	cmd.Inputs = Inputs{Root: root}
+	cmd.Inputs = Inputs{Root: root, Paths: []string{".git/HEAD"}}
 	err := cmd.Run()
 	if want := domain.QuoteUntrusted(head, 200) + " is a named pipe"; err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("Run = %v, want it to say %s", err, want)
+	}
+}
+
+// A program that is no git, such as bash -n, run in a repository: its
+// timeout names a named pipe among its arguments, and not one among git's
+// files, which it does not read (MR-3).
+func TestTimeoutNamesOnlyWhatTheProgramReads(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, fifo := range []string{".git/HEAD", ".gitignore", "a.sh"} {
+		if err := syscall.Mkfifo(filepath.Join(root, fifo), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := Command(t.Context(), "/bin/sh", "-c", "sleep 600", filepath.Join(root, "a.sh"))
+	cmd.Dir = root
+	cmd.Limit = shortLimit
+	cmd.Inputs = Inputs{Root: root}
+	err := cmd.Run()
+	var timeout *TimeoutError
+	if !errors.As(err, &timeout) || !equalSpecials(timeout.Special, []domain.SpecialFile{{Path: filepath.Join(root, "a.sh"), Kind: domain.SpecialNamedPipe}}) {
+		t.Fatalf("Run = %v, want a timeout naming %s alone", err, filepath.Join(root, "a.sh"))
 	}
 }
 
@@ -104,7 +130,7 @@ func TestTimeoutNamesANamedPipeAtHEAD(t *testing.T) {
 func TestKillAllNamesWhereEachProgramReads(t *testing.T) {
 	withFreshRegistry(t)
 	root := t.TempDir()
-	pipe := filepath.Join(root, ".gitignore")
+	pipe := filepath.Join(root, "a.txt")
 	if err := syscall.Mkfifo(pipe, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -120,9 +146,11 @@ func TestKillAllNamesWhereEachProgramReads(t *testing.T) {
 	}
 }
 
-// The probe finds named pipes and sockets among git's files, the files
-// given, and the ignore files on their way, with Lstat alone: it neither
-// waits on a pipe nor follows a link to one.
+// The probe finds named pipes among the files given, absolute or relative
+// to the root, each once, with Lstat alone: it neither waits on a pipe nor
+// follows a link to one. It looks at nothing it was not given: git's
+// files, and the ignore files on the way to a path, are for git's caller
+// to name (MR-3).
 func TestSpecialFiles(t *testing.T) {
 	root := t.TempDir()
 	for _, dir := range []string{".git/info", "a/b", "c"} {
@@ -130,23 +158,26 @@ func TestSpecialFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, fifo := range []string{".git/info/exclude", "a/.gitattributes", "a/b/x.go", "c/.gitignore", "d.go"} {
+	fifos := []string{".git/HEAD", ".git/config", ".git/info/exclude", ".gitignore", "a/.gitattributes", "a/b/x.go", "c/.gitignore", "c/y.go", "d.go"}
+	for _, fifo := range fifos {
 		if err := syscall.Mkfifo(filepath.Join(root, fifo), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Symlink(filepath.Join(root, "d.go"), filepath.Join(root, "a", ".gitignore")); err != nil {
+	if err := os.Symlink(filepath.Join(root, "d.go"), filepath.Join(root, "a", "link.go")); err != nil {
 		t.Fatal(err)
 	}
-	got := SpecialFiles(Inputs{Root: root, Paths: []string{filepath.Join(root, "a", "b", "x.go"), "c"}})
+	given := []string{filepath.Join(root, "a", "b", "x.go"), "c", "c/y.go", "a/link.go", filepath.Join(root, "c", "y.go")}
+	got := SpecialFiles(Inputs{Root: root, Paths: given})
 	want := []domain.SpecialFile{
-		{Path: filepath.Join(root, ".git", "info", "exclude"), Kind: domain.SpecialNamedPipe},
 		{Path: filepath.Join(root, "a", "b", "x.go"), Kind: domain.SpecialNamedPipe},
-		{Path: filepath.Join(root, "a", ".gitattributes"), Kind: domain.SpecialNamedPipe},
-		{Path: filepath.Join(root, "c", ".gitignore"), Kind: domain.SpecialNamedPipe},
+		{Path: filepath.Join(root, "c", "y.go"), Kind: domain.SpecialNamedPipe},
 	}
 	if !equalSpecials(got, want) {
 		t.Fatalf("SpecialFiles =\n%v\nwant\n%v", got, want)
+	}
+	if got := SpecialFiles(Inputs{Root: root}); len(got) != 0 {
+		t.Fatalf("given only a root, the probe found %v", got)
 	}
 }
 

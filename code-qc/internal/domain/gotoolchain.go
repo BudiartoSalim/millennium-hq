@@ -274,6 +274,14 @@ func GoPickFailed(folder string, err error) string {
 	return fmt.Sprintf("go env, asked which Go toolchain to run in %s: %s; so no Go tool ran there", goShown(folder), goShown(err.Error()))
 }
 
+// GoPickNoAnswer is the error of a pick whose go env gave no answer: it
+// reached its deadline, was stopped or ended by a signal, or printed more
+// than the engine reads. It wraps err, which says which, so a caller can
+// still tell a timeout.
+func GoPickNoAnswer(folder string, err error) error {
+	return fmt.Errorf("go env, asked which Go toolchain to run in %s: %w; so no Go tool ran there", goShown(folder), err)
+}
+
 // GoPickUnreadable is the message of a pick whose answer, output, what go
 // env printed, cannot be read; reason says why, without output, which the
 // message shows quoted and escaped.

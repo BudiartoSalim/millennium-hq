@@ -120,7 +120,7 @@ func (c *Toolchains) pick(ctx context.Context, dir string, run domain.GoRun) (do
 func (c *Toolchains) unavailable(ctx context.Context, dir string, run domain.GoRun, err error) error {
 	if !exitedByItself(err) {
 		// A timeout or a signal is no answer, whatever go env printed.
-		return fmt.Errorf("go env, asked which Go toolchain to run in %s: %w; so no Go tool ran there", domain.QuoteUntrusted(dir, 200), err)
+		return domain.GoPickNoAnswer(dir, err)
 	}
 	version, ok := domain.GoToolchainWanted(err.Error())
 	if !ok {

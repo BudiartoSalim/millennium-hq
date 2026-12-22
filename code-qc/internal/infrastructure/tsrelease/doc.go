@@ -8,5 +8,6 @@
 // The scripts node runs for the engine are kept beside the copies, and
 // checked by the engine and again by node before they run. tsc's
 // build-info file is made there too, new for each run and removed after
-// it. None of them is ever kept in a temporary folder.
+// it; a later run removes one that a killed engine left, once it is 15
+// minutes old. None of them is ever kept in a temporary folder.
 package tsrelease

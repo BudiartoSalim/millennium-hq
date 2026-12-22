@@ -7,12 +7,15 @@
 // *exec.ExitError) that a caller may read as an answer.
 //
 // On Linux and macOS each program leads a process group of its own, which
-// the engine kills whole: a program's children die with it, and none keeps
-// its output open after it. A group is signalled only while its leader is
-// not yet reaped, so its number cannot have been given to another. On
-// Linux a program is also killed when the engine dies. On Windows only the
-// program itself is killed; a process it started may live on (a documented
-// limit), and WaitDelay bounds how long Wait waits for its output.
+// the engine kills whole: a program's children die with it. A group is
+// signalled only while its leader is not yet reaped, so its number cannot
+// have been given to another. On Linux a program is also killed when the
+// engine dies. A process that leaves its group, as one that calls setsid
+// does, is not killed with it and may outlive the run (T1's residual, a
+// documented limit): the engine signals groups and keeps no list of their
+// processes. On Windows only the program itself is killed; a process it
+// started may live on (a documented limit). WaitDelay bounds how long
+// Wait waits for output such a process holds open.
 //
 // No program gets the engine's stdin, stdout or stderr: stdin is the null
 // device unless the caller gives it a pipe of its own, and output goes
@@ -42,6 +45,10 @@ const (
 	// group, or on Windows any child, may hold it open.
 	WaitDelay = 2 * time.Second
 )
+
+// maxProgramShown is how many characters of a program's name a message
+// shows: the name may come from a repository or a PATH agents can write.
+const maxProgramShown = 200
 
 // Cmd is one program the engine runs: an *exec.Cmd, whose Dir, Env,
 // Stdout, Stderr and pipes the caller sets before Start, with Start, Wait,
@@ -259,7 +266,7 @@ type StoppedError struct {
 }
 
 func (e *StoppedError) Error() string {
-	return fmt.Sprintf("%s was stopped before it finished, so what it checks was not checked: %v", domain.QuoteUntrusted(e.Program, 200), e.Cause)
+	return fmt.Sprintf("%s was stopped before it finished, so what it checks was not checked: %v", domain.QuoteUntrusted(e.Program, maxProgramShown), e.Cause)
 }
 
 func (e *StoppedError) Unwrap() error { return e.Cause }
@@ -273,5 +280,5 @@ type SignalError struct {
 }
 
 func (e *SignalError) Error() string {
-	return fmt.Sprintf("%s was ended by a signal (%s) before it gave an answer, so what it checks was not checked", domain.QuoteUntrusted(e.Program, 200), e.State)
+	return fmt.Sprintf("%s was ended by a signal (%s) before it gave an answer, so what it checks was not checked", domain.QuoteUntrusted(e.Program, maxProgramShown), e.State)
 }
