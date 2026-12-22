@@ -133,17 +133,23 @@ decisions and evidence are in
   failing work in the project, your own uncommitted edits included, now
   blocks agents working elsewhere in the session, up to 3 times each; the
   reason names the session's project and your way out (commit or stash
-  the project's changes, or start the session in the task's folder). Only
-  a subagent's Stop in a linked worktree of the project whose git record
-  points back, opted in by its committed config, checks the worktree in
-  the project's place. Before, a working directory outside the project, a
-  fake submodule or another letter case could leave the project
-  unchecked and its rules writable. See docs/hooks.md.
+  the project's changes, or start the session in the task's folder). No
+  repository ever takes the project's place: a subagent working in its
+  own worktree has its SubagentStop check the project and the worktree,
+  so failing work left in the main checkout sends it back too. Before, a
+  working directory outside the project, a fake submodule or another
+  letter case could leave the project unchecked and its rules writable.
+  Without `CLAUDE_PROJECT_DIR`, as under pi, the hook's working directory,
+  the folder the session started in, stands for it: pi's sessions, and
+  the agents `millennium_agent` starts in `.pi/worktrees/`, now also check
+  every opted-in repository around their folder. See docs/hooks.md and
+  docs/pi.md.
 - **A `CLAUDE_PROJECT_DIR` the engine cannot use blocks every hook**: a
   relative path, one with a `..` part, or one that names no folder. So
-  does a folder from it up to the nearest `.git` that holds
-  `.millennium/config.json` but no `.git`, as when the project's `.git` was
-  renamed. See docs/checks.md.
+  does any folder from the session's folder up to the root that holds
+  `.millennium/config.json` but no `.git`, as when the project's `.git`
+  was renamed, also above a repository an agent made in the session's
+  folder, and also under pi. See docs/checks.md.
 
 ### Engine
 
@@ -221,8 +227,12 @@ decisions and evidence are in
   escalates; one that passes within 10 seconds writes nothing to disk. A
   Stop with no repository to check never touches the counter, and a
   counter that cannot be written blocks only a Stop that checked an
-  opted-in repository, saying so. A counter file that is a named pipe or
-  a link is refused at once. See docs/hooks.md.
+  opted-in repository, saying so; a Stop whose budget ran out before it
+  was counted says that stopping again retries, with no advice about the
+  state folder. A counter file that is a named pipe or a link is refused
+  at once. An engine bug that panics anywhere on a Stop's way, from
+  finding the session to answering, is a blocked Stop, counted, so it
+  escalates after 3. See docs/hooks.md.
 - **A closed terminal (`SIGHUP`) ends the engine as `SIGTERM` does**: the
   hook answers and every program it started is stopped.
 - **A `git version` that did not finish is no longer taken for an older
@@ -230,10 +240,12 @@ decisions and evidence are in
   `GIT_DIR` or `GIT_WORK_TREE` set in an opted-in repository, the message
   names the variable and how to start without it. A git call that does not
   finish names a named pipe left as a `.gitignore` or `.gitattributes` in
-  any folder it reads. See docs/checks.md.
+  any folder it reads, `testdata`, `.github`, `_tools` and `node_modules`
+  included. See docs/checks.md.
 - **Commands act on their own folder's repository only**: `gate`,
   `audit`, `scope`, `config explain`, `config apply` and `discover` never
-  act on the session's project instead.
+  act on the session's project instead, and never look for repositories
+  above their own. See docs/cli.md.
 - **tsc build-info folders a killed run left are removed.** The next type
   check removes `run-*` folders more than 15 minutes old from the engine's
   private place; a pile of them it cannot remove blocks the type check

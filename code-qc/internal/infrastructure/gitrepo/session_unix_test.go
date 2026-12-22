@@ -71,24 +71,30 @@ func TestASessionRefusesAProjectDirThatIsNoFolder(t *testing.T) {
 
 // SR-24b: a `.git` of mode 000 above the project's folder, as Claude Code's
 // sandbox mounts one above the temporary directory, with no config beside
-// it, is nothing: no project, no problem. With the config beside it, it is
-// a repository that may be opted in, and is checked.
+// it, is nothing: no project, no problem, though the walk for a missing
+// `.git` now goes on past it to the root (U-34), from CLAUDE_PROJECT_DIR
+// or from the hook's cwd. With the config beside it, it is a repository
+// that may be opted in, and is checked.
 func TestAnUnreadableGitAboveCountsOnlyWithTheConfig(t *testing.T) {
-	isolateGit(t)
-	top := resolvedTempDir(t)
-	assertInNoRepository(t, top)
-	session := filepath.Join(top, "session")
-	mkdir(t, session)
-	placeholder := filepath.Join(top, ".git")
-	mkdir(t, placeholder)
-	lockedT(t, placeholder)
-	t.Setenv(projectDirVariable, session)
-	if s := findSession(t, session); s.Problem() != nil || len(s.ProjectRoots()) != 0 {
-		t.Fatalf("a mode-000 .git with no config: problem %v, project %q; want nothing", s.Problem(), s.ProjectRoots())
-	}
-	write(t, top, domain.ConfigPath, "{}")
-	if s := findSession(t, session); s.Problem() != nil || !slices.Equal(s.ProjectRoots(), []string{top}) {
-		t.Fatalf("a mode-000 .git beside the config: problem %v, project %q; want %s checked", s.Problem(), s.ProjectRoots(), top)
+	for _, source := range projectSources {
+		t.Run(source.name, func(t *testing.T) {
+			isolateGit(t)
+			top := resolvedTempDir(t)
+			assertInNoRepository(t, top)
+			session := filepath.Join(top, "session")
+			mkdir(t, session)
+			placeholder := filepath.Join(top, ".git")
+			mkdir(t, placeholder)
+			lockedT(t, placeholder)
+			cwd := source.set(t, session)
+			if s := findSession(t, cwd); s.Problem() != nil || len(s.ProjectRoots()) != 0 {
+				t.Fatalf("a mode-000 .git with no config: problem %v, project %q; want nothing", s.Problem(), s.ProjectRoots())
+			}
+			write(t, top, domain.ConfigPath, "{}")
+			if s := findSession(t, cwd); s.Problem() != nil || !slices.Equal(s.ProjectRoots(), []string{top}) {
+				t.Fatalf("a mode-000 .git beside the config: problem %v, project %q; want %s checked", s.Problem(), s.ProjectRoots(), top)
+			}
+		})
 	}
 }
 
@@ -111,33 +117,5 @@ func TestAnUnreadableEnclosingGitCountsOnlyWithTheConfig(t *testing.T) {
 	write(t, top, domain.ConfigPath, "{}")
 	if roots := findSession(t, project).ProjectRoots(); !slices.Equal(roots, []string{project, top}) {
 		t.Fatalf("project %q, want %s then %s", roots, project, top)
-	}
-}
-
-// SR-24c: unlike SR-17, a record that cannot be read never lets a
-// worktree take the project's place: a `gitdir` of mode 000, a record that
-// is a link to the real one, and a records folder that cannot be listed.
-func TestAnUnreadableRecordNeverMakesAWorktreeSwappable(t *testing.T) {
-	project, linked, _ := worktreeRepo(t)
-	t.Setenv(projectDirVariable, project)
-	records := filepath.Join(project, ".git", "worktrees")
-	gitdir := filepath.Join(records, "agent", "gitdir")
-	if err := os.Chmod(gitdir, 0); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(gitdir, 0o644) })
-	if findSession(t, linked).Swappable() {
-		t.Fatalf("a record whose gitdir has mode 000 is swappable")
-	}
-	if err := os.Chmod(gitdir, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	moved := filepath.Join(resolvedTempDir(t), "agent")
-	if err := os.Rename(filepath.Join(records, "agent"), moved); err != nil {
-		t.Fatal(err)
-	}
-	symlinkT(t, moved, filepath.Join(records, "agent"))
-	if findSession(t, linked).Swappable() {
-		t.Fatalf("a record that is a link is swappable")
 	}
 }

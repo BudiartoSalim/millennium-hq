@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -155,18 +156,30 @@ func stringField(fields map[string]any, name string) string {
 // stopEvent decides a Stop: the gates of every repository the session
 // checks run, and dependencies that cannot be built are a problem like a
 // gate run that cannot decide: the agent is sent back, and let go with the
-// user told once usecase.MaxStopAttempts Stops in a row did not pass. The
-// Stop is counted once it has run countAfter, from the hook's start, so a
-// Stop the harness kills or that runs out of budget still counts, or when
-// it blocks; one that passes sooner writes nothing, and one with no
-// repository to check never touches the counter (SR-22f). A Stop whose
-// budget ran out meanwhile is left to the hook, which answers it as out of
-// budget (see overBudget): deciding it here would reset the count of one
-// whose gates passed late.
-func (a *App) stopEvent(ctx context.Context, run *hookRun, in hookInput) error {
+// user told once usecase.MaxStopAttempts Stops in a row did not pass. A
+// SubagentStop is decided as a Stop is (SR-24c). A panic anywhere on the
+// way, from finding the session to answering, is an engine bug, answered
+// as a counted, blocked attempt (SR-22f5).
+func (a *App) stopEvent(ctx context.Context, run *hookRun, in hookInput) (err error) {
 	if a.attempts == nil {
 		return errors.New("this engine was built without a place to count Stop attempts (an engine bug), so the Stop is blocked")
 	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = a.answerEngineBug(run, in, recovered)
+		}
+	}()
+	return a.checkStop(ctx, run, in)
+}
+
+// checkStop runs and decides the Stop. It is counted once it has run
+// countAfter, from the hook's start, so a Stop the harness kills or that
+// runs out of budget still counts, or when it blocks; one that passes
+// sooner writes nothing, and one with no repository to check never touches
+// the counter (SR-22f). A Stop whose budget ran out meanwhile is left to
+// the hook, which answers it as out of budget (see overBudget): deciding
+// it here would reset the count of one whose gates passed late.
+func (a *App) checkStop(ctx context.Context, run *hookRun, in hookInput) error {
 	session, err := a.session(ctx, in.Cwd)
 	if err == nil {
 		err = session.Problem
@@ -177,13 +190,13 @@ func (a *App) stopEvent(ctx context.Context, run *hookRun, in hookInput) error {
 			return nil
 		}
 	}
-	count := a.attempts.Begin(in.SessionID + "/" + in.AgentID)
+	count := a.attempts.Begin(stopKey(in))
 	run.counting(count)
 	timer := a.after(a.countAfter-time.Since(run.start), count.Count)
 	defer timer.Stop()
 	runs := []usecase.StopRun{{Problem: err}}
 	if err == nil {
-		runs = stopRuns(ctx, check, stopKind(in.Event))
+		runs = check.Stop(ctx)
 	}
 	run.ran(runs)
 	if budgetSpent(ctx) {
@@ -192,24 +205,30 @@ func (a *App) stopEvent(ctx context.Context, run *hookRun, in hookInput) error {
 	return a.answerStop(count.Decide(runs))
 }
 
-// stopKind is which agent's Stop event is.
-func stopKind(event string) usecase.StopKind {
-	if event == "SubagentStop" {
-		return usecase.SubagentStop
-	}
-	return usecase.MainStop
-}
+// stopKey is whose Stops a Stop event counts with: the session's agent.
+func stopKey(in hookInput) string { return in.SessionID + "/" + in.AgentID }
 
-// stopRuns are the Stop's runs of the gates. A panic on the way is an
-// engine bug, answered as a run that could not decide, so the Stop is
-// counted and blocked, and escalates as any other (SR-22f5).
-func stopRuns(ctx context.Context, check *usecase.CheckSession, kind usecase.StopKind) (runs []usecase.StopRun) {
+// answerEngineBug answers a Stop whose own path panicked with recovered,
+// as a run that could not decide (SR-22f5): counted, blocked, and let go
+// after usecase.MaxStopAttempts like any other, with the runs it finished.
+// A Stop whose counting had not begun begins it now: a panic is a problem
+// run, even before the engine knew whether there was anything to check.
+// json.Encoder writes nothing until it has encoded the whole answer, so a
+// panic while answering left none to take back. One more panic here is
+// the error, which blocks the Stop uncounted.
+func (a *App) answerEngineBug(run *hookRun, in hookInput, recovered any) (err error) {
+	bug := fmt.Errorf("the engine failed while it checked this Stop (an engine bug; please report it): %v", recovered)
 	defer func() {
-		if recovered := recover(); recovered != nil {
-			runs = []usecase.StopRun{{Problem: fmt.Errorf("the engine failed while it checked this Stop (an engine bug; please report it): %v", recovered)}}
+		if again := recover(); again != nil {
+			err = fmt.Errorf("%w; and again while it answered: %v", bug, again)
 		}
 	}()
-	return check.Stop(ctx, kind)
+	count, runs := run.stop()
+	if count == nil {
+		count = a.attempts.Begin(stopKey(in))
+		run.counting(count)
+	}
+	return a.answerStop(count.Decide(slices.Concat(runs, []usecase.StopRun{{Problem: bug}})))
 }
 
 // answerStop tells the harness the verdict: nothing for a pass.
@@ -227,11 +246,23 @@ func (a *App) answerStop(verdict usecase.StopVerdict) error {
 }
 
 // uncountedMessage is the answer of a Stop blocked without being counted,
-// which cannot escalate: its runs, and why it could not be counted.
+// which cannot escalate: its runs, why it could not be counted, and what
+// to do about that.
 func uncountedMessage(v usecase.StopVerdict) string {
-	return fmt.Sprintf("%smillennium-code-qc: this Stop could not be counted, so it is blocked and cannot be let go after %d attempts: %v. "+
-		"The Stop counter lives in the engine's state folder (MILLENNIUM_STATE_DIR, else the plugin's data directory): make that folder writable by you, and remove a counter file there that is not a regular file; only the user can do this.",
-		runsText(v.Runs), usecase.MaxStopAttempts, v.Uncounted)
+	return fmt.Sprintf("%smillennium-code-qc: this Stop could not be counted, so it is blocked and cannot be let go after %d attempts: %v. %s",
+		runsText(v.Runs), usecase.MaxStopAttempts, v.Uncounted, uncountedAdvice(v.Uncounted))
+}
+
+// uncountedAdvice is what to do about cause, why a Stop was not counted:
+// a Stop whose budget ran out first needs nothing but another Stop (MR-9);
+// anything else is the counter's store, the engine's state folder, which
+// only the user can fix.
+func uncountedAdvice(cause error) string {
+	if errors.Is(cause, usecase.ErrNotCounted) || errors.Is(cause, usecase.ErrCountInFlight) {
+		return "The Stop ran out of its budget before it could be counted; stopping again retries it."
+	}
+	return "The Stop counter lives in the engine's state folder (MILLENNIUM_STATE_DIR, else the plugin's data directory), which must be writable by the user who runs the hooks and hold no counter file that is not a regular file; " +
+		domain.UserOnlyFix + "."
 }
 
 // stopMessage is each run's report, or the problem that kept it from

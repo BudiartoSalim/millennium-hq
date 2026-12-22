@@ -161,15 +161,20 @@ func (h *harness) run(t *testing.T, args ...string) int {
 // fakeSession is what a hook's session holds (Session): the project's
 // repositories and the working directory's own.
 type fakeSession struct {
-	problem            error
-	project            []*sessionRepository
-	own                *sessionRepository
-	swappable, outside bool
+	problem error
+	project []*sessionRepository
+	own     *sessionRepository
+	outside bool
+	// panics, when set, is what finding the session panics with.
+	panics any
 }
 
 // find is the Session of s.
 func (s *fakeSession) find(context.Context, string) (Session, error) {
-	session := Session{Problem: s.problem, Swappable: s.swappable, Outside: s.outside}
+	if s.panics != nil {
+		panic(s.panics)
+	}
+	session := Session{Problem: s.problem, Outside: s.outside}
 	for _, r := range s.project {
 		session.Project = append(session.Project, SessionRepository{Root: r.root, Open: r.open})
 	}
@@ -182,13 +187,12 @@ func (s *fakeSession) find(context.Context, string) (Session, error) {
 
 // sessionRepository is one repository of a fakeSession.
 type sessionRepository struct {
-	guard     *fakeGuard
-	stop      *fakeStop
-	config    fakeConfig
-	committed bool
-	root      string
-	err       error
-	closed    int
+	guard  *fakeGuard
+	stop   *fakeStop
+	config fakeConfig
+	root   string
+	err    error
+	closed int
 }
 
 // open is the repository's dependencies, or its error.
@@ -201,8 +205,7 @@ func (r *sessionRepository) open(context.Context) (Deps, error) {
 	}
 	return Deps{Guard: r.guard, Stop: r.stop, Root: r.root, Config: r.config, RepoPath: repoPath,
 		OtherWorktrees: func(context.Context) ([]string, error) { return nil, nil }, ResolvePath: resolveAsNamed, ResolveLocation: locateAsNamed,
-		CommittedConfig: func(context.Context) (bool, error) { return r.committed, nil },
-		Close:           func() { r.closed++ }}, r.err
+		Close: func() { r.closed++ }}, r.err
 }
 
 // fakeTimer stands in for the timer that counts a Stop: it fires only

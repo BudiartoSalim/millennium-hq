@@ -11,7 +11,7 @@ import (
 )
 
 // Session is what a hook event checks: the repositories of the session
-// (SR-24 to SR-24c), found from files before git runs. Each is opened only
+// (SR-24 to SR-24d), found from files before git runs. Each is opened only
 // when a hook asks it something.
 type Session struct {
 	// Problem, when set, blocks every hook: CLAUDE_PROJECT_DIR cannot be
@@ -28,8 +28,8 @@ type Session struct {
 	// OwnRoot is the folder of the working directory's repository, as
 	// found from files, for messages; "" when no file shows one.
 	OwnRoot string
-	// Swappable and Outside are usecase.SessionRepositories'.
-	Swappable, Outside bool
+	// Outside is usecase.SessionRepositories'.
+	Outside bool
 }
 
 // SessionRepository is one of the project's repositories.
@@ -60,7 +60,7 @@ func (a *App) session(ctx context.Context, cwd string) (Session, error) {
 // checkSession is the use case that combines the answers of what s holds
 // for the hook event in.
 func (a *App) checkSession(s Session, in hookInput) *usecase.CheckSession {
-	repos := usecase.SessionRepositories{Swappable: s.Swappable, Outside: s.Outside}
+	repos := usecase.SessionRepositories{Outside: s.Outside}
 	for _, r := range s.Project {
 		repos.Project = append(repos.Project, usecase.HookRepository{Root: r.Root, Open: opener(in, r.Open)})
 	}
@@ -105,13 +105,6 @@ func (r openedRepository) Stop(ctx context.Context) (domain.Report, error) {
 
 func (r openedRepository) Config(ctx context.Context) (domain.Config, bool, error) {
 	return r.deps.Config.Execute(ctx)
-}
-
-func (r openedRepository) CommittedConfig(ctx context.Context) (bool, error) {
-	if r.deps.CommittedConfig == nil {
-		return false, nil
-	}
-	return r.deps.CommittedConfig(ctx)
 }
 
 func (r openedRepository) Close() { release(r.deps) }

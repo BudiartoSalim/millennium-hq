@@ -106,34 +106,31 @@ func TestStopHookNamesTheSessionsProject(t *testing.T) {
 	assertSaysAll(t, fmt.Sprint(out["reason"]), []string{`in "/mono", an opted-in repository around the session's project`, "must not change them"})
 }
 
-// SR-24c (U-30): a SubagentStop checks a linked worktree in the project's
-// place only when its record points back (Swappable) and it is opted in by
-// a committed config; otherwise, and on every main agent's Stop, both are
-// checked.
-func TestOnlyASubagentStopChecksAWorktreeInTheProjectsPlace(t *testing.T) {
+// SR-24c (U-33): a SubagentStop is decided as a Stop is: from a linked
+// worktree of the project, the project and the worktree are both checked,
+// every time, so the project's failing change blocks a subagent whose
+// worktree passes, and the worktree's own failing change blocks it too.
+func TestASubagentStopChecksTheProjectAndItsWorktree(t *testing.T) {
 	tests := []struct {
-		name               string
-		event              string
-		swappable, opted   bool
-		wantProjectChecked bool
+		name, event  string
+		project, own domain.Report
+		wants        []string
 	}{
-		{"a subagent in its own worktree", "SubagentStop", true, true, false},
-		{"the main agent in a worktree", "Stop", true, true, true},
-		{"a worktree at a commit before opt-in", "SubagentStop", true, false, true},
-		{"a worktree whose record does not point back", "SubagentStop", false, true, true},
+		{"the project fails", "Stop", projectFailing, passing, []string{"[hygiene/secret] project change", "which every Stop of this session checks"}},
+		{"the project fails", "SubagentStop", projectFailing, passing, []string{"[hygiene/secret] project change", "which every Stop of this session checks"}},
+		{"the worktree fails", "Stop", passing, ownFailing, []string{"[build/gofmt] own change", `in the repository at "/p/.claude/worktrees/x":`}},
+		{"the worktree fails", "SubagentStop", passing, ownFailing, []string{"[build/gofmt] own change", `in the repository at "/p/.claude/worktrees/x":`}},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			project := &sessionRepository{stop: &fakeStop{report: projectFailing}, root: "/p"}
-			own := &sessionRepository{stop: &fakeStop{report: passing}, root: "/p/.claude/worktrees/x", committed: tt.opted}
-			h := &harness{session: &fakeSession{project: []*sessionRepository{project}, own: own, swappable: tt.swappable, outside: true}}
-			code, out := runHook(t, h, map[string]any{"hook_event_name": tt.event, "cwd": own.root, "session_id": "s"})
-			if code != 0 || (project.stop.calls == 1) != tt.wantProjectChecked || own.stop.calls != 1 {
-				t.Fatalf("exit %d; project checked %d times, worktree %d; want the project checked: %v", code, project.stop.calls, own.stop.calls, tt.wantProjectChecked)
+		t.Run(tt.name+", "+tt.event, func(t *testing.T) {
+			project := &sessionRepository{stop: &fakeStop{report: tt.project}, root: "/p"}
+			own := &sessionRepository{stop: &fakeStop{report: tt.own}, root: "/p/.claude/worktrees/x"}
+			h := &harness{session: &fakeSession{project: []*sessionRepository{project}, own: own, outside: true}}
+			code, out := runHook(t, h, map[string]any{"hook_event_name": tt.event, "cwd": own.root, "session_id": "s", "agent_id": "a"})
+			if code != 0 || project.stop.calls != 1 || own.stop.calls != 1 || out["decision"] != "block" {
+				t.Fatalf("exit %d, output %v; project checked %d times, worktree %d; want both checked once and the Stop blocked", code, out, project.stop.calls, own.stop.calls)
 			}
-			if blocked := out["decision"] == "block"; blocked != tt.wantProjectChecked {
-				t.Fatalf("output %v; want blocked by the project: %v", out, tt.wantProjectChecked)
-			}
+			assertSaysAll(t, fmt.Sprint(out["reason"]), tt.wants)
 		})
 	}
 }
@@ -157,8 +154,8 @@ func TestGuardHookAsksEveryRepositorysGuard(t *testing.T) {
 	}{
 		{"both allow", &sessionRepository{guard: &fakeGuard{}}, &sessionRepository{guard: &fakeGuard{}}, 0, "", true},
 		{"the own one denies", &sessionRepository{guard: &fakeGuard{}}, &sessionRepository{guard: deny("own rules are protected")}, 0, "own rules are protected", true},
-		{"the project denies", &sessionRepository{guard: deny("project rules are protected"), root: "/p"}, &sessionRepository{guard: &fakeGuard{}}, 0,
-			"millennium-code-qc: in the session's project \"/p\" (`CLAUDE_PROJECT_DIR`), which every Stop of this session checks, whose rules apply to every tool call of this session: project rules are protected", false},
+		{"the project denies", &sessionRepository{guard: deny("millennium-code-qc: project rules are protected"), root: "/p"}, &sessionRepository{guard: &fakeGuard{}}, 0,
+			"millennium-code-qc: in the session's project \"/p\" (`CLAUDE_PROJECT_DIR`), whose rules apply to every tool call of this session: project rules are protected", false},
 		{"the own one cannot be opened", &sessionRepository{guard: &fakeGuard{}}, &sessionRepository{guard: &fakeGuard{}, err: errors.New("git timed out")}, 2, "", false},
 		{"no own repository after all", &sessionRepository{guard: &fakeGuard{}}, &sessionRepository{guard: &fakeGuard{}, err: fmt.Errorf("x: %w", ErrNoRepository)}, 0, "", false},
 	}

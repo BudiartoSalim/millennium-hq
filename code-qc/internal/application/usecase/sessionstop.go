@@ -25,27 +25,22 @@ type sessionRun struct {
 
 // Stop runs the gates of every repository the Stop checks: each of the
 // project's, and the working directory's own when that is another one
-// (SR-24). A SubagentStop checks a linked worktree of the project in the
-// project's nearest repository's place when its record points back and it
-// is opted in at its HEAD (SR-24c); a main agent's Stop never does. The
-// runs kept are those of repositories that are opted in or could not be
-// checked; the others pass and say nothing.
-func (u *CheckSession) Stop(ctx context.Context, kind StopKind) []StopRun {
+// (SR-24). No repository ever takes the project's place, a linked
+// worktree of the project included: a SubagentStop checks what a Stop
+// checks (SR-24c, U-33). The runs kept are those of repositories that are
+// opted in or could not be checked; the others pass and say nothing.
+func (u *CheckSession) Stop(ctx context.Context) []StopRun {
 	own, ownErr := u.openOwn(ctx)
 	if own != nil {
 		defer own.Close()
 	}
-	project := u.repos.Project
-	first := runProject
-	if kind == SubagentStop && u.swapped(ctx, own) {
-		project, first = project[1:], runEnclosing
-	}
 	var runs []sessionRun
-	for _, r := range project {
-		if run, ok := projectRun(ctx, r, first); ok {
+	role := runProject
+	for _, r := range u.repos.Project {
+		if run, ok := projectRun(ctx, r, role); ok {
 			runs = append(runs, run)
 		}
-		first = runEnclosing
+		role = runEnclosing
 	}
 	if run, ok := u.ownRun(ctx, own, ownErr); ok {
 		runs = append(runs, run)
@@ -66,18 +61,6 @@ func (u *CheckSession) openOwn(ctx context.Context) (RepositoryHooks, error) {
 	return hooks, err
 }
 
-// swapped reports whether own, a linked worktree of the project whose
-// record points back, is checked in the project's place: when it is opted
-// in by a config committed at its HEAD that its working tree holds.
-// Anything that cannot be told keeps the project checked.
-func (u *CheckSession) swapped(ctx context.Context, own RepositoryHooks) bool {
-	if !u.repos.Swappable || own == nil {
-		return false
-	}
-	committed, err := own.CommittedConfig(ctx)
-	return err == nil && committed
-}
-
 // projectRun is the run of the project's repository r, in role, and
 // whether it is one to keep.
 func projectRun(ctx context.Context, r HookRepository, role runRole) (sessionRun, bool) {
@@ -92,7 +75,7 @@ func projectRun(ctx context.Context, r HookRepository, role runRole) (sessionRun
 	}
 	defer hooks.Close()
 	run.Report, run.Problem = hooks.Stop(ctx)
-	return run, kept(run.StopRun)
+	return run, run.optedIn()
 }
 
 // ownRun is the run of the working directory's own repository, own, or
@@ -108,12 +91,8 @@ func (u *CheckSession) ownRun(ctx context.Context, own RepositoryHooks, err erro
 	}
 	run.root = own.Root()
 	run.Report, run.Problem = own.Stop(ctx)
-	return run, kept(run.StopRun)
+	return run, run.optedIn()
 }
-
-// kept reports whether a run is one a Stop's answer shows: of a
-// repository that is opted in, or that could not be checked.
-func kept(run StopRun) bool { return run.Problem != nil || run.Report.Enabled }
 
 // named are the runs as the Stop's answer shows them: a failing run of
 // an enclosing repository, or of the project's nearest one while the agent
@@ -138,9 +117,9 @@ func (u *CheckSession) named(runs []sessionRun) []StopRun {
 // sessionName names the project's repository a run is of.
 func sessionName(run sessionRun) string {
 	if run.role == runEnclosing {
-		return domain.EnclosingProject(run.root)
+		return domain.SessionProjectStop(domain.EnclosingProject(run.root))
 	}
-	return domain.SessionProject(run.root)
+	return domain.SessionProjectStop(domain.SessionProject(run.root))
 }
 
 // ownName names a repository in a Stop that checked several.

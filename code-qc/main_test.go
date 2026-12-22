@@ -845,14 +845,14 @@ func worktreeOf(t *testing.T, project, name, rev string) string {
 	return dir
 }
 
-// SR-24c (U-30): a subagent's Stop in a linked worktree of the project,
-// opted in at its HEAD, checks the worktree in the project's place; the
-// main agent's Stop there checks both; a worktree added at a commit before
-// the project opted in is not opted in at its HEAD, so the project stays
-// checked.
-func TestOnlyAnOptedInWorktreeIsCheckedInTheProjectsPlace(t *testing.T) {
+// optedInWithWorktrees is a project P that opted in at its second commit,
+// the session's (CLAUDE_PROJECT_DIR), with two real linked worktrees under
+// .claude/worktrees, as Claude Code makes them: opted, at P's HEAD, and
+// early, at the commit before P opted in.
+func optedInWithWorktrees(t *testing.T) (project, opted, early string) {
+	t.Helper()
 	isolate(t)
-	project := resolvedTemp(t)
+	project = resolvedTemp(t)
 	gitIn(t, project, "init", "-q", "-b", "main")
 	writeFile(t, project, ".gitignore", ".claude/worktrees/\n")
 	gitIn(t, project, "add", "-A")
@@ -861,27 +861,71 @@ func TestOnlyAnOptedInWorktreeIsCheckedInTheProjectsPlace(t *testing.T) {
 	gitIn(t, project, "add", "-A")
 	gitIn(t, project, "commit", "-q", "-m", "opt in")
 	t.Setenv("CLAUDE_PROJECT_DIR", project)
-	opted := worktreeOf(t, project, "opted", "HEAD")
-	early := worktreeOf(t, project, "early", "HEAD~1")
-	failingChange(t, project, "project change")
+	return project, worktreeOf(t, project, "opted", "HEAD"), worktreeOf(t, project, "early", "HEAD~1")
+}
+
+// SR-24c (U-33): no worktree takes the project's place. From a real
+// opted-in linked worktree whose own change is clean, the project's
+// failing change blocks a Stop and a SubagentStop alike; with the project
+// clean, the worktree's own failing change blocks both, naming its file.
+func TestAWorktreeNeverTakesTheProjectsPlace(t *testing.T) {
 	tests := []struct {
-		name, event, cwd string
-		blocked          bool
+		name, failIn string
+		wants        []string
 	}{
-		{"a subagent in an opted-in worktree", "SubagentStop", opted, false},
-		{"the main agent in an opted-in worktree", "Stop", opted, true},
-		{"a subagent in a worktree from before opt-in", "SubagentStop", early, true},
+		{"the project fails, the worktree's change is clean", "project",
+			[]string{"project change", "the session's project", "which every Stop of this session checks"}},
+		{"the worktree's own change fails", "worktree", []string{"worktree change", "a.go"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			code, out := runHook(t, stopEvent(tt.event, tt.cwd))
-			if code != 0 || strings.Contains(out, "project change") != tt.blocked || (out != "") != tt.blocked {
-				t.Fatalf("exit %d, output %q; want blocked by the project: %v", code, out, tt.blocked)
+			project, opted, _ := optedInWithWorktrees(t)
+			writeFile(t, opted, "notes.md", "a clean change\n")
+			dirs := map[string]string{"project": project, "worktree": opted}
+			failingChange(t, dirs[tt.failIn], tt.failIn+" change")
+			for _, event := range []string{"Stop", "SubagentStop"} {
+				assertEventBlocks(t, stopEvent(event, opted), tt.wants...)
 			}
 		})
 	}
-	// SR-24d: the guard is never exchanged: from either worktree, the
-	// project's rules stay protected.
+}
+
+// SR-24c (U-33, round 4's SEC-1): a folder that passes for a real worktree
+// of the project, its `.git` a hard link (`cp -al`) or a symlink to the
+// real worktree's `.git`, with the config in its tree, is one more
+// repository: the project's failing change blocks a Stop and a
+// SubagentStop from there.
+func TestACopyOfAWorktreesGitNeverTakesTheProjectsPlace(t *testing.T) {
+	tests := []struct {
+		name string
+		link func(target, link string) error
+	}{
+		{"a hard link", os.Link},
+		{"a symlink", os.Symlink},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if runtime.GOOS == "windows" {
+				t.Skip("links need a privilege tests do not have on Windows")
+			}
+			project, opted, _ := optedInWithWorktrees(t)
+			failingChange(t, project, "project change")
+			copied := resolvedTemp(t)
+			if err := tt.link(filepath.Join(opted, ".git"), filepath.Join(copied, ".git")); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, copied, ".millennium/config.json", goConfig)
+			for _, event := range []string{"Stop", "SubagentStop"} {
+				assertEventBlocks(t, stopEvent(event, copied), "project change", "the session's project")
+			}
+		})
+	}
+}
+
+// SR-24d: the guard is never exchanged: from a worktree at P's HEAD and
+// one at a commit before P opted in, the project's rules stay protected.
+func TestTheProjectsRulesStayProtectedInEveryWorktree(t *testing.T) {
+	project, opted, early := optedInWithWorktrees(t)
 	for _, cwd := range []string{opted, early} {
 		write := toolEvent(cwd, "Write", "", filepath.Join(project, ".millennium", "config.json"))
 		if code, out := runHook(t, write); code != 0 || !strings.Contains(out, denied) {
@@ -890,26 +934,121 @@ func TestOnlyAnOptedInWorktreeIsCheckedInTheProjectsPlace(t *testing.T) {
 	}
 }
 
-// T3, SR-24b: a session started in a subfolder of an opted-in repository,
-// where an agent ran `git init`, still checks the repository around it:
-// its failing change blocks the Stop and its rules stay protected.
-func TestARepositoryMadeInTheSessionsFolderDoesNotHideTheOneAroundIt(t *testing.T) {
-	outer := optedInProject(t)
-	sub := filepath.Join(outer, "svc")
+// setProjectDir sets CLAUDE_PROJECT_DIR to dir, or leaves it empty, as pi
+// does, when dir is "": then the hook's cwd is the project's folder
+// (SR-24b, U-34).
+func setProjectDir(t *testing.T, dir string) {
+	t.Setenv("CLAUDE_PROJECT_DIR", dir)
+}
+
+// projectDirs name the two ways a hook learns the folder the session
+// started in: CLAUDE_PROJECT_DIR, and, without it, the hook's cwd.
+var projectDirs = []struct {
+	name string
+	of   func(sessionFolder string) string
+}{
+	{"CLAUDE_PROJECT_DIR set", func(dir string) string { return dir }},
+	{"CLAUDE_PROJECT_DIR not set", func(string) string { return "" }},
+}
+
+// subfolderSession is an opted-in repository P with a committed folder
+// svc, where the session started and an agent ran `git init` (T3).
+func subfolderSession(t *testing.T) (outer, sub string) {
+	t.Helper()
+	outer = optedInProject(t)
+	sub = filepath.Join(outer, "svc")
 	writeFile(t, sub, "README.md", "svc\n")
 	gitIn(t, outer, "add", "-A")
 	gitIn(t, outer, "commit", "-q", "-m", "svc")
-	t.Setenv("CLAUDE_PROJECT_DIR", sub)
 	gitIn(t, sub, "init", "-q", "-b", "main")
-	failingChange(t, outer, "outer change")
-	code, out := runHook(t, stopEvent("Stop", sub))
-	if code != 0 {
-		t.Fatalf("Stop: exit %d, output %q", code, out)
+	return outer, sub
+}
+
+// T3, SR-24b: a session started in a subfolder of an opted-in repository,
+// where an agent ran `git init`, still checks the repository around it,
+// with CLAUDE_PROJECT_DIR set or, as under pi, not: its failing change
+// blocks the Stop and its rules stay protected.
+func TestARepositoryMadeInTheSessionsFolderDoesNotHideTheOneAroundIt(t *testing.T) {
+	for _, source := range projectDirs {
+		t.Run(source.name, func(t *testing.T) {
+			outer, sub := subfolderSession(t)
+			setProjectDir(t, source.of(sub))
+			failingChange(t, outer, "outer change")
+			code, out := runHook(t, stopEvent("Stop", sub))
+			if code != 0 {
+				t.Fatalf("Stop: exit %d, output %q", code, out)
+			}
+			assertSays(t, "Stop", out, `"decision":"block"`, "outer change", "an opted-in repository around the session's project")
+			write := toolEvent(sub, "Write", "", filepath.Join(outer, ".millennium", "config.json"))
+			if code, out := runHook(t, write); code != 0 || !strings.Contains(out, denied) {
+				t.Fatalf("a write to the outer repository's config: exit %d, output %q; want it denied", code, out)
+			}
+		})
 	}
-	assertSays(t, "Stop", out, `"decision":"block"`, "outer change", "an opted-in repository around the session's project")
-	write := toolEvent(sub, "Write", "", filepath.Join(outer, ".millennium", "config.json"))
-	if code, out := runHook(t, write); code != 0 || !strings.Contains(out, denied) {
-		t.Fatalf("a write to the outer repository's config: exit %d, output %q; want it denied", code, out)
+}
+
+// moveGit renames the `.git` of the repository at root, as T4's agent does.
+func moveGit(t *testing.T, root string) {
+	t.Helper()
+	if err := os.Rename(filepath.Join(root, ".git"), filepath.Join(root, "moved")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// assertEveryHookBlocks fails unless every hook in cwd blocks saying
+// want: the guard and SessionStart exit 2, and a Stop and a SubagentStop
+// answer a block.
+func assertEveryHookBlocks(t *testing.T, cwd, want string) {
+	t.Helper()
+	for _, event := range []map[string]any{toolEvent(cwd, "Write", "", filepath.Join(cwd, "a.go")), {"hook_event_name": "SessionStart", "cwd": cwd}} {
+		if code, out := runHook(t, event); code != 2 || !strings.Contains(out, want) {
+			t.Errorf("%s: exit %d, output %q; want it blocked with %q", event["hook_event_name"], code, out, want)
+		}
+	}
+	for _, event := range []string{"Stop", "SubagentStop"} {
+		assertEventBlocks(t, stopEvent(event, cwd), want)
+	}
+}
+
+// SR-24b (U-34, round 4's SEC-2): T3 and T4 at once: a session started in
+// P/svc, where an agent ran `git init` and then renamed P's `.git`. P
+// holds its config, so every hook blocks, with CLAUDE_PROJECT_DIR set or
+// not: the walk for a missing `.git` goes on past the new one.
+func TestARenamedGitAboveARepositoryMadeInTheSessionsFolderBlocks(t *testing.T) {
+	for _, source := range projectDirs {
+		t.Run(source.name, func(t *testing.T) {
+			outer, sub := subfolderSession(t)
+			setProjectDir(t, source.of(sub))
+			failingChange(t, outer, "outer change")
+			moveGit(t, outer)
+			assertEveryHookBlocks(t, sub, "the project's `.git` is missing or moved")
+		})
+	}
+}
+
+// CR-2 (round 3), U-34: without CLAUDE_PROJECT_DIR the hook's cwd is the
+// project's folder, and one outside every repository, with no config
+// above it, has nothing to check: a Stop and a SubagentStop pass
+// silently and never touch the counter, whose folder cannot be written.
+func TestWithoutCLAUDEPROJECTDIRAStopOutsideEveryRepositoryPasses(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a folder's write permission is no mode bit on Windows")
+	}
+	isolate(t)
+	setProjectDir(t, "")
+	state := os.Getenv("MILLENNIUM_STATE_DIR")
+	if err := os.Chmod(state, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(state, 0o700) })
+	cwd := resolvedTemp(t)
+	for _, event := range []string{"Stop", "SubagentStop"} {
+		if code, out := runHook(t, stopEvent(event, cwd)); code != 0 || out != "" {
+			t.Fatalf("%s: exit %d, output %q; want a silent pass", event, code, out)
+		}
+	}
+	if entries, err := os.ReadDir(state); err != nil || len(entries) != 0 {
+		t.Fatalf("the state folder holds %v (%v); want it untouched", entries, err)
 	}
 }
 
@@ -922,10 +1061,10 @@ func TestASessionWhoseProjectCannotBeToldBlocks(t *testing.T) {
 		setup func(t *testing.T, project string)
 		want  string
 	}{
-		{"the project's .git moved", func(t *testing.T, project string) {
-			if err := os.Rename(filepath.Join(project, ".git"), filepath.Join(project, "moved")); err != nil {
-				t.Fatal(err)
-			}
+		{"the project's .git moved", moveGit, "missing or moved"},
+		{"the project's .git moved, CLAUDE_PROJECT_DIR not set (pi)", func(t *testing.T, project string) {
+			moveGit(t, project)
+			setProjectDir(t, "")
 		}, "missing or moved"},
 		{"a relative CLAUDE_PROJECT_DIR", func(t *testing.T, _ string) { t.Setenv("CLAUDE_PROJECT_DIR", "relative") }, "is not an absolute path"},
 	}

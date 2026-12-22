@@ -27,14 +27,12 @@ type Session struct {
 	folders  *agentFolders
 	// here is the repository around the directory, start, and project the
 	// project's repositories: the nearest at or above the project's
-	// folder, projectDir, then each enclosing one (see
-	// enclosingRepositories). problem says why every hook blocks, or is
-	// nil.
-	here       anchor
-	start      string
-	projectDir string
-	project    []anchor
-	problem    error
+	// folder, then each enclosing one (see enclosingRepositories). problem
+	// says why every hook blocks, or is nil.
+	here    anchor
+	start   string
+	project []anchor
+	problem error
 }
 
 // sessionKind is what a Session is for.
@@ -75,11 +73,14 @@ func newSession(files *osFiles, dir string, kind sessionKind) (*Session, error) 
 // findProject finds the project's repositories from CLAUDE_PROJECT_DIR. An
 // absolute value counts as a folder agents can write whatever else is
 // wrong with it; for a hook, any value that cannot be the project's is
-// the session's problem (SR-24a), and so is a project whose `.git` is
-// missing (SR-24b).
+// the session's problem (SR-24a). Without the variable a hook takes its
+// own cwd as the project's folder (U-34); a command takes nothing (SR-24e).
 func (s *Session) findProject(kind sessionKind) {
 	value := os.Getenv(projectDirVariable)
 	if value == "" {
+		if kind == forHook {
+			s.walkProject(s.start, fromHookCwd)
+		}
 		return
 	}
 	if kind == forHook {
@@ -90,22 +91,30 @@ func (s *Session) findProject(kind sessionKind) {
 	if !filepath.IsAbs(value) {
 		return
 	}
-	s.projectDir = filepath.Clean(value)
-	s.folders.add(s.projectDir, "")
-	nearest := s.folders.addAround(s.projectDir)
+	dir := filepath.Clean(value)
+	s.folders.add(dir, "")
 	if kind == forCommand {
+		s.folders.addAround(dir)
 		return
 	}
-	if s.problem == nil {
-		s.problem = missingGitError(s.folders.files, s.projectDir, nearest.root)
-	}
-	if nearest.root == "" {
-		return
-	}
-	if nearest.err == nil || holdsConfig(nearest.root) {
+	s.walkProject(dir, fromProjectDir)
+}
+
+// walkProject finds the project's repositories from its folder, dir, as
+// SR-24b says: the nearest at or above it, then each enclosing one, and a
+// folder from dir up to the root that holds the config file but no `.git`
+// is the session's problem, unless it has one already.
+func (s *Session) walkProject(dir string, source projectSource) {
+	nearest := s.folders.addAround(dir)
+	if nearest.root != "" && (nearest.err == nil || holdsConfig(nearest.root)) {
 		s.project = append(s.project, nearest)
 	}
-	s.project = append(s.project, s.folders.enclosingRepositories(nearest.root)...)
+	if nearest.root != "" {
+		s.project = append(s.project, s.folders.enclosingRepositories(nearest.root)...)
+	}
+	if s.problem == nil {
+		s.problem = missingGitError(s.folders.files, dir, s.ProjectRoots(), source)
+	}
 }
 
 // Problem says why every hook of the session blocks: CLAUDE_PROJECT_DIR

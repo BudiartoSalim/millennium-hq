@@ -188,10 +188,6 @@ type Deps struct {
 	// Close releases what the dependencies hold, such as analyzer
 	// processes; nil when there is nothing to release.
 	Close func()
-	// CommittedConfig reports whether the repository is opted in by a
-	// config committed at its HEAD that its working tree holds
-	// (usecase.LoadConfig.Committed); nil tells no.
-	CommittedConfig func(ctx context.Context) (bool, error)
 }
 
 // DepsFactory builds Deps on demand for the repository containing dir ("" is

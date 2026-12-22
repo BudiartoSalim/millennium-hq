@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -239,7 +240,33 @@ func TestSpecialFilesLooksThroughTrees(t *testing.T) {
 	if got := SpecialFiles(Inputs{Root: root, Trees: []string{"m"}}); !equalSpecials(got, want) {
 		t.Fatalf("SpecialFiles = %v\nwant %v", got, want)
 	}
-	if got := treeSpecials(root, []string{"m"}, 0); len(got) != 0 {
+	if got := treeSpecials(root, []string{"m"}, SkipUnloaded, 0); len(got) != 0 {
 		t.Fatalf("with no looks left the probe found %v", got)
+	}
+}
+
+// CR-3: a probe under git's rule passes over `.git` alone: the folders the
+// go command and tsc skip, which git walks, are looked through, and a
+// `.git` is not.
+func TestSpecialFilesUnderGitsRuleSkipsOnlyGit(t *testing.T) {
+	root := t.TempDir()
+	var want []domain.SpecialFile
+	for _, dir := range []string{"testdata", ".github", "_tools", "node_modules", ".git"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		fifo := filepath.Join(root, dir, "x")
+		if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if dir != ".git" {
+			want = append(want, domain.SpecialFile{Path: fifo, Kind: domain.SpecialNamedPipe})
+		}
+	}
+	got := SpecialFiles(Inputs{Root: root, Trees: []string{"."}, Skip: SkipGitDir})
+	slices.SortFunc(got, func(a, b domain.SpecialFile) int { return strings.Compare(a.Path, b.Path) })
+	slices.SortFunc(want, func(a, b domain.SpecialFile) int { return strings.Compare(a.Path, b.Path) })
+	if !equalSpecials(got, want) {
+		t.Fatalf("SpecialFiles = %v\nwant %v", got, want)
 	}
 }

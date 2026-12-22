@@ -46,7 +46,7 @@ func TestGuardToolCall(t *testing.T) {
 			if got.Deny != tt.deny {
 				t.Fatalf("decision %+v, want deny %v", got, tt.deny)
 			}
-			if _, moved := tt.repo.(unsupportedRepo); moved && got.Deny && !strings.Contains(got.Reason, "until a human fixes where git takes this repository from (only the user can fix it; agents must not try): this repository is opted in, but cannot be checked here: git takes it from core.worktree") {
+			if _, moved := tt.repo.(unsupportedRepo); moved && got.Deny && !strings.Contains(got.Reason, "until where git takes this repository from is fixed (only the user can fix this; an agent must not try, and should report it): this repository is opted in, but cannot be checked here: git takes it from core.worktree") {
 				t.Fatalf("reason %q, want it to say where git takes the repository from", got.Reason)
 			}
 		})

@@ -466,9 +466,11 @@ Additional rules:
   whole packages or a project names the folder it loads as one of its
   `Inputs.Trees` (goenv's go commands, buildtools' tsc, mypy and npm):
   only on a timeout, the probe lists those folders and the ones below
-  them through `strictfile`, skipping what the tools skip and following
-  no link, within the probe's 4,096 looks and a second, so a named pipe
-  left as a `.go` file go vet loads is named at no cost to a normal run.
+  them through `strictfile`, skipping what the program skips
+  (`Inputs.Skip`: the go command's and tsc's folders by default, `.git`
+  alone for git's walks, round 4's CR-3) and following no link, within
+  the probe's 4,096 looks and a second, so a named pipe left as a `.go`
+  file go vet loads is named at no cost to a normal run.
   A static test
   allows `os/exec`'s `Command`, `CommandContext` and `Cmd`, and the other
   ways to start a process, nowhere else.
@@ -516,8 +518,13 @@ Additional rules:
   be checked, uncounted; a Stop with nothing to check never touches the
   counter (CR-2). The store reads a counter with `strictfile.ReadRegularIn`
   through its `os.Root` (no final link, no wait on a special file), and
-  `Reset` creates no folder. A panic in the Stop's path is an engine bug
-  answered as a run that could not decide, counted and blocked.
+  `Reset` creates no folder. A panic anywhere in the Stop's path once the
+  event is read (finding the session, checking, deciding, answering) is
+  an engine bug answered as a run that could not decide, counted and
+  blocked; one before counting began begins it (CR-4, round 4). An
+  uncounted Stop's advice follows its cause: the state folder only when
+  the store failed, "stopping again retries" when the budget ran out
+  first (CR-5, MR-9).
 - **The repository is the one found from files** (SR-23, U-22, U-26).
   `core.worktree`, `GIT_WORK_TREE` or `GIT_DIR` made git check a copy, or
   run in a folder of the attacker's choosing. `gitrepo` finds the
@@ -532,8 +539,9 @@ Additional rules:
   with them set (QT-3), naming the variable and how to start the session
   without it.
 - **The session's project, always** (SR-24 to SR-24f, U-25; user
-  decisions U-28 project always, U-30 strict swap, U-31 fix T3 and T4 now,
-  U-32 accept the block message). Three rounds of findings
+  decisions U-28 project always, U-31 fix T3 and T4 now, U-32 accept the
+  block message, U-33 never swap, U-34 the walk to the root and pi).
+  Three rounds of findings
   showed that deciding which repository a hook checks by comparing the
   working directory with the project (inside it, nested in it, a
   submodule of it) could always be got around: a fake submodule, another
@@ -542,26 +550,33 @@ Additional rules:
   finds, from files and before git runs, the project (the nearest
   repository at or above a validated `CLAUDE_PROJECT_DIR`, plus every
   opted-in repository around it, T3) and the working directory's own
-  repository; a folder up to the first `.git` that holds the config but
-  no `.git` is the session's problem, which blocks every hook (T4).
+  repository; any folder from there up to the root that holds the config
+  but no `.git` is the session's problem, which blocks every hook (T4).
+  The walk goes past every `.git` it meets, so `git init` in the
+  session's folder plus a renamed `.git` above it hides nothing (U-34).
+  Without `CLAUDE_PROJECT_DIR` (pi) the hook's cwd, which pi fixes at the
+  session's folder, is the project's folder for these rules (U-34).
   `usecase.CheckSession` combines the repositories' answers: every one of
   the project's repositories is asked, then the working directory's own
   when it is another one; a call any guard denies is denied, and a Stop
   passes only when every kept run passes (a repository not opted in adds
-  nothing). Only a SubagentStop substitutes, and only a linked worktree
-  whose record under the project's `worktrees/` is a real entry of the
-  strict listing whose `commondir` and `gitdir` point back, by identity,
-  and that is opted in by the config committed at its HEAD (strict swap,
-  U-30); an unreadable record never helps a substitution, unlike SR-17,
-  where it counts as agent-writable. The guard is never substituted. No
-  path text and no submodule recognition decide anything. A failing run
+  nothing). No repository ever takes the project's place, and SubagentStop
+  is decided as Stop is (U-33). A swap for a subagent's own worktree
+  (U-30) drew a high finding in round 4: a folder whose `.git` is a hard
+  link or symlink to a real worktree's passed its record check, and an
+  agent could move into another agent's real worktree; binding the swap to
+  the agent would rest on unverified harness behaviour, so it was removed,
+  with its read of the worktree records on every hook. The cost the user
+  accepted: a subagent in its own worktree is blocked by failing work left
+  in the main checkout, as any agent elsewhere is (U-32), and each of its
+  Stops runs the project's gates as well. The guard is never substituted.
+  No path text and no submodule recognition decide anything. A failing run
   of the project while the agent works in another repository, or none, is
   headed as the session's project, with the agent's duty and the user's
   way out (U-32); the trade-off the user accepted is that failing work in
   the project blocks agents elsewhere in the session up to 3 times each.
-  The CLI acts on its own folder's repository only (SR-24e); without
-  `CLAUDE_PROJECT_DIR` (pi) a hook checks the working directory's
-  repository alone.
+  The CLI acts on its own folder's repository only and never walks
+  (SR-24e).
 - **Hooks run only genuine TypeScript** (T34, user decision U-1,
   2026-12-14). A planted `node_modules/typescript` ran from the hooks (E-1),
   and even a genuine compiler run in place loads modules from the

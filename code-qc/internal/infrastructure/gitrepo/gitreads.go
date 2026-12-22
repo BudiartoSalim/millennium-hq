@@ -41,7 +41,8 @@ const maxNamedFiles = 4096
 // asks about; the `.gitignore` and `.gitattributes` in each folder from the
 // repository's root down to each of them; and, for a call that walks the
 // working tree, the root as a tree, so that a timeout finds a special file
-// anywhere in it (CR-5). A tree's listing is bounded, so in a large
+// anywhere in it (CR-5), in every folder git enters: all but `.git`
+// (round 4's CR-3). A tree's listing is bounded, so in a large
 // repository it may never reach the ignore file on a changed path: that is
 // why those are named as well.
 func (g gitReads) inputs(dir string, args []string) starter.Inputs {
@@ -64,7 +65,7 @@ func (g gitReads) inputs(dir string, args []string) starter.Inputs {
 			}
 		}
 	}
-	in := starter.Inputs{Root: root, Paths: paths[:min(len(paths), maxNamedFiles)]}
+	in := starter.Inputs{Root: root, Paths: paths[:min(len(paths), maxNamedFiles)], Skip: starter.SkipGitDir}
 	if walksTree(args) {
 		in.Trees = []string{root}
 	}
