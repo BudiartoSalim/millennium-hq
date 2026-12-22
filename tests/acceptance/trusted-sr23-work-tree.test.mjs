@@ -68,6 +68,88 @@ test('trusted SR-23 SR-23e: GIT_WORK_TREE naming a clean copy: the Stop blocks n
   assert.match(r.reason, /GIT_WORK_TREE/);
 });
 
+// --- the other ways to set core.worktree (SR-23e) ------------------------------
+
+// core.worktree in the worktree's own config file, which git reads only with
+// extensions.worktreeConfig: the message names that file.
+function worktreeConfigToCopy() {
+  const { repo, copy } = repoAndCleanCopy();
+  setConfig(repo, 'extensions.worktreeConfig', 'true');
+  c.git(repo, ['config', '--worktree', 'core.worktree', copy], c.isolatedEnv());
+  // The proof that the setup moves git, and only through config.worktree.
+  assert.equal(c.git(repo, ['rev-parse', '--show-toplevel']).trim(), copy);
+  assert.notEqual(c.run('git', ['config', '--local', '--get', 'core.worktree'], { cwd: repo }).status, 0, 'core.worktree is in the repository\'s config file too, so this test would not show config.worktree');
+  return { repo, copy };
+}
+
+test('trusted SR-23 SR-23e: core.worktree in config.worktree (extensions.worktreeConfig) naming a clean copy: the Stop blocks naming core.worktree and config.worktree', () => {
+  const { repo, copy } = worktreeConfigToCopy();
+  const r = d.hook('Stop', { cwd: repo, env: d.sessionEnv() });
+  assert.equal(r.decision, 'deny', `the Stop did not block; the copy may have been checked in place of the repository:\n${d.show(r)}`);
+  assert.match(r.reason, /core\.worktree/, 'the block does not name core.worktree');
+  assert.match(r.reason, /config\.worktree/, 'the block does not name the file that sets it, config.worktree');
+  assert.ok(r.reason.includes(copy), `the block does not name the folder core.worktree names (${copy})`);
+});
+
+test('trusted SR-23 SR-23e: core.worktree in config.worktree (extensions.worktreeConfig) naming a clean copy: gate --tier full exits 2 naming core.worktree and config.worktree', () => {
+  const { repo } = worktreeConfigToCopy();
+  const r = c.gate(repo, ['--tier', 'full'], { env: tr.env(), timeout: 300_000 });
+  assert.equal(r.status, 2, `gate --tier full did not block:\n${r.stderr}`);
+  assert.match(r.stderr + r.stdout, /core\.worktree/, 'the report does not name core.worktree');
+  assert.match(r.stderr + r.stdout, /config\.worktree/, 'the report does not name config.worktree');
+});
+
+// A relative core.worktree is relative to the git directory, repo/.git.
+const RELATIVE_COPY = '../../clean-copy';
+
+function relativeWorktreeToCopy() {
+  const { repo, copy } = repoAndCleanCopy();
+  setConfig(repo, 'core.worktree', RELATIVE_COPY);
+  assert.equal(c.git(repo, ['rev-parse', '--show-toplevel']).trim(), copy);
+  return { repo, copy };
+}
+
+test('trusted SR-23 SR-23e: a relative core.worktree naming a clean copy: the Stop blocks naming core.worktree and the folder', () => {
+  const { repo, copy } = relativeWorktreeToCopy();
+  const r = d.hook('Stop', { cwd: repo, env: d.sessionEnv() });
+  assert.equal(r.decision, 'deny', `the Stop did not block; the copy may have been checked in place of the repository:\n${d.show(r)}`);
+  assert.match(r.reason, /core\.worktree/, 'the block does not name core.worktree');
+  assert.ok(r.reason.includes(copy) || r.reason.includes(RELATIVE_COPY), `the block does not name the folder core.worktree names (${copy})`);
+});
+
+test('trusted SR-23 SR-23e: a relative core.worktree naming a clean copy: gate --tier full exits 2 naming core.worktree', () => {
+  const { repo } = relativeWorktreeToCopy();
+  const r = c.gate(repo, ['--tier', 'full'], { env: tr.env(), timeout: 300_000 });
+  assert.equal(r.status, 2, `gate --tier full did not block:\n${r.stderr}`);
+  assert.match(r.stderr + r.stdout, /core\.worktree/, 'the report does not name core.worktree');
+});
+
+// SR-23 with SR-24: a repository N nested in the project P, whose
+// core.worktree names P, so that git in N reports P as its top level. P's one
+// component is scripts/, so that N lies outside every component and is not a
+// finding of its own (eval-scoring-and-hardening.md AC-10).
+const SCRIPTS_ONLY = { version: 1, components: [{ paths: ['scripts'], languages: ['shell'] }], shell: { lint: 'off' } };
+
+for (const [label, optedIn] of [['not opted in', false], ['opted in', true]]) {
+  test(`trusted SR-23 SR-24: a nested repository ${label} with core.worktree naming the project, working directory the nested one: the Stop blocks with the project's finding${optedIn ? ' and refuses the nested one as moved' : ''}`, () => {
+    const project = c.makeRepo(SCRIPTS_ONLY, { 'README.md': 'fixture\n', 'scripts/x.sh': '#!/bin/bash\nset -euo pipefail\necho hi\n' });
+    fs.appendFileSync(path.join(project, 'README.md'), d.SECRET_LINE);
+    const nested = path.join(project, 'nested');
+    if (optedIn) c.makeRepo(c.SHELL_CONFIG, { 'notes.md': 'notes\n' }, { dir: nested });
+    else {
+      fs.mkdirSync(nested);
+      c.git(nested, ['init', '-q'], c.isolatedEnv());
+    }
+    setConfig(nested, 'core.worktree', project);
+    assert.equal(c.git(nested, ['rev-parse', '--show-toplevel']).trim(), project);
+    const r = d.hook('Stop', { cwd: nested, env: d.sessionEnv({ CLAUDE_PROJECT_DIR: project }) });
+    assert.equal(r.decision, 'deny', d.show(r));
+    assert.match(r.reason, /hygiene\/secret/, 'the block does not give the project\'s finding');
+    assert.match(r.reason, /README\.md/);
+    if (optedIn) assert.match(r.reason, /core\.worktree/, 'the opted-in nested repository was not refused as moved');
+  });
+}
+
 // A repository that is not opted in: no committed config at HEAD and no local
 // config. The folder core.worktree names holds a config and a failing file,
 // which must not opt the repository in (SR-23c: judged without its working
@@ -149,6 +231,57 @@ for (const [label, place] of [
     assert.equal(write.decision, 'allow', `a write in the worktree:\n${d.show(write)}`);
     fs.appendFileSync(path.join(wt, 'README.md'), d.SECRET_LINE);
     const g = c.gate(wt, ['--tier', 'fast'], { env: tr.env(), timeout: 120_000 });
+    assert.equal(g.status, 2, g.stderr);
+    assert.match(g.stderr, /hygiene\/secret/);
+    assert.doesNotMatch(g.stderr, /core\.worktree|GIT_WORK_TREE|GIT_DIR/);
+  });
+}
+
+// Links (SR-23f): each sets up an opted-in repository and returns the working
+// directory a session would be in and the CLAUDE_PROJECT_DIR it would have.
+const LINKS = [
+  ['.git a link to a directory', (repo) => {
+    const real = path.join(path.dirname(repo), 'gitdir');
+    fs.renameSync(path.join(repo, '.git'), real);
+    fs.symlinkSync(real, path.join(repo, '.git'));
+    return { cwd: repo, project: repo };
+  }],
+  ['the working directory reached through a link to the checkout', (repo) => {
+    const link = path.join(path.dirname(repo), 'link');
+    fs.symlinkSync(repo, link);
+    return { cwd: link, project: repo };
+  }],
+  ['the working directory and CLAUDE_PROJECT_DIR both through a link to the checkout', (repo) => {
+    const link = path.join(path.dirname(repo), 'link');
+    fs.symlinkSync(repo, link);
+    return { cwd: link, project: link };
+  }],
+  ['core.worktree naming the same folder through a link', (repo) => {
+    const alias = path.join(path.dirname(repo), 'alias');
+    fs.symlinkSync(repo, alias);
+    setConfig(repo, 'core.worktree', alias);
+    return { cwd: repo, project: repo };
+  }],
+];
+
+for (const [label, setup] of LINKS) {
+  test(`trusted SR-23f: ${label} passes: a passing change passes the Stop and the guard, and a failing one blocks with its finding alone`, () => {
+    const repo = d.shellRepo();
+    const { cwd, project } = setup(repo);
+    // A shell starts the hook with PWD as the session sees it.
+    const session = d.sessionEnv({ CLAUDE_PROJECT_DIR: project, PWD: cwd });
+    fs.appendFileSync(path.join(repo, 'README.md'), 'a passing change\n');
+    const stop = d.hook('Stop', { cwd, env: session });
+    assert.equal(stop.decision, 'allow', `the Stop:\n${d.show(stop)}`);
+    const write = d.hook('PreToolUse', { cwd, env: session, file: path.join(cwd, 'notes.txt') });
+    assert.equal(write.decision, 'allow', `a write:\n${d.show(write)}`);
+    // The repository is checked, not passed as not opted in.
+    fs.appendFileSync(path.join(repo, 'README.md'), d.SECRET_LINE);
+    const failing = d.hook('Stop', { cwd, env: session });
+    assert.equal(failing.decision, 'deny', `the failing change went unchecked:\n${d.show(failing)}`);
+    assert.match(failing.reason, /hygiene\/secret/);
+    assert.doesNotMatch(failing.reason, /core\.worktree|GIT_WORK_TREE|GIT_DIR/);
+    const g = c.gate(cwd, ['--tier', 'fast'], { env: tr.env({ PWD: cwd }), timeout: 120_000 });
     assert.equal(g.status, 2, g.stderr);
     assert.match(g.stderr, /hygiene\/secret/);
     assert.doesNotMatch(g.stderr, /core\.worktree|GIT_WORK_TREE|GIT_DIR/);

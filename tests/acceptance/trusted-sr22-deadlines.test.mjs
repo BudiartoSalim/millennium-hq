@@ -61,34 +61,4 @@ test('trusted SR-22c: a Stop ended with SIGTERM while git waits on a named-pipe 
   assert.deepEqual(left, [], `processes left after the engine ended on SIGTERM:\n${d.describeProcesses(left)}`);
 });
 
-// pi kills the launcher with SIGKILL, and Claude Code ends a Stop at its
-// timeout: neither lets the engine count the Stop at its end. Counted at its
-// start, three such Stops still lead to the escalation, as three blocked
-// Stops do (docs/hooks.md: sent back up to 3 times in a row).
-test('trusted SR-22f: three Stops killed while git waits on a named pipe count as attempts: the next Stop escalates', async (t) => {
-  const repo = d.shellRepo();
-  const dir = path.dirname(repo);
-  t.after(() => d.killIn(dir));
-  fs.appendFileSync(path.join(repo, 'README.md'), d.SECRET_LINE);
-  const env = d.sessionEnv();
-  const gitignore = path.join(repo, '.gitignore');
-  for (let i = 0; i < 3; i++) {
-    d.fifo(gitignore);
-    const h = d.startHook('Stop', { cwd: repo, env, fields: { stop_hook_active: i > 0 } });
-    await d.sleep(3_000);
-    h.child.kill('SIGKILL');
-    await h.done;
-    d.killIn(dir);
-  }
-  fs.rmSync(gitignore);
-  const r = d.hook('Stop', { cwd: repo, env, fields: { stop_hook_active: true } });
-  assert.ok(d.escalated(r), `the fourth Stop did not escalate to the user (three killed Stops were not counted):\n${d.show(r)}`);
-});
-
-test('trusted SR-22f control: without the killed Stops, the same failing change blocks the Stop', () => {
-  const repo = d.shellRepo();
-  fs.appendFileSync(path.join(repo, 'README.md'), d.SECRET_LINE);
-  const r = d.hook('Stop', { cwd: repo, env: d.sessionEnv() });
-  assert.equal(r.decision, 'deny', d.show(r));
-  assert.match(r.reason, /hygiene\/secret/);
-});
+// SR-22f, with Stops killed from outside, is in trusted-sr22f-stop-counter.test.mjs.
