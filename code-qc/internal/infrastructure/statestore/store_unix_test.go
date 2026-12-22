@@ -14,6 +14,10 @@ import (
 	"millennium-code-qc/internal/domain"
 )
 
+// sharedFallbackRefusal is empty: on Unix the shared temporary directory's
+// fallback is checked, not refused outright (SR-27).
+const sharedFallbackRefusal = ""
+
 // The fallback folder is made owner-only, checked, and counts (SR-27).
 func TestSharedFolderOfTheUsersOwnCounts(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "millennium-state")

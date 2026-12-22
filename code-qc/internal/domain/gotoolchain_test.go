@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -181,7 +182,7 @@ func TestGoVerificationFor(t *testing.T) {
 // The pick's GOROOT must be absolute, clean and without control
 // characters, and its GOVERSION a release name (SR-11d).
 func TestGoToolchainProblem(t *testing.T) {
-	root := filepath.Join(string(filepath.Separator)+"opt", "go")
+	root := absoluteGoRoot()
 	tests := []struct {
 		name      string
 		toolchain GoToolchain
@@ -189,6 +190,7 @@ func TestGoToolchainProblem(t *testing.T) {
 	}{
 		{"fine", GoToolchain{Root: root, Version: "go1.99.0"}, ""},
 		{"relative", GoToolchain{Root: "go", Version: "go1.99.0"}, `reports GOROOT "go", which is not an absolute path`},
+		{"rooted without a drive", GoToolchain{Root: `\opt\go`, Version: "go1.99.0"}, `reports GOROOT "\\opt\\go", which is not an absolute path`},
 		{"a newline", GoToolchain{Root: root + "\n", Version: "go1.99.0"}, `which holds a control character`},
 		{"not clean", GoToolchain{Root: root + string(filepath.Separator), Version: "go1.99.0"}, "which is not a clean path"},
 		{"a release with experiments", GoToolchain{Root: root, Version: "go1.99.0 X:boringcrypto"}, ""},
@@ -206,6 +208,16 @@ func TestGoToolchainProblem(t *testing.T) {
 			}
 		})
 	}
+}
+
+// absoluteGoRoot is an absolute GOROOT on this OS: /opt/go, and on
+// Windows C:\opt\go, since a path there is absolute only with its drive.
+func absoluteGoRoot() string {
+	root := filepath.FromSlash("/opt/go")
+	if runtime.GOOS == "windows" {
+		return "C:" + root
+	}
+	return root
 }
 
 // A picked go command the engine does not run is named with its folder,
