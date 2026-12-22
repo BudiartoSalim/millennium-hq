@@ -38,11 +38,20 @@ func farWorktree(t *testing.T, main, common string) (w, record string) {
 	return w, filepath.Join(common, "worktrees", "far")
 }
 
+// gitRecord is what git writes into a worktree record's `gitdir` for the
+// worktree at w: the path of its `.git` with `/` between names, on Windows
+// too, which is the form git removes `/.git` from when it reads the record.
+func gitRecord(w string) string {
+	return filepath.ToSlash(filepath.Join(w, ".git")) + "\n"
+}
+
 // A worktree record anyone who can write the repository can forge makes no
 // folder one agents can write unless that folder is a worktree that points
-// back to it: a record naming the only folder that holds git, or a link in
-// the repository to it, leaves git usable, and every hook with it (SR-17,
-// SEC-1). Without the check, Open blocks here.
+// back to it: a record naming git's folder, the only one on PATH, or a link
+// in the repository to it, leaves git usable, and every hook with it
+// (SR-17, SEC-1). Without the check, Open blocks here. The folder is git's
+// own: a link to git in a folder of the test's would be no git on Windows,
+// which looks for git.exe, and for the DLLs git needs beside the link.
 func TestAForgedRecordMakesNoFolderCount(t *testing.T) {
 	elsewhere(t)
 	main, common, linked, gone := worktreeRepoIn(t, dotGit)
@@ -50,8 +59,7 @@ func TestAForgedRecordMakesNoFolderCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sys := resolvedTempDir(t)
-	symlinkOrSkip(t, git, filepath.Join(sys, "git"))
+	sys := filepath.Dir(git)
 	for name, forged := range map[string]func(t *testing.T) string{
 		"naming the folder": func(*testing.T) string { return sys },
 		"naming a link in the repository to it": func(t *testing.T) string {
@@ -62,14 +70,14 @@ func TestAForgedRecordMakesNoFolderCount(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			mkdir(t, filepath.Join(common, "worktrees", "forged"))
-			writeFile(t, recordFile(common, "forged", "gitdir"), filepath.Join(forged(t), ".git")+"\n")
+			writeFile(t, recordFile(common, "forged", "gitdir"), gitRecord(forged(t)))
 			t.Setenv("PATH", sys)
 			repo, err := Open(t.Context(), main)
 			if err != nil {
 				t.Fatalf("Open with the only git in %s: %v", sys, err)
 			}
-			if got, err := repo.Tools().Find("git"); err != nil || got != filepath.Join(sys, "git") {
-				t.Fatalf("Find(git) = %q, %v; want the one in %s", got, err, sys)
+			if got, err := repo.Tools().Find("git"); err != nil || got != git {
+				t.Fatalf("Find(git) = %q, %v; want %s", got, err, git)
 			}
 			assertSameSet(t, sessionPaths(t, main), []string{main, linked, gone})
 		})
@@ -222,7 +230,7 @@ func TestAWorktreeInsideACountedFolder(t *testing.T) {
 	real := filepath.Join(elsewhereDir, "w")
 	for _, recorded := range []string{real, behind} {
 		t.Run("recorded as "+recorded, func(t *testing.T) {
-			writeFile(t, recordFile(common, "w", "gitdir"), filepath.Join(recorded, ".git")+"\n")
+			writeFile(t, recordFile(common, "w", "gitdir"), gitRecord(recorded))
 			if err := open(t, main).Tools().Check(filepath.Join(real, "bin")); !errorMatches(err, "where agents can write") {
 				t.Fatalf("Check(%s) = %v; want it refused", filepath.Join(real, "bin"), err)
 			}

@@ -3,6 +3,8 @@ package gitrepo
 import (
 	"errors"
 	"io/fs"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,15 @@ func (f fakeInfo) Mode() fs.FileMode  { return f.mode }
 func (f fakeInfo) ModTime() time.Time { return time.Time{} }
 func (f fakeInfo) IsDir() bool        { return f.mode.IsDir() }
 func (f fakeInfo) Sys() any           { return nil }
+
+// hostAbs is p, a path rooted at `/`, made absolute on the OS the tests run
+// on: Windows needs a drive as well.
+func hostAbs(p string) string {
+	if runtime.GOOS == "windows" {
+		return `C:` + filepath.FromSlash(p)
+	}
+	return p
+}
 
 // SR-24a: CLAUDE_PROJECT_DIR must be absolute as the OS reads it, have no
 // `..` part, and name an existing directory; anything else is refused,
@@ -43,13 +54,13 @@ func TestCheckProjectDir(t *testing.T) {
 		want        string // the folder, when accepted and shown cleaned here
 		problem     string // why it is refused, "" when it is not
 	}{
-		{"an absolute folder", "/p/q/", hostSyntax, "/p/q", ""},
+		{"an absolute folder", hostAbs("/p/q/"), hostSyntax, hostAbs("/p/q"), ""},
 		{"relative", "p/q", hostSyntax, "", "is not an absolute path"},
-		{"a .. part", "/p/../q", hostSyntax, "", "has a `..` part"},
-		{"a named pipe", "/p/pipe", hostSyntax, "", "not a directory but a named pipe"},
-		{"a file", "/p/file", hostSyntax, "", "not a directory but a file"},
-		{"missing", "/p/missing", hostSyntax, "", "cannot be looked at"},
-		{"a parent that may not be looked into", "/p/locked", hostSyntax, "", "cannot be looked at"},
+		{"a .. part", hostAbs("/p/../q"), hostSyntax, "", "has a `..` part"},
+		{"a named pipe", hostAbs("/p/pipe"), hostSyntax, "", "not a directory but a named pipe"},
+		{"a file", hostAbs("/p/file"), hostSyntax, "", "not a directory but a file"},
+		{"missing", hostAbs("/p/missing"), hostSyntax, "", "cannot be looked at"},
+		{"a parent that may not be looked into", hostAbs("/p/locked"), hostSyntax, "", "cannot be looked at"},
 		{"Windows, a drive", `C:\p`, windowsSyntax, "", ""},
 		{"Windows, UNC", `\\server\share\p`, windowsSyntax, "", ""},
 		{"Windows, rooted without a drive", `\x`, windowsSyntax, "", "is not an absolute path"},
@@ -79,7 +90,7 @@ func refusedFor(err error, value, problem string) bool {
 // SR-24a: the stat error is shown, and wraps nothing a caller could take
 // for a missing repository.
 func TestCheckProjectDirSaysWhyItCannotLook(t *testing.T) {
-	_, err := checkProjectDir("/p", hostSyntax, func(string) (fs.FileInfo, error) { return nil, errors.New("input/output error") })
+	_, err := checkProjectDir(hostAbs("/p"), hostSyntax, func(string) (fs.FileInfo, error) { return nil, errors.New("input/output error") })
 	if err == nil || !strings.Contains(err.Error(), "input/output error") || errors.Is(err, ErrNotRepository) {
 		t.Fatalf("err = %v", err)
 	}

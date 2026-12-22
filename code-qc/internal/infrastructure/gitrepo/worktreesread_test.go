@@ -95,6 +95,7 @@ var worktreeCases = map[string]worktreeCase{
 	"CRLF":                 editGitdir(func(s string) string { return s + "\r\n" }),
 	"a vertical tab and a form feed, which git keeps": editGitdir(func(s string) string { return s + "\v\f\n" }),
 	"no /.git":                         editGitdir(func(s string) string { return strings.TrimSuffix(s, "/.git") }),
+	"the OS's separators":              editGitdir(filepath.FromSlash), // on Windows `\.git`, which git keeps (WIN-1)
 	"a relative gitdir":                setGitdir("../../../.claude/worktrees/agent/.git\n"),
 	"a relative gitdir to nowhere":     setGitdir("../../../nowhere/x/.git\n"),
 	"a relative gitdir of the records": setGitdir("..\n"),
