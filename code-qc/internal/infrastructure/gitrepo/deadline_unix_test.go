@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -88,5 +90,33 @@ func TestAGitTimeoutNamesThePipeAmongGitsFiles(t *testing.T) {
 				t.Fatalf("err = %v, want a timeout naming %s", err, tt.pipe)
 			}
 		})
+	}
+}
+
+// QT-1: a `git version` that reaches its deadline gave no answer: Open
+// fails with that call's timeout, naming the deadline it was given, and
+// never takes it for an older git, whose next call would then be reported
+// with no time left ("within 0s").
+func TestAGitVersionTimeoutIsNotAnOlderGit(t *testing.T) {
+	isolateGit(t)
+	dir := elsewhere(t)
+	gitT(t, dir, "init", "-q", "-b", "main")
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := "#!/bin/sh\nif [ \"$*\" != \"${*%version}\" ]; then exec sleep 600; fi\nexec '" + real + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	err = openBefore(t, dir)
+	var timeout *starter.TimeoutError
+	if !errors.As(err, &timeout) || !slices.Equal(timeout.Args[len(timeout.Args)-1:], []string{"version"}) {
+		t.Fatalf("err = %v, want the timeout of git version", err)
+	}
+	if strings.Contains(err.Error(), "rev-parse") || strings.Contains(err.Error(), "within 0s") || timeout.Deadline < deadlineForTests/2 {
+		t.Fatalf("err = %v (deadline %s), want git version named with the deadline it had", err, timeout.Deadline)
 	}
 }

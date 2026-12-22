@@ -14,13 +14,21 @@ as untrusted.
 
 | Event | What happens |
 |---|---|
-| `SessionStart`, `SubagentStart` | In an opted-in repository, tells the session, and every subagent as it starts, how its work is checked, so agents do not discover the gates by tripping over them. The briefing includes the guide of each convention the repository uses (see [Convention guides](#convention-guides)). |
+| `SessionStart`, `SubagentStart` | In an opted-in repository, tells the session, and every subagent as it starts, how its work is checked, so agents do not discover the gates by tripping over them: from the working directory's repository when it is opted in, else from the session's project (see [Which repositories the hooks check](#which-repositories-the-hooks-check)). The briefing includes the guide of each convention the repository uses (see [Convention guides](#convention-guides)). |
 | `PreToolUse` (file edits, reads, searches, shell) | Guards the call (below). A denial reaches the agent with the reason. If the hook itself fails, times out or cannot start, the tool call is blocked (`onFailure: "block"`). |
-| `Stop`, `SubagentStop` | Runs the **fast tier** of `millennium-code-qc gate` in the agent's working directory (an engineer's worktree for a subagent). While anything fails, the agent is sent back with the findings, up to 3 times in a row; after that the turn ends with a warning to you that the work is **not** done. The gates are never passed. A Stop whose repository cannot be opened or checked at all (git fails or hits its deadline, the config cannot be read) is sent back the same way, with the reason. |
+| `Stop`, `SubagentStop` | Runs the **fast tier** of `millennium-code-qc gate` in the session's project and in the agent's working directory's repository (an engineer's worktree for a subagent; see [Which repositories the hooks check](#which-repositories-the-hooks-check)). While anything fails, the agent is sent back with the findings, up to 3 times in a row; after that the turn ends with a warning to you that the work is **not** done. The gates are never passed. A Stop whose repository cannot be opened or checked at all (git fails or hits its deadline, the config cannot be read) is sent back the same way, with the reason. |
 
-Each Stop counts as an attempt when it starts, so a Stop that the harness
-kills at its time budget, or that crashes, still counts toward the 3, and the next Stop after 3 that did not pass
-escalates. The counter of blocked stops is kept per session and agent in
+A Stop counts as an attempt once it has run 10 seconds, or when it blocks,
+whichever comes first, and at most once. So a Stop that the harness kills
+at its time budget, or that crashes, after 10 seconds still counts toward
+the 3, and the next Stop after 3 that did not pass escalates; a Stop that
+passes removes the count, and one that passes within 10 seconds writes
+nothing at all. A Stop in a folder with no repository to check never
+touches the counter. A counter that cannot be read or written (a state
+folder you cannot write, a counter file that is not a regular file) blocks
+a Stop that checked an opted-in repository, saying so: such a Stop is not
+counted, so it cannot escalate until you fix the counter; elsewhere it
+passes. The counter of blocked stops is kept per session and agent in
 the plugin's data directory, where sandboxed agents cannot write. `MILLENNIUM_STATE_DIR`
 sets another folder (see
 [Where the engine keeps its state](configuration.md#where-the-engine-keeps-its-state)).
@@ -97,8 +105,10 @@ socket where it reads (see
 timeout is never an answer: what the program printed before it is not
 read as a pass or a finding, and neither is the status of a program a
 signal ended. No program gets the engine's stdin, stdout or stderr; on
-Linux a program dies with the engine, and on `SIGINT` or `SIGTERM` the
-engine stops every program it started before it exits.
+Linux a program dies with the engine, and on `SIGINT`, `SIGTERM` or
+`SIGHUP` (a closed terminal) the engine answers, stops every program it
+started and exits. A process that leaves its program's process group
+(`setsid`) is not killed with it and may outlive the hook: a known limit.
 
 Each hook also has a budget, below the time Claude Code and pi give it,
 so that its answer always arrives in time: a guard that outlives its 30 s
@@ -123,7 +133,9 @@ it, such as git's timeout naming a named pipe at `.git/HEAD`:
   finished, what stopped the rest and that message, and counts as an
   attempt like any Stop that did not pass, so after 3 in a row the next
   one lets the agent stop with the warning to you that the work is not
-  done;
+  done; a Stop not counted by then (its count was still being written,
+  which the hook does not wait for, or could not be) is sent back saying
+  so, as a block Claude Code holds the agent to;
 - a `SessionStart` or `SubagentStart` fails with the message, as it does
   on any engine failure: the session starts without its briefing, and
   the message is shown.
@@ -310,26 +322,82 @@ the link it leads through, or remove a linked worktree you no longer need
 A worktree whose root reaches nothing is not looked at, and one whose
 root cannot be resolved otherwise blocks every write (see below).
 
-The guard and the Stop gate act for the project's repository, the one
-`CLAUDE_PROJECT_DIR` names, as well as the working directory's. A
-repository whose working tree lies inside the project's and that is not
-the project's own (not the project's repository, one of its worktrees or
-one of its submodules), such as one an agent made with `git init nested`,
-does not move them: from there, Stop runs the project's gates and the
-guard guards the project's rules. When that nested repository is opted in
-too, its own gates run as well, each report named by its repository, and
-its rules are protected too: a Stop passes only when both pass, and a
-tool call either guard denies is denied. One Stop counts once toward the
-3, whichever blocked it.
+The guard and the Stop gate act for the session's project, wherever the
+agent works, as well as for the working directory's repository (see
+[Which repositories the hooks check](#which-repositories-the-hooks-check)).
+Without `CLAUDE_PROJECT_DIR` (pi does not set it) they act for the working
+directory's repository only, and the guard only for a session whose own
+checkout is opted in (it has a config, in the repository or a local one).
+A session in a checkout that is not is then not guarded: a worktree
+checked out at a commit from before the repository opted in, a submodule
+that is not opted in, or a nested repository. From such a session a file
+tool can write the opted-in checkout's `.millennium/config.json`, so
+without `CLAUDE_PROJECT_DIR` the protection above holds for sessions in an
+opted-in checkout only. Start agents in an opted-in checkout.
 
-Otherwise the guard acts only for a session whose own checkout is opted in
-(it has a config, in the repository or a local one). A session in a
-checkout that is not is not guarded: a worktree checked out at a commit
-from before the repository opted in, a submodule that is not opted in, or,
-without `CLAUDE_PROJECT_DIR` (pi does not set it), a nested repository.
-From such a session a file tool can write the opted-in checkout's
-`.millennium/config.json`, so the protection above holds for sessions in
-an opted-in checkout only. Start agents in an opted-in checkout.
+## Which repositories the hooks check
+
+The session's project is the repository that `CLAUDE_PROJECT_DIR`, the
+folder Claude Code started the session in, lies in: the nearest repository
+at or above that folder, found from its files before git runs, together
+with every repository around it that is opted in (its working tree holds
+`.millennium/config.json`). Every Stop and SubagentStop of the session runs
+the fast tier of each of them, and every tool call is guarded by each
+one's rules, wherever the agent works: inside the project, in a repository
+an agent made inside it (`git init nested`), in a submodule, in a
+worktree, or in a folder outside every repository. A repository made in
+the session's folder (`cd mono/svc && claude`, then `git init`) does not
+hide the opted-in one around it. When the working directory lies in
+another repository that is opted in, that repository is checked as well:
+its gates run, each report named by its repository, and its rules are
+protected. A Stop passes only when every run passes, a tool call any guard
+denies is denied, and one Stop counts once toward the 3, whichever run
+blocked it. Repositories are told apart by file identity, never by how
+their paths are spelled, so another letter case or a link changes nothing.
+
+One exchange lets a subagent work in its own worktree: a SubagentStop in a
+linked worktree of the project checks that worktree instead of the
+project's repository when git's record of it, an entry under the
+project's `.git/worktrees/`, points back both ways (its `commondir` to the
+project's git directory, its `gitdir` to the worktree's `.git`) and the
+worktree is opted in by the config committed at its HEAD, with the config
+file in its working tree. Repositories around the project are still
+checked. The main agent's Stop never makes the exchange, and the guard
+always applies the project's rules. A worktree checked out at a commit
+from before the project opted in, a record that cannot be read, or a
+folder that only claims to be a worktree of the project (a `.git` file and
+a `commondir` naming the project's git directory) leaves the project
+checked.
+
+When the project's gates block while the agent works outside the
+project's checkout, the reason heads the project's findings
+``in the session's project "<P>" (`CLAUDE_PROJECT_DIR`), which every Stop
+of this session checks``, tells the agent that one whose task did not
+change those files must not change them and should report them instead,
+and gives your way out: commit or stash the project's own changes, or
+start the session in the task's folder. The agent is sent back up to 3
+times, then the turn ends with the warning, as for any failing Stop: so
+failing work in the project, your own uncommitted edits included, blocks
+agents working anywhere else in that session. A repository around the
+project is named the same way. A tool call the project's guard denies
+from there names the project, and a guard that cannot decide because of
+the project's own files (its config, its worktree records) names them and
+says that only you can fix it.
+
+`CLAUDE_PROJECT_DIR` is checked before anything else: a value that is not
+an absolute path, has a `..` part or names no folder blocks every hook,
+naming the variable; start the session again from the project's folder
+without setting the variable yourself, or leave it empty (an empty value
+counts as unset). A folder from `CLAUDE_PROJECT_DIR` up to the nearest
+`.git` above it, or up to the root, that holds `.millennium/config.json`
+but no `.git` blocks every hook too: the project's `.git` is missing or
+moved, and only you can put it back. A Stop blocked so counts like any
+other, so it escalates after 3.
+
+Commands you run (`gate`, `audit`, `scope`, `config explain`, `config
+apply`, `discover`) act on the repository of their own folder only;
+`CLAUDE_PROJECT_DIR` only adds to the folders whose tools the engine does
+not trust.
 
 The role rules (acceptance tests, black box) apply in every worktree of
 the repository: each path is placed in the worktree it lies in, the

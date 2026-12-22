@@ -48,30 +48,31 @@ func (a *App) budgetOf(event string) time.Duration {
 	return otherBudget
 }
 
-// hookRun is one hook event being answered: its budget, its one answer,
-// and for a Stop what the watchdog needs to answer as the Stop would.
+// hookRun is one hook event being answered: when it started, its
+// budget, its one answer, and for a Stop what the watchdog needs to answer
+// as the Stop would.
 type hookRun struct {
 	event  string
+	start  time.Time
 	budget time.Duration
 	answer *hookAnswer
 
 	mu sync.Mutex
-	// attempt is the Stop's attempt once it was counted (counted is set
-	// then), and runs its runs of the gates once they ended.
-	attempt usecase.StopAttempt
-	counted bool
-	runs    []usecase.StopRun
+	// count is the Stop's count once it began, and runs its runs of the
+	// gates once they ended.
+	count *usecase.StopCount
+	runs  []usecase.StopRun
 }
 
 func newHookRun(event string, budget time.Duration) *hookRun {
-	return &hookRun{event: event, budget: budget, answer: &hookAnswer{watchdog: make(chan struct{})}}
+	return &hookRun{event: event, start: time.Now(), budget: budget, answer: &hookAnswer{watchdog: make(chan struct{})}}
 }
 
-// countedAs records the attempt the Stop was counted as.
-func (r *hookRun) countedAs(attempt usecase.StopAttempt) {
+// counting records the Stop's count.
+func (r *hookRun) counting(count *usecase.StopCount) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.attempt, r.counted = attempt, true
+	r.count = count
 }
 
 // ran records the Stop's runs of the gates.
@@ -81,11 +82,11 @@ func (r *hookRun) ran(runs []usecase.StopRun) {
 	r.runs = runs
 }
 
-// stop is the Stop's attempt and runs so far, and whether it was counted.
-func (r *hookRun) stop() (usecase.StopAttempt, []usecase.StopRun, bool) {
+// stop is the Stop's count, nil before it began, and its runs so far.
+func (r *hookRun) stop() (*usecase.StopCount, []usecase.StopRun) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.attempt, r.runs, r.counted
+	return r.count, r.runs
 }
 
 // hookAnswer is a hook's one answer (SR-22a). The hook's own work and its
@@ -227,16 +228,15 @@ func (a *App) overBudget(run *hookRun, cause error) int {
 }
 
 // stopOverBudget answers a Stop out of budget as one whose gates did not
-// pass. A Stop not yet counted, or an engine without a counter, cannot be
-// decided so: that is an error, which blocks the Stop.
+// pass, with a block in JSON, never a bare failure, which a harness takes
+// as no answer (SR-22f4). It never waits for a count being written: a
+// Stop not counted by then is blocked as one that could not be counted.
 func (a *App) stopOverBudget(run *hookRun, problem error) error {
-	attempt, runs, counted := run.stop()
-	if !counted || a.attempts == nil {
-		return problem
-	}
-	verdict, err := a.attempts.Finish(attempt, slices.Concat(runs, []usecase.StopRun{{Problem: problem}}))
-	if err != nil {
-		return err
+	count, runs := run.stop()
+	runs = slices.Concat(runs, []usecase.StopRun{{Problem: problem}})
+	verdict := usecase.StopVerdict{Runs: runs, Block: true, Uncounted: usecase.ErrNotCounted}
+	if count != nil {
+		verdict = count.DecideNow(runs)
 	}
 	return a.answerStop(verdict)
 }

@@ -27,24 +27,38 @@ func (f *fakeGuard) Execute(_ context.Context, call domain.ToolCall) domain.Guar
 	return f.decision
 }
 
+// fakeStop is a Stop's run of the gates: during, when set, runs while
+// the gates do, and panics, when set, is what they panic with.
 type fakeStop struct {
 	report domain.Report
 	err    error
 	calls  int
+	during func()
+	panics any
 }
 
 func (f *fakeStop) Execute(context.Context) (domain.Report, error) {
 	f.calls++
+	if f.during != nil {
+		f.during()
+	}
+	if f.panics != nil {
+		panic(f.panics)
+	}
 	return f.report, f.err
 }
 
-// memoryAttempts is an attempt store in memory, which fails as told.
+// memoryAttempts is an attempt store in memory, which fails as told, and
+// counts how often it was called.
 type memoryAttempts struct {
 	counts             map[string]int
 	countErr, resetErr error
+	calls, increments  int
 }
 
 func (m *memoryAttempts) Increment(key string) (int, error) {
+	m.calls++
+	m.increments++
 	if m.countErr != nil {
 		return 0, m.countErr
 	}
@@ -56,6 +70,7 @@ func (m *memoryAttempts) Increment(key string) (int, error) {
 }
 
 func (m *memoryAttempts) Reset(key string) error {
+	m.calls++
 	delete(m.counts, key)
 	return m.resetErr
 }
@@ -256,8 +271,6 @@ func TestHookFailures(t *testing.T) {
 		{"no event", `{"cwd":"/r"}`, &harness{}, 2},
 		{"outside any repository", `{"cwd":"/tmp","hook_event_name":"Stop"}`, &harness{depsErr: fmt.Errorf("wrapped: %w", ErrNoRepository)}, 0},
 		{"broken dependencies", `{"cwd":"/r","hook_event_name":"PreToolUse"}`, &harness{depsErr: errors.New("packs broken")}, 2},
-		{"stop not counted", `{"cwd":"/r","hook_event_name":"Stop"}`, &harness{attempts: &memoryAttempts{countErr: errors.New("disk full")}}, 2},
-		{"stop count not reset", `{"cwd":"/r","hook_event_name":"Stop"}`, &harness{attempts: &memoryAttempts{resetErr: errors.New("read-only")}}, 2},
 		{"stop without a counter", `{"cwd":"/r","hook_event_name":"Stop"}`, &harness{noAttempts: true}, 2},
 		{"unknown event", `{"cwd":"/r","hook_event_name":"Notification"}`, &harness{}, 0},
 	}

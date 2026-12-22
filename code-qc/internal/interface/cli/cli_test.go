@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"millennium-code-qc/internal/application/usecase"
 	"millennium-code-qc/internal/domain"
@@ -97,7 +99,8 @@ type harness struct {
 	terminal       bool
 	config         fakeConfig
 	depsErr        error
-	nested         *nestedRepository
+	session        *fakeSession
+	timer          *fakeTimer
 	gotDir         string
 	stdin          bytes.Buffer
 	stdout, stderr bytes.Buffer
@@ -136,10 +139,15 @@ func (h *harness) run(t *testing.T, args ...string) int {
 		h.gotDir = dir
 		return Deps{Gates: h.gates, Audit: h.audit, Config: h.config, Explain: h.explain, Guard: h.guard,
 			Stop: h.stop, Scope: h.scope, Apply: h.applier, Discover: h.discover, Conventions: h.conventions, Root: h.root, LocalConfigDir: h.localDir, RepoPath: repoPath, ReadProposal: readProposalFile,
-			OtherWorktrees: func(context.Context) ([]string, error) { return h.worktrees, nil }, ResolvePath: resolveAsNamed, ResolveLocation: locateAsNamed,
-			Nested: h.nested.deps()}, h.depsErr
+			OtherWorktrees: func(context.Context) ([]string, error) { return h.worktrees, nil }, ResolvePath: resolveAsNamed, ResolveLocation: locateAsNamed}, h.depsErr
 	}
 	app := New("1.2.3", &h.stdin, &h.stdout, &h.stderr, deps)
+	if h.session != nil {
+		app.WithSessions(h.session.find)
+	}
+	if h.timer != nil {
+		app.after = h.timer.after
+	}
 	if h.attempts == nil {
 		h.attempts = &memoryAttempts{}
 	}
@@ -150,26 +158,83 @@ func (h *harness) run(t *testing.T, args ...string) int {
 	return app.Run(t.Context(), args)
 }
 
-// nestedRepository is the repository the working directory lies in,
-// nested in the one a harness's dependencies are for (Deps.Nested).
-type nestedRepository struct {
-	guard  *fakeGuard
-	stop   *fakeStop
-	root   string
-	err    error
-	closed int
+// fakeSession is what a hook's session holds (Session): the project's
+// repositories and the working directory's own.
+type fakeSession struct {
+	problem            error
+	project            []*sessionRepository
+	own                *sessionRepository
+	swappable, outside bool
 }
 
-// deps is the Deps.Nested of n: nil without a nested repository.
-func (n *nestedRepository) deps() func(context.Context) (Deps, error) {
-	if n == nil {
-		return nil
+// find is the Session of s.
+func (s *fakeSession) find(context.Context, string) (Session, error) {
+	session := Session{Problem: s.problem, Swappable: s.swappable, Outside: s.outside}
+	for _, r := range s.project {
+		session.Project = append(session.Project, SessionRepository{Root: r.root, Open: r.open})
 	}
-	return func(context.Context) (Deps, error) {
-		return Deps{Guard: n.guard, Stop: n.stop, Root: n.root, Config: fakeConfig{}, RepoPath: repoPath,
-			OtherWorktrees: func(context.Context) ([]string, error) { return nil, nil }, ResolvePath: resolveAsNamed, ResolveLocation: locateAsNamed,
-			Close: func() { n.closed++ }}, n.err
+	if s.own != nil {
+		session.OwnRoot = s.own.root
+		session.Own = func(ctx context.Context, _ string) (Deps, error) { return s.own.open(ctx) }
 	}
+	return session, nil
+}
+
+// sessionRepository is one repository of a fakeSession.
+type sessionRepository struct {
+	guard     *fakeGuard
+	stop      *fakeStop
+	config    fakeConfig
+	committed bool
+	root      string
+	err       error
+	closed    int
+}
+
+// open is the repository's dependencies, or its error.
+func (r *sessionRepository) open(context.Context) (Deps, error) {
+	if r.guard == nil {
+		r.guard = &fakeGuard{}
+	}
+	if r.stop == nil {
+		r.stop = &fakeStop{}
+	}
+	return Deps{Guard: r.guard, Stop: r.stop, Root: r.root, Config: r.config, RepoPath: repoPath,
+		OtherWorktrees: func(context.Context) ([]string, error) { return nil, nil }, ResolvePath: resolveAsNamed, ResolveLocation: locateAsNamed,
+		CommittedConfig: func(context.Context) (bool, error) { return r.committed, nil },
+		Close:           func() { r.closed++ }}, r.err
+}
+
+// fakeTimer stands in for the timer that counts a Stop: it fires only
+// when the test says the Stop has run long enough.
+type fakeTimer struct {
+	mu      sync.Mutex
+	delays  []time.Duration
+	fire    func()
+	stopped bool
+}
+
+func (f *fakeTimer) after(d time.Duration, fire func()) stopper {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.delays, f.fire = append(f.delays, d), fire
+	return f
+}
+
+// Stop stops the timer, as time.Timer's does.
+func (f *fakeTimer) Stop() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stopped = true
+	return true
+}
+
+// elapse fires the timer, as the Stop running past countAfter would.
+func (f *fakeTimer) elapse() {
+	f.mu.Lock()
+	fire := f.fire
+	f.mu.Unlock()
+	fire()
 }
 
 // readProposalFile stands in for the strict reader main wires in, which

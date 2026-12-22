@@ -99,6 +99,18 @@ func (u *LoadConfig) find(ctx context.Context) (domain.Config, bool, error) {
 	return u.loadLocal()
 }
 
+// Committed reports whether the repository is opted in by a config
+// committed at HEAD that its working tree holds and that can be read: what
+// lets a linked worktree be checked in its project's place (SR-24c). A
+// worktree added at a commit before the project opted in, or one whose
+// config an agent wrote and did not commit, is not.
+func (u *LoadConfig) Committed(ctx context.Context) (bool, error) {
+	if _, err := u.source.Load(); err != nil {
+		return false, nil
+	}
+	return u.repo.Tracked(ctx, "HEAD", domain.ConfigPath)
+}
+
 // OrProposed returns the proposed config when there is one, else the
 // repository's, and whether there is a config to check against. A proposal
 // stands in for the repository's config, but the repository's own must

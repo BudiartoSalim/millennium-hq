@@ -1,8 +1,10 @@
 package gitrepo
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	"millennium-code-qc/internal/domain"
@@ -89,12 +91,7 @@ var gitVariables = []string{"GIT_DIR", "GIT_WORK_TREE"}
 // the repository from them, which no file around the directory shows, so
 // that is a mismatch whatever they name (U-26).
 func (a anchor) mismatch(found located) error {
-	m := &movedError{anchor: a, found: found}
-	for _, name := range gitVariables {
-		if value := os.Getenv(name); value != "" {
-			m.variables = append(m.variables, name+"="+quote(value))
-		}
-	}
+	m := &movedError{anchor: a, found: found, variables: setGitVariables()}
 	switch {
 	case len(m.variables) > 0:
 		m.reason = movedByEnvironment
@@ -110,6 +107,33 @@ func (a anchor) mismatch(found located) error {
 		return nil
 	}
 	return m
+}
+
+// setGitVariables are those of gitVariables set, each as NAME="value",
+// quoted.
+func setGitVariables() []string {
+	var set []string
+	for _, name := range gitVariables {
+		if value := os.Getenv(name); value != "" {
+			set = append(set, name+"="+quote(value))
+		}
+	}
+	return set
+}
+
+// failedByEnvironment is the error of git failing, with err, to find the
+// repository with GIT_DIR or GIT_WORK_TREE set, in one whose working tree
+// holds the committed config: U-26's message, whatever git said (QT-3),
+// since that names neither the variable nor the way out (GIT_DIR naming a
+// bare repository: "this operation must be run in a work tree"). It is nil
+// when neither is set, git gave no answer of its own (a timeout keeps its
+// message), or the repository is not opted in.
+func (a anchor) failedByEnvironment(err error) error {
+	variables := setGitVariables()
+	if len(variables) == 0 || !errors.As(err, new(*exec.ExitError)) || a.root == "" || !holdsConfig(a.root) {
+		return nil
+	}
+	return &movedError{anchor: a, variables: variables, reason: movedByEnvironment, cause: err}
 }
 
 // notARepository is the error of git saying dir, where it ran, is in no

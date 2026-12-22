@@ -108,3 +108,18 @@ func TestReadDirNeverWaitsOnAPipe(t *testing.T) {
 		t.Fatalf("refusing a named pipe took %v", took)
 	}
 }
+
+// A named pipe in a root is refused at once, never opened.
+func TestReadRegularInRefusesANamedPipe(t *testing.T) {
+	dir := t.TempDir()
+	makeFIFO(t, filepath.Join(dir, "fifo"))
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	start := time.Now()
+	if _, err := ReadRegularIn(root, "fifo", 8); err == nil || time.Since(start) > time.Second {
+		t.Fatalf("err = %v after %v, want the pipe refused at once", err, time.Since(start))
+	}
+}

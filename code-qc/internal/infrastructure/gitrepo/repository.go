@@ -52,9 +52,6 @@ type Repository struct {
 	// diffs safely, or is nil, and moved how git takes the repository from
 	// elsewhere than the engine found it, or is nil (see Supported).
 	unsupported, moved error
-	// ownElsewhere says the directory Open was given lies in another
-	// repository than this one (see OwnRepositoryElsewhere).
-	ownElsewhere bool
 	// listed makes filterEnv once, for both working-tree diffs (see
 	// diffWorkingTree).
 	listed    sync.Once
@@ -75,68 +72,16 @@ var ErrNoDirectory = errors.New("the directory does not exist")
 // objects alone, and a repository that is not opted in needs nothing more.
 // A git too old for the working-tree diffs is asked without the options it
 // lacks, and Supported reports it. The folders agents can write are worked
-// out before git is first looked up (see sessionFolders), and those git's
-// answer adds, as with GIT_DIR set, before any other tool is. Without a git
-// to trust, a dir with no `.git` entry at or above it is outside any
-// repository, where the engine has nothing to say: a session started in the
-// home folder, which may hold the only git, must not block there.
-//
-// When dir lies inside the project's working tree, in a repository that is
-// not the project's own, Open opens the project's repository, and
-// OwnRepositoryElsewhere reports it; OpenOwn opens dir's own (SR-24).
+// out before git is first looked up (see newSession), and those git's
+// answer adds, as with GIT_DIR set, before any other tool is. It is what a
+// command opens: dir's own repository, whatever CLAUDE_PROJECT_DIR names
+// (SR-24e); a hook opens those of its Session.
 func Open(ctx context.Context, dir string) (*Repository, error) {
-	return openAnchored(ctx, dir, anchorProject)
-}
-
-// OpenOwn is Open of the repository dir itself lies in, wherever that is:
-// the one Open passed over when OwnRepositoryElsewhere reports true.
-func OpenOwn(ctx context.Context, dir string) (*Repository, error) {
-	return openAnchored(ctx, dir, anchorHere)
-}
-
-// anchoring is which repository openAnchored opens for a directory.
-type anchoring int
-
-const (
-	// anchorProject opens the project's repository for a directory inside
-	// the project's working tree whose own repository is not the
-	// project's (see agentFolders.target).
-	anchorProject anchoring = iota
-	// anchorHere opens the directory's own repository.
-	anchorHere
-)
-
-// openAnchored is Open, anchored as anchored says.
-func openAnchored(ctx context.Context, dir string, anchored anchoring) (*Repository, error) {
-	resolver := NewResolver()
-	folders, err := sessionFolders(resolver.files, dir)
+	s, err := newSession(newOSFiles(), dir, forCommand)
 	if err != nil {
 		return nil, err
 	}
-	tools := toolpath.New(resolver)
-	tools.RefuseFolders(folders.paths...)
-	if _, err := tools.Find("git"); err != nil {
-		if outsideRepositories(resolver.files, dir) {
-			return nil, fmt.Errorf("%s: %w", dir, ErrNotRepository)
-		}
-		return nil, fmt.Errorf("git, which the engine needs to find the repository, cannot be run: %w", err)
-	}
-	at, ran := folders.here, dir
-	if anchored == anchorProject {
-		at, ran = folders.target(dir)
-	}
-	repo, err := locateRepository(ctx, gitCall{tools: tools, dir: ran, reads: at.reads()}, at)
-	if err != nil {
-		return nil, err
-	}
-	repo.ownElsewhere = at.root != folders.here.root
-	// The root is the anchor's folder, counted already; git's own answer
-	// is never added, so core.worktree naming /usr/bin refuses no tool
-	// there (SR-23d).
-	before := len(folders.paths)
-	repo.worktrees = folders.addWorktrees(repo.commonDir)
-	tools.RefuseFolders(folders.paths[before:]...)
-	return repo, nil
+	return s.OpenOwn(ctx, dir)
 }
 
 // locateRepository asks git, run by in, where the repository is, and
@@ -144,7 +89,10 @@ func openAnchored(ctx context.Context, dir string, anchored anchoring) (*Reposit
 // found as the repository at, the one the engine found, allows (see
 // anchor.adopt).
 func locateRepository(ctx context.Context, in gitCall, at anchor) (*Repository, error) {
-	unsupported := gitSupport(ctx, in)
+	unsupported, err := gitSupport(ctx, in)
+	if err != nil {
+		return nil, err
+	}
 	locate := locateAbsolute
 	if unsupported != nil {
 		locate = locateFromTop
@@ -160,7 +108,9 @@ func locateRepository(ctx context.Context, in gitCall, at anchor) (*Repository, 
 
 // openError says why git could not find a repository in dir, near which
 // the engine found at. Git saying it is in none is decided as
-// anchor.notARepository says. Only a dir that is not there at all, looked
+// anchor.notARepository says, and any other failure with GIT_DIR or
+// GIT_WORK_TREE set in an opted-in repository as anchor.failedByEnvironment
+// says. Only a dir that is not there at all, looked
 // at without following a final symlink, is ErrNoDirectory: a file, a
 // dangling symlink, or a directory git cannot enter or use stays an error
 // of its own.
@@ -169,16 +119,14 @@ func (a anchor) openError(dir string, err error) error {
 	if errors.As(err, &gitErr) && strings.Contains(gitErr.stderr, "not a git repository") {
 		return a.notARepository(dir, err)
 	}
+	if moved := a.failedByEnvironment(err); moved != nil {
+		return moved
+	}
 	if _, statErr := os.Lstat(dir); errors.Is(statErr, fs.ErrNotExist) {
 		return fmt.Errorf("%s: %w", dir, ErrNoDirectory)
 	}
 	return fmt.Errorf("find repository root: %w", err)
 }
-
-// OwnRepositoryElsewhere reports whether the directory Open was given lies
-// in another repository than this one: an independent repository inside
-// the project's working tree, which OpenOwn opens (SR-24).
-func (r *Repository) OwnRepositoryElsewhere() bool { return r.ownElsewhere }
 
 // Root is the absolute path of the working tree.
 func (r *Repository) Root() string { return r.root }

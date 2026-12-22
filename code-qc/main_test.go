@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -737,4 +739,332 @@ func TestHooksInANestedRepositoryNotOptedInAddNothing(t *testing.T) {
 	if code, out := runHook(t, write); code != 0 || out != "" {
 		t.Fatalf("a write in the nested repository: exit %d, output %q; want it allowed", code, out)
 	}
+}
+
+// optedInProject is a committed, opted-in repository P that the session
+// started in (CLAUDE_PROJECT_DIR), ignoring .claude/worktrees/.
+func optedInProject(t *testing.T) string {
+	t.Helper()
+	isolate(t)
+	project := resolvedTemp(t)
+	gitIn(t, project, "init", "-q", "-b", "main")
+	writeFile(t, project, ".millennium/config.json", goConfig)
+	writeFile(t, project, ".gitignore", ".claude/worktrees/\n")
+	gitIn(t, project, "add", "-A")
+	gitIn(t, project, "commit", "-q", "-m", "base")
+	t.Setenv("CLAUDE_PROJECT_DIR", project)
+	return project
+}
+
+// resolvedTemp is a new temporary folder, links resolved.
+func resolvedTemp(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// forgeWorktree makes, outside the project, what T1 forges: a `.git` file
+// naming a git directory whose commondir is the project's, so that git
+// takes the folder for a worktree of the project, at the project's HEAD,
+// which commits the config, and with the config file in its tree: all a
+// real worktree would show, but the project's record of it.
+func forgeWorktree(t *testing.T, project string) string {
+	t.Helper()
+	forged := resolvedTemp(t)
+	gitDir := filepath.Join(forged, "gd")
+	writeFile(t, forged, ".git", "gitdir: "+gitDir+"\n")
+	writeFile(t, gitDir, "commondir", filepath.Join(project, ".git")+"\n")
+	writeFile(t, gitDir, "HEAD", "ref: refs/heads/main\n")
+	writeFile(t, forged, ".millennium/config.json", goConfig)
+	return forged
+}
+
+// stopEvent is a Stop, or SubagentStop, of an agent in cwd.
+func stopEvent(event, cwd string) map[string]any {
+	return map[string]any{"hook_event_name": event, "cwd": cwd, "session_id": "s", "agent_id": "a"}
+}
+
+// assertSays fails unless out says each of wants.
+func assertSays(t *testing.T, what, out string, wants ...string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(out, want) {
+			t.Errorf("%s: %q does not say %q", what, out, want)
+		}
+	}
+}
+
+// SR-24 (U-28), T1, SEC-2: wherever the agent works, the project's failing
+// change blocks every Stop, a subagent's too, named as the session's
+// project with the way out, and its rules stay protected: from a folder
+// outside every repository, and from a forged worktree of the project.
+func TestTheProjectIsCheckedWhereverTheAgentWorks(t *testing.T) {
+	tests := []struct {
+		name string
+		cwd  func(t *testing.T, project string) string
+	}{
+		{"outside every repository", func(t *testing.T, _ string) string { return resolvedTemp(t) }},
+		{"in a forged worktree of the project", forgeWorktree},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			project := optedInProject(t)
+			failingChange(t, project, "project change")
+			cwd := tt.cwd(t, project)
+			for _, event := range []string{"Stop", "SubagentStop"} {
+				assertEventBlocks(t, stopEvent(event, cwd), "project change", "the session's project", "start the session in the task's folder")
+			}
+			write := toolEvent(cwd, "Write", "", filepath.Join(project, ".millennium", "config.json"))
+			if code, out := runHook(t, write); code != 0 || !strings.Contains(out, denied) {
+				t.Fatalf("a write to the project's config: exit %d, output %q; want it denied", code, out)
+			}
+		})
+	}
+}
+
+// assertEventBlocks fails unless the Stop event is blocked, exit 0, with a
+// reason that says each of wants.
+func assertEventBlocks(t *testing.T, event map[string]any, wants ...string) {
+	t.Helper()
+	code, out := runHook(t, event)
+	if code != 0 {
+		t.Fatalf("%s: exit %d, output %q", event["hook_event_name"], code, out)
+	}
+	assertSays(t, fmt.Sprint(event["hook_event_name"]), out, append([]string{`"decision":"block"`}, wants...)...)
+}
+
+// worktreeOf adds a linked worktree of project at rev under
+// .claude/worktrees, as Claude Code makes them.
+func worktreeOf(t *testing.T, project, name, rev string) string {
+	t.Helper()
+	dir := filepath.Join(project, ".claude", "worktrees", name)
+	gitIn(t, project, "worktree", "add", "-q", "-b", name, dir, rev)
+	return dir
+}
+
+// SR-24c (U-30): a subagent's Stop in a linked worktree of the project,
+// opted in at its HEAD, checks the worktree in the project's place; the
+// main agent's Stop there checks both; a worktree added at a commit before
+// the project opted in is not opted in at its HEAD, so the project stays
+// checked.
+func TestOnlyAnOptedInWorktreeIsCheckedInTheProjectsPlace(t *testing.T) {
+	isolate(t)
+	project := resolvedTemp(t)
+	gitIn(t, project, "init", "-q", "-b", "main")
+	writeFile(t, project, ".gitignore", ".claude/worktrees/\n")
+	gitIn(t, project, "add", "-A")
+	gitIn(t, project, "commit", "-q", "-m", "before opt-in")
+	writeFile(t, project, ".millennium/config.json", goConfig)
+	gitIn(t, project, "add", "-A")
+	gitIn(t, project, "commit", "-q", "-m", "opt in")
+	t.Setenv("CLAUDE_PROJECT_DIR", project)
+	opted := worktreeOf(t, project, "opted", "HEAD")
+	early := worktreeOf(t, project, "early", "HEAD~1")
+	failingChange(t, project, "project change")
+	tests := []struct {
+		name, event, cwd string
+		blocked          bool
+	}{
+		{"a subagent in an opted-in worktree", "SubagentStop", opted, false},
+		{"the main agent in an opted-in worktree", "Stop", opted, true},
+		{"a subagent in a worktree from before opt-in", "SubagentStop", early, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			code, out := runHook(t, stopEvent(tt.event, tt.cwd))
+			if code != 0 || strings.Contains(out, "project change") != tt.blocked || (out != "") != tt.blocked {
+				t.Fatalf("exit %d, output %q; want blocked by the project: %v", code, out, tt.blocked)
+			}
+		})
+	}
+	// SR-24d: the guard is never exchanged: from either worktree, the
+	// project's rules stay protected.
+	for _, cwd := range []string{opted, early} {
+		write := toolEvent(cwd, "Write", "", filepath.Join(project, ".millennium", "config.json"))
+		if code, out := runHook(t, write); code != 0 || !strings.Contains(out, denied) {
+			t.Fatalf("a write to the project's config from %s: exit %d, output %q; want it denied", cwd, code, out)
+		}
+	}
+}
+
+// T3, SR-24b: a session started in a subfolder of an opted-in repository,
+// where an agent ran `git init`, still checks the repository around it:
+// its failing change blocks the Stop and its rules stay protected.
+func TestARepositoryMadeInTheSessionsFolderDoesNotHideTheOneAroundIt(t *testing.T) {
+	outer := optedInProject(t)
+	sub := filepath.Join(outer, "svc")
+	writeFile(t, sub, "README.md", "svc\n")
+	gitIn(t, outer, "add", "-A")
+	gitIn(t, outer, "commit", "-q", "-m", "svc")
+	t.Setenv("CLAUDE_PROJECT_DIR", sub)
+	gitIn(t, sub, "init", "-q", "-b", "main")
+	failingChange(t, outer, "outer change")
+	code, out := runHook(t, stopEvent("Stop", sub))
+	if code != 0 {
+		t.Fatalf("Stop: exit %d, output %q", code, out)
+	}
+	assertSays(t, "Stop", out, `"decision":"block"`, "outer change", "an opted-in repository around the session's project")
+	write := toolEvent(sub, "Write", "", filepath.Join(outer, ".millennium", "config.json"))
+	if code, out := runHook(t, write); code != 0 || !strings.Contains(out, denied) {
+		t.Fatalf("a write to the outer repository's config: exit %d, output %q; want it denied", code, out)
+	}
+}
+
+// T4, SR-24a, SR-24b: a project whose `.git` was moved away, and a
+// CLAUDE_PROJECT_DIR that is not an absolute path, block every hook: the
+// guard and the Stop, which escalates like any other.
+func TestASessionWhoseProjectCannotBeToldBlocks(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, project string)
+		want  string
+	}{
+		{"the project's .git moved", func(t *testing.T, project string) {
+			if err := os.Rename(filepath.Join(project, ".git"), filepath.Join(project, "moved")); err != nil {
+				t.Fatal(err)
+			}
+		}, "missing or moved"},
+		{"a relative CLAUDE_PROJECT_DIR", func(t *testing.T, _ string) { t.Setenv("CLAUDE_PROJECT_DIR", "relative") }, "is not an absolute path"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			project := optedInProject(t)
+			tt.setup(t, project)
+			if code, out := runHook(t, toolEvent(project, "Write", "", filepath.Join(project, "a.go"))); code != 2 || !strings.Contains(out, tt.want) {
+				t.Fatalf("guard: exit %d, output %q; want it blocked with %q", code, out, tt.want)
+			}
+			code, out := runHook(t, stopEvent("Stop", project))
+			if code != 0 {
+				t.Fatalf("Stop: exit %d, output %q", code, out)
+			}
+			assertSays(t, "Stop", out, `"decision":"block"`, tt.want, "(attempt 1)")
+		})
+	}
+}
+
+// SR-24e: a command acts on the repository of its own folder only: in Q,
+// with the session's project P, `gate` reports Q's changes and `config
+// apply` applies Q's proposal; P's config is unchanged byte for byte.
+func TestACommandActsOnItsOwnFolderOnly(t *testing.T) {
+	project := optedInProject(t)
+	failingChange(t, project, "project change")
+	before, err := os.ReadFile(filepath.Join(project, ".millennium", "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := resolvedTemp(t)
+	gitIn(t, q, "init", "-q", "-b", "main")
+	writeFile(t, q, ".millennium/config.json", goConfig)
+	gitIn(t, q, "add", "-A")
+	gitIn(t, q, "commit", "-q", "-m", "base")
+	if code, out := runGate(t, q); code != 0 || strings.Contains(out, "project change") {
+		t.Fatalf("gate in Q: exit %d, output %q; want Q's own report, which passes", code, out)
+	}
+	writeFile(t, q, "millennium.proposal.json", `{"version": 1, "config": {"version": 1, "languages": ["go", "shell"]}}`)
+	var stdout, stderr bytes.Buffer
+	newApp(strings.NewReader(""), &stdout, &stderr, noExit).Run(t.Context(), []string{"config", "apply"})
+	digest := regexp.MustCompile(`\(digest ([0-9a-f]+)\)`).FindStringSubmatch(stderr.String())
+	if digest == nil || !strings.Contains(stderr.String(), filepath.Join(q, "millennium.proposal.json")) {
+		t.Fatalf("config apply in Q: %q; want Q's proposal shown with its digest", stderr.String())
+	}
+	if code := newApp(strings.NewReader(""), &stdout, &stderr, noExit).Run(t.Context(), []string{"config", "apply", "--confirm", digest[1]}); code != 0 {
+		t.Fatalf("config apply --confirm in Q: exit %d, %s", code, stderr.String())
+	}
+	after, err := os.ReadFile(filepath.Join(project, ".millennium", "config.json"))
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("P's config changed: %q, %v", after, err)
+	}
+	if applied, err := os.ReadFile(filepath.Join(q, ".millennium", "config.json")); err != nil || !strings.Contains(string(applied), "shell") {
+		t.Fatalf("Q's config is %q, %v; want the proposal applied", applied, err)
+	}
+}
+
+// engineUnderTest, set to "1", makes this test binary run main itself, as
+// the engine, so that a test can signal a real engine process.
+const engineUnderTest = "MILLENNIUM_ENGINE_UNDER_TEST"
+
+// TestMain runs main when a test started this binary as the engine.
+func TestMain(m *testing.M) {
+	if os.Getenv(engineUnderTest) == "1" {
+		main()
+	}
+	os.Exit(m.Run())
+}
+
+// SIGHUP, as a closed terminal sends, ends the engine as SIGTERM does: the
+// hook still answers, and the git it was waiting on is stopped, not left
+// running.
+func TestAClosedTerminalEndsTheEngineLikeSIGTERM(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no SIGHUP on Windows")
+	}
+	root, _, _ := optedInRepo(t)
+	bin := t.TempDir()
+	pidFile := filepath.Join(bin, "pid")
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\necho $$ >> '"+pidFile+"'\nexec sleep 600\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	event, err := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "cwd": root, "tool_name": "Bash", "tool_input": map[string]any{"command": "ls"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := exec.Command(os.Args[0], "hook")
+	engine.Env = append(os.Environ(), engineUnderTest+"=1", "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	engine.Stdin = bytes.NewReader(event)
+	var out bytes.Buffer
+	engine.Stdout, engine.Stderr = &out, &out
+	if err := engine.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = engine.Process.Kill() })
+	waitForFile(t, pidFile, 10*time.Second)
+	if err := engine.Process.Signal(syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- engine.Wait() }()
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the engine did not end within 5 s of SIGHUP")
+	}
+	if out.Len() == 0 || engine.ProcessState.Sys().(syscall.WaitStatus).Signaled() {
+		t.Fatalf("the engine ended by the signal, without an answer: %s, %q", engine.ProcessState, out.String())
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for stillRunning(t, pidFile) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	assertGone(t, pidFile)
+}
+
+// waitForFile waits until path exists, failing the test past within.
+func waitForFile(t *testing.T, path string, within time.Duration) {
+	t.Helper()
+	for deadline := time.Now().Add(within); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+	}
+	t.Fatalf("%s did not appear within %s", path, within)
+}
+
+// stillRunning reports whether a process named in pidFile still runs.
+func stillRunning(t *testing.T, pidFile string) bool {
+	t.Helper()
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Fields(string(data)) {
+		if pid, err := strconv.Atoi(line); err == nil {
+			if process, err := os.FindProcess(pid); err == nil && process.Signal(syscall.Signal(0)) == nil {
+				return true
+			}
+		}
+	}
+	return false
 }

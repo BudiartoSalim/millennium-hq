@@ -121,17 +121,6 @@ func TestOpenPassesTheSameFolderSpelledOtherwise(t *testing.T) {
 	}
 }
 
-// SR-24: a link inside the project to a repository elsewhere does not lead
-// out of the project: from there, the project's repository is checked.
-func TestOpenAnchorsOnTheProjectThroughALink(t *testing.T) {
-	project, other := committedRepo(t), committedRepo(t)
-	symlinkT(t, other, filepath.Join(project, "elsewhere"))
-	t.Setenv(projectDirVariable, project)
-	if root := open(t, filepath.Join(project, "elsewhere")).Root(); root != project {
-		t.Fatalf("Root() = %s, want the project's, %s", root, project)
-	}
-}
-
 // SR-23f: on a file system that ignores letter case (macOS, Windows), a
 // working directory spelled in another case is the same folder.
 func TestOpenPassesAWorkingDirectoryInAnotherCase(t *testing.T) {

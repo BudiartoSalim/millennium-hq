@@ -35,6 +35,9 @@ type movedError struct {
 	found     located
 	variables []string
 	reason    movedReason
+	// cause is git's own failure, when git could not find the repository
+	// at all (see anchor.failedByEnvironment), or nil.
+	cause error
 }
 
 func (e *movedError) Unwrap() error { return port.ErrMovedRepository }
@@ -43,7 +46,7 @@ func (e *movedError) Error() string {
 	head := "git does not take this repository from where the engine found it, so the engine would check another tree than git does: "
 	switch e.reason {
 	case movedByEnvironment:
-		return head + e.byEnvironment()
+		return head + e.byEnvironment() + e.gitSaid()
 	case movedWithoutAnchor:
 		return head + fmt.Sprintf("git found the repository of %s, but no folder at or above where it ran holds a `.git` entry the engine could find (%v)", quote(e.found.top), e.anchor.err)
 	case movedWorkTree:
@@ -61,6 +64,17 @@ func (e *movedError) byEnvironment() string {
 		"Start the Claude Code or pi session without them: from a shell where neither GIT_DIR nor GIT_WORK_TREE is set (`env -u GIT_DIR -u GIT_WORK_TREE claude`), not from a git hook or a tool that sets them (such as vcsh)",
 		strings.Join(e.variables, " and "), quote(e.anchor.root))
 }
+
+// gitSaid is git's own failure, when it is part of the message.
+func (e *movedError) gitSaid() string {
+	if e.cause == nil {
+		return ""
+	}
+	return ". Git failed with them: " + domain.QuoteUntrusted(e.cause.Error(), maxGitSaid)
+}
+
+// maxGitSaid bounds how much of git's failure the message shows.
+const maxGitSaid = 1000
 
 // byWorkTree is the message for a top level that is another folder: what
 // sets it, where, and how to remove it.
