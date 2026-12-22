@@ -104,6 +104,25 @@ test('trusted SR-22f: three Stops killed within 2 s are not counted: the fourth 
   assert.match(r.reason, /hygiene\/secret/);
 });
 
+// SR-22f2: a pass removes the count earlier Stops left.
+test('trusted SR-22f SR-22f2: two blocked Stops, then a pass: the next failing Stop is attempt 1 again', (t) => {
+  const repo = failingRepo(t);
+  const env = d.sessionEnv();
+  for (let i = 0; i < 2; i++) {
+    const r = d.hook('Stop', { cwd: repo, env, fields: { stop_hook_active: i > 0 } });
+    assert.equal(r.decision, 'deny', `Stop ${i + 1}:\n${d.show(r)}`);
+  }
+  const readme = path.join(repo, 'README.md');
+  const failing = fs.readFileSync(readme);
+  fs.writeFileSync(readme, 'fixture\na passing change\n');
+  const pass = d.hook('Stop', { cwd: repo, env, fields: { stop_hook_active: true } });
+  assert.equal(pass.decision, 'allow', d.show(pass));
+  fs.writeFileSync(readme, failing);
+  const r = d.hook('Stop', { cwd: repo, env });
+  assert.equal(r.decision, 'deny', d.show(r));
+  assert.match(r.reason, /attempt 1\b/, `the failing Stop after a pass is not attempt 1:\n${r.reason}`);
+});
+
 // --- a passing Stop writes nothing ---------------------------------------------
 
 function passingRepo() {
