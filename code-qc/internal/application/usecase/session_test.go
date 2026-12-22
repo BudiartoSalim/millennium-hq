@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"millennium-code-qc/internal/application/port"
 	"millennium-code-qc/internal/domain"
 )
 
@@ -22,8 +21,6 @@ type fakeHooks struct {
 	cfg       domain.Config
 	enabled   bool
 	configErr error
-	committed bool
-	commitErr error
 	// openErr is what opening it fails with; stops counts its runs, and
 	// closed how often it was released.
 	openErr       error
@@ -41,8 +38,7 @@ func (f *fakeHooks) Stop(context.Context) (domain.Report, error) {
 func (f *fakeHooks) Config(context.Context) (domain.Config, bool, error) {
 	return f.cfg, f.enabled, f.configErr
 }
-func (f *fakeHooks) CommittedConfig(context.Context) (bool, error) { return f.committed, f.commitErr }
-func (f *fakeHooks) Close()                                        { f.closed++ }
+func (f *fakeHooks) Close() { f.closed++ }
 
 // repository is f as a HookRepository.
 func (f *fakeHooks) repository() HookRepository {
@@ -77,7 +73,7 @@ func TestCheckSessionStopsInEveryRepository(t *testing.T) {
 	quiet := &fakeHooks{root: "/q"}
 	own := &fakeHooks{root: "/p/svc/n", report: sessionFailing}
 	check := NewCheckSession(SessionRepositories{Project: []HookRepository{project.repository(), enclosing.repository(), quiet.repository()}, Own: own.own()})
-	runs := check.Stop(t.Context(), MainStop)
+	runs := check.Stop(t.Context())
 	var names []string
 	for _, run := range runs {
 		names = append(names, run.Repository)
@@ -105,7 +101,7 @@ func TestCheckSessionNamesTheSessionsRepositories(t *testing.T) {
 		wantName string
 		wantNote string
 	}{
-		{"failing, outside", sessionFailing, true, domain.SessionProject("/p"), domain.SessionProjectNote},
+		{"failing, outside", sessionFailing, true, "the session's project \"/p\" (`CLAUDE_PROJECT_DIR`), which every Stop of this session checks", domain.SessionProjectNote},
 		{"passing, outside", sessionPassing, true, domain.RepositoryAt("/p"), ""},
 		{"failing, inside", sessionFailing, false, domain.RepositoryAt("/p"), ""},
 	}
@@ -113,15 +109,15 @@ func TestCheckSessionNamesTheSessionsRepositories(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			project := &fakeHooks{root: "/p", report: tt.project}
 			own := &fakeHooks{root: "/q", report: sessionPassing}
-			runs := NewCheckSession(SessionRepositories{Project: []HookRepository{project.repository()}, Own: own.own(), Outside: tt.outside}).Stop(t.Context(), MainStop)
+			runs := NewCheckSession(SessionRepositories{Project: []HookRepository{project.repository()}, Own: own.own(), Outside: tt.outside}).Stop(t.Context())
 			if len(runs) != 2 || runs[0].Repository != tt.wantName || runs[0].Note != tt.wantNote || runs[1].Note != "" {
 				t.Fatalf("runs %+v; want the project named %q with note %q", runs, tt.wantName, tt.wantNote)
 			}
 		})
 	}
 	failing := &fakeHooks{root: "/mono", report: sessionFailing}
-	runs := NewCheckSession(SessionRepositories{Project: []HookRepository{(&fakeHooks{root: "/mono/svc"}).repository(), failing.repository()}}).Stop(t.Context(), MainStop)
-	if len(runs) != 1 || runs[0].Repository != domain.EnclosingProject("/mono") || runs[0].Note != domain.SessionProjectNote {
+	runs := NewCheckSession(SessionRepositories{Project: []HookRepository{(&fakeHooks{root: "/mono/svc"}).repository(), failing.repository()}}).Stop(t.Context())
+	if len(runs) != 1 || runs[0].Repository != "\"/mono\", an opted-in repository around the session's project, which every Stop of this session checks" || runs[0].Note != domain.SessionProjectNote {
 		t.Fatalf("runs %+v; want the enclosing repository named with the note", runs)
 	}
 }
@@ -145,7 +141,7 @@ func TestCheckSessionStopProblems(t *testing.T) {
 	}
 	// With several runs, an own repository no file shows is named so.
 	unnamed := &fakeHooks{openErr: errors.New("git timed out")}
-	runs := NewCheckSession(sessionOf([]*fakeHooks{{report: sessionPassing}}, unnamed, false)).Stop(t.Context(), MainStop)
+	runs := NewCheckSession(sessionOf([]*fakeHooks{{report: sessionPassing}}, unnamed, false)).Stop(t.Context())
 	if len(runs) != 2 || runs[1].Repository != "the working directory's own repository" {
 		t.Fatalf("runs %+v; want the own repository named as the working directory's", runs)
 	}
@@ -155,7 +151,7 @@ func TestCheckSessionStopProblems(t *testing.T) {
 			if tt.own != nil {
 				repos.Own = tt.own.own()
 			}
-			runs := NewCheckSession(repos).Stop(t.Context(), MainStop)
+			runs := NewCheckSession(repos).Stop(t.Context())
 			if len(runs) != tt.wantRuns || tt.wantRuns == 1 && (runs[0].Repository != "" || !strings.Contains(fmt.Sprint(runs[0].Problem), tt.wantError)) {
 				t.Fatalf("runs %+v; want %d, failing with %q", runs, tt.wantRuns, tt.wantError)
 			}
@@ -163,36 +159,23 @@ func TestCheckSessionStopProblems(t *testing.T) {
 	}
 }
 
-// SR-24c (U-30): only a SubagentStop checks a linked worktree in place of
-// the project's nearest repository, and only one whose record points back
-// and that is opted in by a committed config; enclosing repositories are
-// still checked.
-func TestCheckSessionSwapsOnlyForASubagentInItsWorktree(t *testing.T) {
-	tests := []struct {
-		name      string
-		kind      StopKind
-		swappable bool
-		own       *fakeHooks
-		want      bool
-	}{
-		{"a subagent in its worktree", SubagentStop, true, &fakeHooks{committed: true}, true},
-		{"the main agent", MainStop, true, &fakeHooks{committed: true}, false},
-		{"a record that does not point back", SubagentStop, false, &fakeHooks{committed: true}, false},
-		{"not opted in at its HEAD", SubagentStop, true, &fakeHooks{}, false},
-		{"its opt-in cannot be told", SubagentStop, true, &fakeHooks{committed: true, commitErr: errors.New("git timed out")}, false},
-		{"no repository there after all", SubagentStop, true, &fakeHooks{committed: true, openErr: nothingThere}, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			project := &fakeHooks{root: "/p", report: sessionFailing}
-			enclosing := &fakeHooks{root: "/", report: sessionPassing}
-			tt.own.root, tt.own.report = "/p/.claude/worktrees/x", sessionPassing
-			repos := SessionRepositories{Project: []HookRepository{project.repository(), enclosing.repository()}, Own: tt.own.own(), Swappable: tt.swappable, Outside: true}
-			NewCheckSession(repos).Stop(t.Context(), tt.kind)
-			if swapped := project.stops == 0; swapped != tt.want || enclosing.stops != 1 {
-				t.Fatalf("project run %d times, enclosing %d; want swapped: %v", project.stops, enclosing.stops, tt.want)
-			}
-		})
+// SR-24c (U-33): no repository takes the project's place: with the agent
+// in a linked worktree of the project, its own repository, the project's
+// gates and an enclosing one's all run, every time, and the project's
+// failing run blocks while the worktree's passes.
+func TestCheckSessionNeverChecksAWorktreeInTheProjectsPlace(t *testing.T) {
+	project := &fakeHooks{root: "/p", report: sessionFailing}
+	enclosing := &fakeHooks{root: "/", report: sessionPassing}
+	worktree := &fakeHooks{root: "/p/.claude/worktrees/x", report: sessionPassing}
+	check := NewCheckSession(SessionRepositories{Project: []HookRepository{project.repository(), enclosing.repository()}, Own: worktree.own(), Outside: true})
+	for stop := 1; stop <= 2; stop++ {
+		runs := check.Stop(t.Context())
+		if project.stops != stop || enclosing.stops != stop || worktree.stops != stop {
+			t.Fatalf("Stop %d: the project ran %d times, the enclosing one %d, the worktree %d; want each once a Stop", stop, project.stops, enclosing.stops, worktree.stops)
+		}
+		if len(runs) != 3 || runs[0].passed() || !strings.Contains(runs[0].Repository, `the session's project "/p"`) || !runs[2].passed() {
+			t.Fatalf("Stop %d: runs %+v; want the project's failing run named as the session's, then the enclosing one's and the worktree's passing", stop, runs)
+		}
 	}
 }
 
@@ -202,7 +185,7 @@ func TestCheckSessionSwapsOnlyForASubagentInItsWorktree(t *testing.T) {
 // only the user can fix it. The own repository's guard is asked last, and
 // never in the project's place.
 func TestCheckSessionGuard(t *testing.T) {
-	deny := domain.GuardDecision{Deny: true, Reason: "protected"}
+	deny := domain.GuardDecision{Deny: true, Reason: "millennium-code-qc: protected"}
 	tests := []struct {
 		name       string
 		project    []*fakeHooks
@@ -212,12 +195,12 @@ func TestCheckSessionGuard(t *testing.T) {
 		wantErr    []string
 	}{
 		{"everyone allows", []*fakeHooks{{}}, &fakeHooks{}, true, "", nil},
-		{"the project denies, inside", []*fakeHooks{{root: "/p", decision: deny}}, &fakeHooks{}, false, "protected", nil},
+		{"the project denies, inside", []*fakeHooks{{root: "/p", decision: deny}}, &fakeHooks{}, false, "millennium-code-qc: protected", nil},
 		{"the project denies, outside", []*fakeHooks{{root: "/p", decision: deny}}, &fakeHooks{}, true,
-			"millennium-code-qc: " + domain.SessionProjectGuard(domain.SessionProject("/p")) + ": protected", nil},
+			"millennium-code-qc: in the session's project \"/p\" (`CLAUDE_PROJECT_DIR`), whose rules apply to every tool call of this session: protected", nil},
 		{"an enclosing one denies", []*fakeHooks{{root: "/p"}, {root: "/mono", decision: deny}}, nil, false,
-			"millennium-code-qc: " + domain.SessionProjectGuard(domain.EnclosingProject("/mono")) + ": protected", nil},
-		{"the own one denies", []*fakeHooks{{}}, &fakeHooks{decision: deny}, true, "protected", nil},
+			"millennium-code-qc: in \"/mono\", an opted-in repository around the session's project, whose rules apply to every tool call of this session: protected", nil},
+		{"the own one denies", []*fakeHooks{{}}, &fakeHooks{decision: deny}, true, "millennium-code-qc: protected", nil},
 		{"the project fails, inside", []*fakeHooks{{guardErr: errors.New("record unreadable")}}, &fakeHooks{}, false, "", []string{"record unreadable", domain.UserOnlyFix}},
 		{"the project fails, outside", []*fakeHooks{{root: "/p", openErr: errors.New("record unreadable")}}, &fakeHooks{}, true, "",
 			[]string{domain.SessionProject("/p"), "record unreadable", domain.UserOnlyFix}},
@@ -290,28 +273,5 @@ func TestCheckSessionBriefing(t *testing.T) {
 	}
 	if !NewCheckSession(SessionRepositories{}).Empty() || NewCheckSession(SessionRepositories{Own: (&fakeHooks{}).own()}).Empty() {
 		t.Fatal("a session is empty only with no repository at all")
-	}
-}
-
-// SR-24c: a repository is opted in at its HEAD only when its config can be
-// read and is committed there.
-func TestLoadConfigCommitted(t *testing.T) {
-	tests := []struct {
-		name   string
-		source fakeSource
-		repo   *fakeRepo
-		want   bool
-		err    bool
-	}{
-		{"committed", fakeSource{}, &fakeRepo{tracked: true}, true, false},
-		{"written, not committed", fakeSource{}, &fakeRepo{}, false, false},
-		{"no config", fakeSource{err: port.ErrConfigNotFound}, &fakeRepo{tracked: true}, false, false},
-		{"git fails", fakeSource{}, &fakeRepo{trackedErr: errors.New("git timed out")}, false, true},
-	}
-	for _, tt := range tests {
-		got, err := NewLoadConfig(tt.source, tt.repo).Committed(t.Context())
-		if got != tt.want || (err != nil) != tt.err {
-			t.Errorf("%s: %v, %v; want %v (error %v)", tt.name, got, err, tt.want, tt.err)
-		}
 	}
 }

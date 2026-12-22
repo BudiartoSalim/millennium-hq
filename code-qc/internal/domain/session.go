@@ -15,14 +15,22 @@ func RepositoryAt(root string) string {
 // that CLAUDE_PROJECT_DIR lies in, which every hook of the session checks
 // wherever the agent works (SR-24f).
 func SessionProject(root string) string {
-	return fmt.Sprintf("the session's project %s (`CLAUDE_PROJECT_DIR`), which every Stop of this session checks", QuoteUntrusted(root, maxRootShown))
+	return fmt.Sprintf("the session's project %s (`CLAUDE_PROJECT_DIR`)", QuoteUntrusted(root, maxRootShown))
 }
 
 // EnclosingProject names an opted-in repository at root around the
 // session's project, which every hook of the session checks as well
-// (SR-24b).
+// (SR-24b). The project's folder may be the hook's cwd (pi sets no
+// CLAUDE_PROJECT_DIR), so the variable is not named.
 func EnclosingProject(root string) string {
-	return fmt.Sprintf("%s, an opted-in repository around the session's project (`CLAUDE_PROJECT_DIR`), which every Stop of this session checks", QuoteUntrusted(root, maxRootShown))
+	return fmt.Sprintf("%s, an opted-in repository around the session's project", QuoteUntrusted(root, maxRootShown))
+}
+
+// SessionProjectStop heads the failing report of the session's project,
+// or of a repository around it, named by project, in a Stop's answer
+// (SR-24f).
+func SessionProjectStop(project string) string {
+	return project + ", which every Stop of this session checks"
 }
 
 // SessionProjectNote follows a failing report of the session's project, or
@@ -38,7 +46,7 @@ func SessionProjectGuard(project string) string {
 	return "in " + project + ", whose rules apply to every tool call of this session"
 }
 
-// UserOnlyFix ends the message of a guard that cannot decide because of
-// the session's project's own files, such as its config or its worktree
-// records.
+// UserOnlyFix says that what blocks comes from files only the user may
+// change, such as the project's config, its worktree records or its
+// `.git`: the one wording of it, which agents act on.
 const UserOnlyFix = "only the user can fix this; an agent must not try, and should report it"

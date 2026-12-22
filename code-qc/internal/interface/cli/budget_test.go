@@ -387,5 +387,8 @@ func assertUncountedAnswer(t *testing.T, code int, stdout, want string) {
 	if err := json.Unmarshal([]byte(stdout), &out); err != nil || code != 0 || out["decision"] != "block" {
 		t.Fatalf("exit %d, answer %q (%v); want one JSON block and exit 0", code, stdout, err)
 	}
-	assertSaysAll(t, fmt.Sprint(out["reason"]), []string{"this Stop could not be counted", want})
+	assertSaysAll(t, fmt.Sprint(out["reason"]), []string{"this Stop could not be counted", want, "stopping again retries it"})
+	if strings.Contains(fmt.Sprint(out["reason"]), "state folder") {
+		t.Fatalf("%q: the state folder is not why a Stop out of budget was not counted (CR-5)", out["reason"])
+	}
 }

@@ -17,8 +17,9 @@ import (
 // repository of its own between the two (`git init` in the folder the
 // session started in) or hide the project's `.git`, so the walk goes on
 // above the nearest one, to every enclosing repository that may be opted
-// in, and a folder on the way that holds the config file but no `.git`
-// blocks (SR-24b).
+// in, and any folder up to the root that holds the config file but no
+// `.git` blocks (SR-24b). Without the variable, the hook's cwd is the
+// project's folder for these rules (U-34).
 
 // checkProjectDir is the folder value, CLAUDE_PROJECT_DIR as set and not
 // empty, names, clean, or why it cannot be the project's (SR-24a): it must
@@ -77,22 +78,37 @@ func splitBy(p string, syntax pathSyntax) []string {
 	return append(parts, p[start:])
 }
 
+// projectSource is where the project's folder comes from, as a message
+// names it.
+type projectSource string
+
+const (
+	// fromProjectDir is CLAUDE_PROJECT_DIR, which Claude Code sets.
+	fromProjectDir projectSource = "the folder the session started in (" + projectDirVariable + ")"
+	// fromHookCwd is the hook's cwd, which stands for the project's folder
+	// when CLAUDE_PROJECT_DIR is not set: pi runs every hook with the
+	// session's fixed folder as its cwd (U-34).
+	fromHookCwd projectSource = "the hook's working directory (`cwd`), which stands for the session's folder while " + projectDirVariable + " is not set (as under pi)"
+)
+
 // missingGitError is the error of a project whose `.git` is missing or
-// moved, or nil (SR-24b, T4): a folder from projectDir up to nearest, the
-// folder of the nearest `.git` entry ("" when there is none, then up to the
-// root of the file system), that holds the config file. Such a folder
-// was a repository that is opted in, and with its `.git` renamed no hook
-// would see one.
-func missingGitError(files *osFiles, projectDir, nearest string) error {
-	dir := projectDir
-	if resolved, err := resolvePath(files, projectDir); err == nil {
+// moved, or nil (SR-24b, T4): a folder from dir, the project's folder, up
+// to the root of the file system that holds the config file and is none
+// of repositories, the folders of the project's repositories (a folder
+// whose `.git` the walk found but left out holds no config file). Such a
+// folder was a repository that is opted in, and with its `.git` renamed no
+// hook would see one; so is one whose `.git` cannot be looked at. The walk
+// goes past every `.git` it meets, so a repository an agent made below
+// the moved one hides nothing (U-34).
+func missingGitError(files *osFiles, dir string, repositories []string, source projectSource) error {
+	if resolved, err := resolvePath(files, dir); err == nil {
 		dir = resolved
 	}
-	for dir != nearest {
-		if holdsConfig(dir) {
-			return fmt.Errorf("the project's `.git` is missing or moved: %s holds %s but no `.git`, and it is the folder the session started in (%s) or one above it, so this repository is opted in but cannot be checked; "+
-				"restore its `.git` (a renamed `.git` stops every check), and only the user can do that: agents must not touch it",
-				domain.QuoteUntrusted(dir, maxPathShown), domain.ConfigPath, projectDirVariable)
+	for {
+		if !slices.Contains(repositories, dir) && holdsConfig(dir) {
+			return fmt.Errorf("the project's `.git` is missing or moved: %s holds %s but no `.git`, and it is %s or a folder above it, so this repository is opted in but cannot be checked; "+
+				"restore its `.git` (a renamed `.git` stops every check); %s",
+				domain.QuoteUntrusted(dir, maxPathShown), domain.ConfigPath, source, domain.UserOnlyFix)
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -100,7 +116,6 @@ func missingGitError(files *osFiles, projectDir, nearest string) error {
 		}
 		dir = parent
 	}
-	return nil
 }
 
 // enclosingRepositories are the repositories around the folder above,

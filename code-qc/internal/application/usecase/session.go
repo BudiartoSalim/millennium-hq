@@ -4,20 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"millennium-code-qc/internal/domain"
 )
 
 // RepositoryHooks is what a hook asks of one repository it checks, once
 // opened: its guard's decision on the tool call at hand, its Stop's run of
-// the gates, its config, and whether it is opted in by a config committed
-// at its HEAD that its working tree holds. Close releases it.
+// the gates, and its config. Close releases it.
 type RepositoryHooks interface {
 	Root() string
 	Guard(ctx context.Context) (domain.GuardDecision, error)
 	Stop(ctx context.Context) (domain.Report, error)
 	Config(ctx context.Context) (domain.Config, bool, error)
-	CommittedConfig(ctx context.Context) (bool, error)
 	Close()
 }
 
@@ -34,33 +33,19 @@ type HookRepository struct {
 }
 
 // SessionRepositories are the repositories one hook event checks (SR-24
-// to SR-24c).
+// to SR-24d).
 type SessionRepositories struct {
 	// Project are the project's repositories: the nearest at or above
 	// CLAUDE_PROJECT_DIR first, then each enclosing one.
 	Project []HookRepository
 	// Own is the working directory's repository when that may be another
-	// one, or nil.
+	// one, a linked worktree of the project included, or nil. It is
+	// checked as well, never in the project's place (SR-24c).
 	Own *HookRepository
-	// Swappable says that Own is a linked worktree of Project[0] whose
-	// record points back (SR-24c), so that a SubagentStop may check it
-	// in the project's place once it is opted in at its HEAD.
-	Swappable bool
 	// Outside says that the working directory lies outside the checkout
 	// of Project[0] (SR-24f).
 	Outside bool
 }
-
-// StopKind is which agent stops.
-type StopKind int
-
-const (
-	// MainStop is the main agent's Stop, which never checks a worktree in
-	// the project's place.
-	MainStop StopKind = iota
-	// SubagentStop is a subagent's.
-	SubagentStop
-)
 
 // CheckSession combines the answers of the repositories a hook checks:
 // a call any of their guards denies is denied, and a Stop passes only when
@@ -122,10 +107,11 @@ func guard(ctx context.Context, r HookRepository) (domain.GuardDecision, error) 
 }
 
 // projectDeny is decision, a deny of the project's repository i at root,
-// headed by that repository's name when the agent works outside it.
+// headed by that repository's name when the agent works outside it, with
+// the engine's prefix once (MR-10).
 func (u *CheckSession) projectDeny(i int, root string, decision domain.GuardDecision) domain.GuardDecision {
 	if u.repos.Outside || i > 0 {
-		decision.Reason = "millennium-code-qc: " + u.projectGuard(i, root) + ": " + decision.Reason
+		decision.Reason = domain.ReasonPrefix + u.projectGuard(i, root) + ": " + strings.TrimPrefix(decision.Reason, domain.ReasonPrefix)
 	}
 	return decision
 }

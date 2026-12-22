@@ -63,7 +63,7 @@ func TestASessionChecksTheProjectWhereverTheAgentWorks(t *testing.T) {
 		{"a linked worktree", project, linked, linked, []string{project}, true},
 		{"a repository outside the project", project, outside, outside, []string{project}, true},
 		{"inside the project", project, filepath.Join(project, "src"), "", []string{project}, false},
-		{"without CLAUDE_PROJECT_DIR", "", nested, nested, nil, false},
+		{"without CLAUDE_PROJECT_DIR, the cwd is the project's folder", "", nested, "", []string{nested, project}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -201,30 +201,6 @@ func TestASessionWhoseProjectGitIsMissingHasAProblem(t *testing.T) {
 	}
 }
 
-// SR-24c (U-30): a real linked worktree of the project, its record pointing
-// back, may take the project's place on a SubagentStop; a forged one (T1),
-// one whose record names another folder, or one whose record cannot be
-// read never does.
-func TestALinkedWorktreeIsSwappableOnlyWhenItsRecordPointsBack(t *testing.T) {
-	project, linked, _ := worktreeRepo(t)
-	t.Setenv(projectDirVariable, project)
-	if s := findSession(t, linked); !s.Swappable() {
-		t.Fatalf("a real linked worktree is not swappable")
-	}
-	if s := findSession(t, project); s.Swappable() {
-		t.Fatalf("the project itself is swappable")
-	}
-	forged := forgedWorktree(t, project)
-	if s := findSession(t, forged); s.Swappable() || !s.OwnRepository() {
-		t.Fatalf("a forged worktree: swappable %v, own repository %v; want it checked as well, never in the project's place", s.Swappable(), s.OwnRepository())
-	}
-	gitdir := filepath.Join(project, ".git", "worktrees", "agent", "gitdir")
-	writeFile(t, gitdir, filepath.Join(resolvedTempDir(t), ".git")+"\n")
-	if findSession(t, linked).Swappable() {
-		t.Fatalf("a record whose gitdir names another folder is swappable")
-	}
-}
-
 // forgedWorktree is T1's forgery of a linked worktree of project in a
 // folder of its own: a `.git` file naming a git directory there whose
 // `commondir` names the project's `.git`, which git takes as the project's
@@ -263,5 +239,111 @@ func TestAForgedWorktreeLeavesTheProjectChecked(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(forged, "gd", "HEAD")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// optedInAround is an opted-in repository P, committed, with a folder svc
+// in it where an agent ran `git init` (T3).
+func optedInAround(t *testing.T) (outer, svc string) {
+	t.Helper()
+	outer = committedRepo(t)
+	write(t, outer, domain.ConfigPath, "{}")
+	commitAll(t, outer, "opt in")
+	svc = filepath.Join(outer, "svc")
+	mkdir(t, svc)
+	gitT(t, svc, "init", "-q", "-b", "main")
+	return outer, svc
+}
+
+// moveGit renames the `.git` of the repository at root, as T4's agent does.
+func moveGit(t *testing.T, root string) {
+	t.Helper()
+	if err := os.Rename(filepath.Join(root, ".git"), filepath.Join(root, "moved")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// projectSources are the two ways a hook learns the project's folder,
+// dir: CLAUDE_PROJECT_DIR, or, while that is not set (pi), its own cwd
+// (U-34). Each sets the variable as it says and returns the hook's cwd.
+var projectSources = []struct {
+	name string
+	set  func(t *testing.T, dir string) string
+}{
+	{"CLAUDE_PROJECT_DIR set", func(t *testing.T, dir string) string { t.Setenv(projectDirVariable, dir); return dir }},
+	{"CLAUDE_PROJECT_DIR not set, the hook's cwd", func(t *testing.T, dir string) string { t.Setenv(projectDirVariable, ""); return dir }},
+}
+
+// SR-24b (U-34, round 4's SEC-2 and SEC-4): the walk for a missing `.git`
+// goes from the project's folder to the root, past every `.git` it meets,
+// and the hook's cwd is that folder when CLAUDE_PROJECT_DIR is not set: a
+// session started in P/svc, where an agent ran `git init`, with P's own
+// `.git` renamed, has P named as a project whose `.git` is missing, either
+// way; so does a session in P itself with its `.git` renamed.
+func TestAMovedGitAboveEveryRepositoryIsTheSessionsProblem(t *testing.T) {
+	for _, source := range projectSources {
+		t.Run(source.name, func(t *testing.T) {
+			for _, startIn := range []string{"svc", "."} {
+				assertMovedGitIsTheProblem(t, startIn, source.set)
+			}
+		})
+	}
+}
+
+// assertMovedGitIsTheProblem fails unless a hook in startIn, a folder of
+// an opted-in repository P whose `.git` was renamed and where an agent
+// made a repository svc, with the project's folder set by set, has P named
+// as a project whose `.git` is missing, which only the user can fix.
+func assertMovedGitIsTheProblem(t *testing.T, startIn string, set func(t *testing.T, dir string) string) {
+	t.Helper()
+	outer, _ := optedInAround(t)
+	moveGit(t, outer)
+	err := findSession(t, set(t, filepath.Join(outer, startIn))).Problem()
+	if err == nil || !strings.Contains(err.Error(), "the project's `.git` is missing or moved: "+quote(outer)) || !strings.Contains(err.Error(), domain.UserOnlyFix) {
+		t.Errorf("started in %s: Problem() = %v, want %s named as a project whose `.git` is missing, which only the user can fix", startIn, err, outer)
+	}
+}
+
+// SR-24b (U-34, T3): without CLAUDE_PROJECT_DIR the hook's cwd is the
+// project's folder: a repository an agent made there does not hide the
+// opted-in one around it, which is the session's project as well, and the
+// cwd's own repository is no other one.
+func TestWithoutCLAUDEPROJECTDIRTheHooksCwdIsTheProjectsFolder(t *testing.T) {
+	outer, svc := optedInAround(t)
+	t.Setenv(projectDirVariable, "")
+	s := findSession(t, svc)
+	if s.Problem() != nil || !slices.Equal(s.ProjectRoots(), []string{svc, outer}) || s.OwnRepository() || s.Outside() {
+		t.Fatalf("problem %v, project %q, own repository %v, outside %v; want %s then %s, and nothing else", s.Problem(), s.ProjectRoots(), s.OwnRepository(), s.Outside(), svc, outer)
+	}
+	if !slices.Contains(sessionFoldersOfHook(t, svc), outer) {
+		t.Fatalf("the opted-in repository around the cwd is not a folder agents can write: %q", sessionFoldersOfHook(t, svc))
+	}
+}
+
+// SR-24e: a command never walks: in P/svc, with P's `.git` renamed and no
+// CLAUDE_PROJECT_DIR, its session has no project and no problem; it acts
+// on svc's repository alone.
+func TestACommandNeverWalksForTheProject(t *testing.T) {
+	outer, svc := optedInAround(t)
+	moveGit(t, outer)
+	t.Setenv(projectDirVariable, "")
+	s, err := newSession(newOSFiles(), svc, forCommand)
+	if err != nil || s.Problem() != nil || len(s.ProjectRoots()) != 0 {
+		t.Fatalf("err %v, problem %v, project %q; want neither", err, s.Problem(), s.ProjectRoots())
+	}
+	if root := open(t, svc).Root(); root != svc {
+		t.Fatalf("Open(%s) = %s", svc, root)
+	}
+}
+
+// CR-2 (round 3), U-34: without CLAUDE_PROJECT_DIR, a hook whose cwd lies
+// outside every repository, with no config above it, has nothing to check
+// and no problem, so its Stop never touches the counter.
+func TestWithoutCLAUDEPROJECTDIRACwdOutsideEveryRepositoryHasNothing(t *testing.T) {
+	isolateGit(t)
+	dir := elsewhere(t)
+	s := findSession(t, dir)
+	if s.Problem() != nil || len(s.ProjectRoots()) != 0 || s.OwnRepository() {
+		t.Fatalf("problem %v, project %q, own repository %v; want nothing", s.Problem(), s.ProjectRoots(), s.OwnRepository())
 	}
 }

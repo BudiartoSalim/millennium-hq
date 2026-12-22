@@ -87,7 +87,7 @@ func buildSession(_ context.Context, cwd string) (cli.Session, error) {
 	if err != nil {
 		return cli.Session{}, err
 	}
-	session := cli.Session{Problem: found.Problem(), Swappable: found.Swappable(), Outside: found.Outside(), OwnRoot: found.OwnRoot()}
+	session := cli.Session{Problem: found.Problem(), Outside: found.Outside(), OwnRoot: found.OwnRoot()}
 	for i, root := range found.ProjectRoots() {
 		session.Project = append(session.Project, cli.SessionRepository{Root: root, Open: func(ctx context.Context) (cli.Deps, error) {
 			return openedDeps(ctx, root, func(ctx context.Context, _ string) (*gitrepo.Repository, error) { return found.OpenProject(ctx, i) })
@@ -146,7 +146,6 @@ func repositoryDeps(ctx context.Context, repo *gitrepo.Repository) (cli.Deps, er
 		ResolveLocation: resolver.Location,
 		ReadProposal:    configfile.ReadProposal,
 		Close:           closeAnalyzers,
-		CommittedConfig: loadConfig.Committed,
 	}, nil
 }
 

@@ -17,7 +17,12 @@ millennium-code-qc version
 ```
 
 Run them anywhere inside the repository. Paths are relative to the current
-directory.
+directory. Each command acts on the repository of the current directory
+and on no other: `CLAUDE_PROJECT_DIR` never
+points a command at the session's project, and a command never looks for
+repositories in the folders above its own. The variable only adds to the
+folders whose tools the engine does not trust (see
+[Checks: the programs the engine runs](checks.md#the-programs-the-engine-runs)).
 
 ## Exit status
 
@@ -155,7 +160,13 @@ package's paths, and one at a protected path is flagged.
 Handles one hook event from stdin, in Claude Code's hook event format. The
 plugin's hooks call it, and millennium's pi extension translates pi's events
 into the same format; see [Hooks](hooks.md) and [pi](pi.md). It exits 0 with
-its answer on stdout, and 2 when it cannot decide, which blocks. The engine
+its answer on stdout, and 2 when it cannot decide, which blocks. Unlike
+the other commands it checks the session's project as well as the
+repository of the event's `cwd`: the repository `CLAUDE_PROJECT_DIR` lies
+in, or, when that is not set (as under pi), the one the event's `cwd` lies
+in, with every opted-in repository around it (see
+[Which repositories the hooks check](hooks.md#which-repositories-the-hooks-check)).
+`Stop` and `SubagentStop` are answered alike. The engine
 command named in the session briefing is the launcher under
 `MILLENNIUM_PLUGIN_ROOT` (set by the pi extension) or `CLAUDE_PLUGIN_ROOT`
 (set by Claude Code).

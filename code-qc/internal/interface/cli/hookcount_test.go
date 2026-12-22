@@ -70,7 +70,8 @@ func TestACounterThatCannotBeWrittenBlocksOnlyOptedInStops(t *testing.T) {
 				t.Fatalf("exit %d, output %v; want blocked: %v", code, out, tt.block)
 			}
 			if tt.block {
-				assertSaysAll(t, fmt.Sprint(out["reason"]), []string{"this Stop could not be counted", "read-only state folder", "only the user can do this"})
+				assertSaysAll(t, fmt.Sprint(out["reason"]), []string{"this Stop could not be counted", "read-only state folder", "engine's state folder (MILLENNIUM_STATE_DIR",
+					"only the user can fix this; an agent must not try, and should report it"})
 			}
 		})
 	}
@@ -93,4 +94,73 @@ func TestAStopThatPanicsIsCountedAndEscalates(t *testing.T) {
 	if code, out := runHook(t, h, event); code != 0 || !strings.Contains(fmt.Sprint(out["systemMessage"]), "the work is NOT done") {
 		t.Fatalf("the fourth Stop: exit %d, output %v; want it escalated", code, out)
 	}
+}
+
+// CR-5 (MR-9): an uncounted Stop's advice follows its cause: the state
+// folder, which only the user can fix, only when the counter's store
+// failed; a Stop whose budget ran out before it was counted, or while its
+// count was being written, is told that stopping again retries it.
+func TestAnUncountedStopsAdviceFollowsItsCause(t *testing.T) {
+	const stateFolder, retry = "engine's state folder (MILLENNIUM_STATE_DIR", "stopping again retries it"
+	tests := []struct {
+		name          string
+		cause         error
+		want, unwants string
+	}{
+		{"the store failed", fmt.Errorf("count stop attempts: %w", errors.New("read-only file system")), stateFolder, retry},
+		{"not counted before the budget", usecase.ErrNotCounted, retry, stateFolder},
+		{"its count still being written", usecase.ErrCountInFlight, retry, stateFolder},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			message := uncountedMessage(usecase.StopVerdict{Block: true, Uncounted: tt.cause, Runs: []usecase.StopRun{{Report: projectFailing}}})
+			if !strings.Contains(message, "this Stop could not be counted") || !strings.Contains(message, tt.cause.Error()) ||
+				!strings.Contains(message, tt.want) || strings.Contains(message, tt.unwants) {
+				t.Fatalf("%q: want it to say why, %q, and not %q", message, tt.want, tt.unwants)
+			}
+		})
+	}
+}
+
+// CR-4, SR-22f5: a panic before the Stop's counting began, here while the
+// session is found, is an engine bug answered as a problem run: counted
+// and blocked, three times, then escalated.
+func TestAStopWhoseSessionLookupPanicsIsCountedAndEscalates(t *testing.T) {
+	attempts := &memoryAttempts{}
+	h := &harness{session: &fakeSession{panics: "nil map"}, attempts: attempts}
+	event := map[string]any{"hook_event_name": "SubagentStop", "cwd": "/r", "session_id": "s", "agent_id": "a"}
+	for attempt := 1; attempt <= usecase.MaxStopAttempts; attempt++ {
+		h.stdout.Reset()
+		code, out := runHook(t, h, event)
+		if code != 0 || out["decision"] != "block" {
+			t.Fatalf("stop %d: exit %d, output %v, stderr %q", attempt, code, out, h.stderr.String())
+		}
+		assertSaysAll(t, fmt.Sprint(out["reason"]), []string{"an engine bug", "nil map", fmt.Sprintf("(attempt %d)", attempt)})
+	}
+	h.stdout.Reset()
+	if code, out := runHook(t, h, event); code != 0 || !strings.Contains(fmt.Sprint(out["systemMessage"]), "the work is NOT done") {
+		t.Fatalf("the fourth Stop: exit %d, output %v; want it escalated", code, out)
+	}
+	if attempts.counts["s/a"] != usecase.MaxStopAttempts+1 {
+		t.Fatalf("count %d, want %d", attempts.counts["s/a"], usecase.MaxStopAttempts+1)
+	}
+}
+
+// panickingAttempts is a Stop counter whose every write panics.
+type panickingAttempts struct{}
+
+func (panickingAttempts) Increment(string) (int, error) { panic("counter store") }
+func (panickingAttempts) Reset(string) error            { panic("counter store") }
+
+// CR-4: a panic while the Stop is decided is recovered too; when deciding
+// it again as an engine bug panics once more, the Stop is still blocked,
+// uncounted, with both panics named, never let through.
+func TestAStopWhoseCounterPanicsIsBlocked(t *testing.T) {
+	var stdout, stderr strings.Builder
+	app := New("1.2.3", strings.NewReader(`{"hook_event_name":"Stop","cwd":"/r","session_id":"s"}`), &stdout, &stderr, failingStop)
+	app.WithStopAttempts(usecase.NewStopAttempts(panickingAttempts{}))
+	if code := app.Run(t.Context(), []string{"hook"}); code != exitBlocked {
+		t.Fatalf("exit %d, stdout %q; want the Stop blocked", code, stdout.String())
+	}
+	assertSaysAll(t, stderr.String(), []string{"an engine bug", "counter store", "and again while it answered"})
 }

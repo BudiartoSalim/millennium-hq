@@ -49,6 +49,12 @@ func (r StopRun) passed() bool {
 	return r.Problem == nil && r.Report.Passed()
 }
 
+// optedIn reports whether the run is of a repository that is opted in, or
+// of one that could not be checked, which may be: the runs a Stop's answer
+// shows, and those for which a counter that fails holds the agent
+// (SR-22f6).
+func (r StopRun) optedIn() bool { return r.Problem != nil || r.Report.Enabled }
+
 // StopCheck runs the fast tier when an agent wants to stop (Stop and
 // SubagentStop hooks).
 type StopCheck struct {
@@ -174,7 +180,7 @@ func (c *StopCount) pass(runs []StopRun) StopVerdict {
 	if resetErr := c.store.Reset(c.key); resetErr != nil {
 		err = errors.Join(err, fmt.Errorf("reset stop attempts: %w", resetErr))
 	}
-	if err != nil && slices.ContainsFunc(runs, optedIn) {
+	if err != nil && slices.ContainsFunc(runs, StopRun.optedIn) {
 		return StopVerdict{Runs: runs, Block: true, Uncounted: err}
 	}
 	return StopVerdict{Runs: runs}
@@ -192,7 +198,3 @@ func (c *StopCount) block(runs []StopRun) StopVerdict {
 
 // failed reports whether a run keeps the agent from stopping.
 func failed(r StopRun) bool { return !r.passed() }
-
-// optedIn reports whether a run is of a repository that is opted in, or
-// one that could not be checked, which may be.
-func optedIn(r StopRun) bool { return r.Problem != nil || r.Report.Enabled }

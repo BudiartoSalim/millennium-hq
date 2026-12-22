@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+
+	"millennium-code-qc/internal/infrastructure/starter"
 )
 
 // A git call's inputs name the files git reads in the git directory and
@@ -54,8 +56,8 @@ func TestGitCallInputs(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := tt.reads.inputs(tt.dir, tt.args)
-			if got.Root != tt.wantRoot || !slices.Equal(got.Paths, tt.wantPaths) || !slices.Equal(got.Trees, tt.wantTrees) {
-				t.Fatalf("inputs = %q %q %q\nwant %q %q %q", got.Root, got.Paths, got.Trees, tt.wantRoot, tt.wantPaths, tt.wantTrees)
+			if got.Root != tt.wantRoot || !slices.Equal(got.Paths, tt.wantPaths) || !slices.Equal(got.Trees, tt.wantTrees) || got.Skip != starter.SkipGitDir {
+				t.Fatalf("inputs = %q %q %q (skip %d)\nwant %q %q %q, git's rule", got.Root, got.Paths, got.Trees, got.Skip, tt.wantRoot, tt.wantPaths, tt.wantTrees)
 			}
 		})
 	}

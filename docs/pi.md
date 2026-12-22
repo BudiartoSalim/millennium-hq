@@ -56,6 +56,19 @@ the plugin's launcher, exactly as the Claude Code hooks do.
 | `tool_call` | The guard checks `read`, `edit`, `write`, `grep`, `find`, `ls`, `bash` and `powershell`, including calls a codemode script makes. A call the guard cannot check (no engine, a timeout, unexpected output) is blocked. |
 | `agent_before_settle` | When an agent finishes, the fast tier of the gates runs. While it fails, the findings go back to the agent and pi continues the run, up to 3 times in a row; then you get a warning that the work is **not** done. |
 
+Each hook checks the repositories that
+[Which repositories the hooks check](hooks.md#which-repositories-the-hooks-check)
+describes. pi sets no `CLAUDE_PROJECT_DIR` and runs every hook in the
+folder its process started in, so that folder stands for the session's
+folder: the repository it lies in, and every opted-in repository around
+it, are checked on every tool call and every finish, and a folder from
+there up to the root that holds `.millennium/config.json` but no `.git`
+(a renamed `.git`) blocks every hook. An agent that `millennium_agent`
+starts in a worktree under `.pi/worktrees/` is a pi process of its own,
+so its worktree is its session's folder, with your checkout around it:
+when it finishes, the gates run in both, and failing work left in your
+checkout sends it back too.
+
 The guard resolves each tool's path the way pi does (`@` prefix, `~`,
 `file://` URLs, relative paths) and writes the absolute path back into the
 call, so the tool touches the file that was checked.
@@ -148,7 +161,8 @@ millennium's off.
   but with no sandbox an agent can write any folder you can, such as
   `~/.local/bin`, and a tool it puts there on `PATH` runs from the gates.
   pi sets no `CLAUDE_PROJECT_DIR`, so the folders agents write are worked
-  out from the working directories alone, and the engine keeps its copies
+  out from the working directories alone (each hook's is the folder its pi
+  process started in), and the engine keeps its copies
   of TypeScript in your user cache directory. The extension's own git
   calls, which make agents' worktrees, take `git` from pi's `PATH`.
 - **Your own extensions and settings.** An extension you install runs inside

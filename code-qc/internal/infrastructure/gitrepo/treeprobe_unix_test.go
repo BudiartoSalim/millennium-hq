@@ -66,3 +66,28 @@ func TestATimeoutOfACallOnAPathNamesTheAttributesOnItsWay(t *testing.T) {
 		})
 	}
 }
+
+// CR-3 (round 4): git walks every folder that is not ignored, testdata,
+// .github, _tools and an unignored node_modules included, which the go
+// command and tsc skip; a timeout of git's walk names a named-pipe
+// `.gitignore` in each.
+func TestATimeoutOfAWalkNamesAPipeInAFolderOnlyGitWalks(t *testing.T) {
+	for _, folder := range []string{"testdata", ".github", "_tools", "node_modules"} {
+		t.Run(folder, func(t *testing.T) {
+			dir := newRepo(t)
+			write(t, dir, "sub/x.go", "package sub\n")
+			write(t, dir, folder+"/keep.txt", "x\n")
+			commitAll(t, dir, "base")
+			write(t, dir, "sub/x.go", "package sub\n\nvar X = 1\n")
+			pipe := filepath.Join(dir, folder, ".gitignore")
+			if err := syscall.Mkfifo(pipe, 0o644); err != nil {
+				t.Skipf("cannot create a named pipe here: %v", err)
+			}
+			repo := open(t, dir)
+			ctx, cancel := context.WithTimeout(t.Context(), deadlineForTests)
+			defer cancel()
+			_, err := repo.Changes(ctx, "")
+			assertTimeoutNames(t, err, pipe)
+		})
+	}
+}

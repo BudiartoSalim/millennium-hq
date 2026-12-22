@@ -72,10 +72,12 @@ var ErrNoDirectory = errors.New("the directory does not exist")
 // objects alone, and a repository that is not opted in needs nothing more.
 // A git too old for the working-tree diffs is asked without the options it
 // lacks, and Supported reports it. The folders agents can write are worked
-// out before git is first looked up (see newSession), and those git's
-// answer adds, as with GIT_DIR set, before any other tool is. It is what a
-// command opens: dir's own repository, whatever CLAUDE_PROJECT_DIR names
-// (SR-24e); a hook opens those of its Session.
+// out from files before git is first looked up (see newSession); git's
+// answer adds none of its own (SR-23d): the root is the folder the engine
+// found, and only the worktrees of the common directory it pinned are
+// added, before any other tool is looked up. It is what a command opens:
+// dir's own repository, whatever CLAUDE_PROJECT_DIR names (SR-24e); a hook
+// opens those of its Session.
 func Open(ctx context.Context, dir string) (*Repository, error) {
 	s, err := newSession(newOSFiles(), dir, forCommand)
 	if err != nil {

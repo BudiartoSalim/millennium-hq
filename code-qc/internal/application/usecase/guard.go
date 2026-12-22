@@ -39,8 +39,9 @@ func (u *GuardToolCall) Execute(ctx context.Context, call domain.ToolCall) domai
 // loaded: the config cannot be read, or the repository is opted in but git
 // takes it from elsewhere, so which paths are protected is unknown.
 func undecidedReason(err error) string {
+	what := "the config cannot be read, so file changes are blocked until it is fixed"
 	if errors.Is(err, port.ErrMovedRepository) {
-		return "millennium-code-qc: file changes are blocked until a human fixes where git takes this repository from (only the user can fix it; agents must not try): " + err.Error()
+		what = "file changes are blocked until where git takes this repository from is fixed"
 	}
-	return "millennium-code-qc: the config cannot be read, so file changes are blocked until a human fixes it (only the user can fix it; agents must not try): " + err.Error()
+	return domain.ReasonPrefix + what + " (" + domain.UserOnlyFix + "): " + err.Error()
 }
