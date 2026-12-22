@@ -124,6 +124,10 @@ With the engine built (`cd code-qc && go build -o "$TMPDIR/mcq" .`):
 - The project always (U-28): with `CLAUDE_PROJECT_DIR` naming a throwaway
   opted-in repository under `$TMPDIR` with a failing change, a Stop event
   whose `cwd` is a folder outside it blocks with the project's finding.
+- The project on pi (U-34): with `CLAUDE_PROJECT_DIR` unset, in a throwaway
+  opted-in repository P under `$TMPDIR` with a failing change, `git init sub`,
+  then a Stop event whose `cwd` is `P/sub`, run from `P/sub`, blocks with P's
+  finding.
 - The root check: in a throwaway opted-in repository under `$TMPDIR`,
   `git config core.worktree "$TMPDIR/some-copy"`, then
   `"$TMPDIR/mcq" gate --tier full` exits 2 naming `core.worktree`.
@@ -176,8 +180,8 @@ Not covered from outside, and why:
 | `trusted-sr22f-stop-counter.test.mjs` | SR-22f (U-29): Stops killed after 10 s count and those killed within 2 s do not, a passing Stop leaves the state folder unchanged (SR-22f2: and creates none), a pass resets the count (SR-22f2), a read-only state folder outside any repository passes silently (about 50 s) |
 | `trusted-sr22-stop-budget.test.mjs` | SR-22, SR-22a, SR-22c, SR-22g in Stop (named-pipe `.gitignore`, `.gitattributes`, `.go` file), SR-22f at the budget; **slow, run only with `ACCEPTANCE_SLOW=1`** |
 | `trusted-sr23-work-tree.test.mjs` | SR-23 (also a nested repository whose `core.worktree` names the project), SR-23b, SR-23c, SR-23e (`core.worktree` in the config, relative, or in `config.worktree` with `extensions.worktreeConfig`), SR-23f (submodule, linked worktrees, `.git` a link, the working directory or `CLAUDE_PROJECT_DIR` through a link, `core.worktree` through a link), SR-23h, U-26 |
-| `trusted-sr24-nested-repository.test.mjs` | SR-24 (U-25, U-28): the project checked and guarded from a nested repository, a folder or another repository outside it, a repository whose git directory is under the project's, a submodule; an opted-in nested repository checked as well. SR-24c, SR-24d (U-30): only a SubagentStop in a genuine opted-in linked worktree checks it in the project's place, a main agent's Stop checks both; forged worktrees (T1), a record whose `gitdir` names another folder and a worktree from before opt-in leave the project checked and guarded |
-| `trusted-sr24-project.test.mjs` | SR-24a: `CLAUDE_PROJECT_DIR` relative, with a `..` part, missing, a file or a named pipe blocks every hook (and escalates), a link passes, empty counts as unset. SR-24b (T3, T4, U-31): a session in `P/sub` after `git init` there still checks and guards P; P with its `.git` renamed blocks every hook. SR-24e: `gate` and `config apply` in Q act on Q only. SR-24f (U-32): from Q, three Stops name P as the session's project, the fourth escalates |
+| `trusted-sr24-nested-repository.test.mjs` | SR-24 (U-25, U-28): the project checked and guarded from a nested repository, a folder or another repository outside it, a repository whose git directory is under the project's, a submodule; an opted-in nested repository checked as well. SR-24c, SR-24d (U-33): no repository takes the project's place. From a genuine opted-in linked worktree (outside the checkout and `.claude/worktrees/x`), Stop and SubagentStop block with the project's finding though the worktree's change is clean, and block on the worktree's own failing change naming its file; forged worktrees (T1), a hard-linked copy of a genuine worktree (`cp -al`) with its `.git` a hard link or a symlink to the worktree's, a record whose `gitdir` names another folder and a worktree from before opt-in leave the project checked by both Stops and guarded |
+| `trusted-sr24-project.test.mjs` | SR-24a: `CLAUDE_PROJECT_DIR` relative, with a `..` part, missing, a file or a named pipe blocks every hook (and escalates), a link passes, empty counts as unset. SR-24b (T3, T4, U-31, U-34), each with `CLAUDE_PROJECT_DIR` the session folder and with it unset and the hook's `cwd` the session folder (pi): a session in `P/sub` after `git init` there still checks and guards P; P with its `.git` renamed blocks every hook from P, from `P/sub`, and from `P/sub` after `git init` there (the walk goes past the first `.git`); with it unset, a folder outside every repository and a clean opted-in project pass. SR-24e: `gate` and `config apply` in Q act on Q only. SR-24f (U-32): from Q, three Stops name P as the session's project, the fourth escalates |
 
 Not covered from outside, and why:
 
@@ -213,8 +217,13 @@ Not covered from outside, and why:
   named pipe or a link (its file name is not documented), SR-22f4 and
   SR-22f6's injected clocks, SR-22f5's panic, SR-24a's Windows path rules
   and a parent with mode 000, SR-24b's mode-000 `.git` placeholder above
-  `$TMPDIR` (outside what these tests may touch), SR-24c's record with a
-  mode-000 `gitdir`, and SR-24f's message bounds: unit tests in the change.
+  `$TMPDIR` and its walk up to the root above the test folders (both
+  outside what these tests may touch: here the walk is shown only from
+  `P/sub` to P), SR-24b's enclosing `.git` that cannot be read, SR-24c's
+  "no worktree record is read" beyond its outcome (the tests show that
+  every kind of worktree, genuine, forged or linked, leaves the project
+  checked; not which files the engine opened), and SR-24f's message
+  bounds: unit tests in the change.
 - SR-22f between 2 s and 10 s: the tests kill Stops at 12 s (counted) and at
   1.5 s (not counted), leaving 2 s of slack on each side of the 10 s.
 
