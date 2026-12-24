@@ -2,12 +2,12 @@
 # platform's binary. Only a reviewed change updates it, written by
 # scripts/release-build.sh VERSION --lock; the release workflow rebuilds the
 # tag and refuses to publish binaries whose hashes differ from these.
-version 0.6.0
+version 0.7.0
 go go1.26.10
-url https://github.com/BudiartoSalim/millennium-hq/releases/download/code-qc/v0.6.0
-sha256 linux-amd64 801e67699fde8d2606ee5a4ab582eb6dee8cf859bdd36f4496e8de4795676ce9
-sha256 linux-arm64 4a6397d3a995bb235ddb4d6eb3a6218a69b62702be10679cb0dff6c295250142
-sha256 darwin-amd64 31e8d055d1b0362f35d8504c35825d3e099310c51cd9f1ecefaf0e9e187bf7ea
-sha256 darwin-arm64 edad5f916c410f38c90cd2a934fe24d537ddceb85e3e92130ef18ab9ccd4b2a3
-sha256 windows-amd64 f891063a9c96d99c9e619d8161ecf3896428fbf3c4388b2eac72e4dcfc66e04a
-sha256 windows-arm64 132813245a854ab18ffdfe6553cc8ac3d5d4fb5f9b7d5ca0f466a8a542132fa9
+url https://github.com/BudiartoSalim/millennium-hq/releases/download/code-qc/v0.7.0
+sha256 linux-amd64 5511974f67dba848f20332ead226bf48475b86b469c874512dd1d7124154221e
+sha256 linux-arm64 e9a1cb1438d07362c1f3924e0d191d87eee6aaa8abc549f15e07f6043b929d3b
+sha256 darwin-amd64 8a83ce9ffcee3c035c71df64e115b272a918f9d37f82e6e7d6ba6b70e41a5068
+sha256 darwin-arm64 c7a0c2639b79f5c41707c0675715ae92fb87b7d521ea6e85c53b49cc0d8dc78e
+sha256 windows-amd64 9cab68b5b8ad22e2cc3b719343e2264dc975eeac97829cec8aaeb11c319cce82
+sha256 windows-arm64 eb2814db8130e46861428f65fa95167e95363180b4065feac6edc39d3aff5f4e

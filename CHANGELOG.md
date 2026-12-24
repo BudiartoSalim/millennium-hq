@@ -3,7 +3,7 @@
 User-facing changes to millennium and its engine, `millennium-code-qc`.
 Releases of the engine are tagged `code-qc/vX.Y.Z` (see docs/releasing.md).
 
-## Unreleased
+## 0.7.0
 
 Hooks run only trusted code: no program, and no code loaded, from a place
 agents write. The spec is `docs/specs/hook-runs-only-trusted-code.md`; its
