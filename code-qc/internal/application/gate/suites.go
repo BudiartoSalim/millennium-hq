@@ -25,12 +25,11 @@ func (s suite) label() string {
 	return s.dir
 }
 
+// run runs a suite that is not Go's, which needs the Go preflight's run
+// (see Tests.runSuite).
 func (s suite) run(ctx context.Context, runner port.TestRunner) (port.TestResult, error) {
-	switch s.kind {
-	case "recipe":
+	if s.kind == "recipe" {
 		return runner.Command(ctx, s.dir, *s.recipe)
-	case "go":
-		return runner.GoTest(ctx, s.dir)
 	}
 	return runner.PythonTest(ctx, s.dir)
 }

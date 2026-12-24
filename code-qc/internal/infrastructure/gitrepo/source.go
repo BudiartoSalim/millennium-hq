@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -14,6 +13,7 @@ import (
 	"strings"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/strictfile"
 )
 
 // maxSourceBytes bounds every file read for analysis. A larger file blocks
@@ -95,29 +95,20 @@ func (r *Repository) keepPaths(paths []string, keep func(string, entryState) boo
 }
 
 // ReadWorking reads a regular file from the working tree. Symlinks are
-// refused, so analysis cannot be pointed at a file outside the repository.
+// refused, so analysis cannot be pointed at a file outside the repository,
+// and so is a named pipe, at once, even one put in the file's place while it
+// is read (see strictfile.ReadRegular).
 func (r *Repository) ReadWorking(p string) ([]byte, error) {
 	if _, err := checkedPath(p); err != nil {
 		return nil, err
 	}
-	info, err := os.Lstat(r.abs(p))
-	if err != nil {
-		return nil, fmt.Errorf("inspect %s: %w", p, err)
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file; only regular files are analysed", p)
-	}
-	file, err := os.Open(r.abs(p))
-	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", p, err)
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxSourceBytes+1))
-	if err != nil {
+	data, err := strictfile.ReadRegular(r.abs(p), maxSourceBytes)
+	var refused *strictfile.RefusedError
+	switch {
+	case errors.As(err, &refused):
+		return nil, fmt.Errorf("%s %s; only regular files of at most %d bytes are analysed, so exclude it in the config if it is generated or vendored", p, refused.Problem, maxSourceBytes)
+	case err != nil:
 		return nil, fmt.Errorf("read %s: %w", p, err)
-	}
-	if len(data) > maxSourceBytes {
-		return nil, fmt.Errorf("%s is larger than %d bytes; exclude it in the config if it is generated or vendored", p, maxSourceBytes)
 	}
 	return data, nil
 }

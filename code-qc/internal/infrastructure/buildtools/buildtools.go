@@ -1,6 +1,10 @@
 // Package buildtools runs each language's own formatter, compiler and type
 // checker, and turns their output into issues on repository-relative files.
-// A tool that fails without output it can read is an error, never a pass.
+// go, gofmt and node are trusted tools, never one from the repository (see
+// toolpath), and tsc is the engine's own copy of the project's TypeScript,
+// a listed release (see tsrelease); mypy and npm run the project's own code
+// and are the user's. A tool that fails without output it can read is an
+// error, never a pass.
 package buildtools
 
 import (
@@ -19,6 +23,9 @@ import (
 
 	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/goenv"
+	"millennium-code-qc/internal/infrastructure/starter"
+	"millennium-code-qc/internal/infrastructure/toolpath"
+	"millennium-code-qc/internal/infrastructure/tsrelease"
 )
 
 var (
@@ -33,28 +40,79 @@ var (
 
 // Tools runs the build tools of the repository at root.
 type Tools struct {
-	root string
-	node string
+	root      string
+	trusted   *toolpath.Tools
+	compilers *tsrelease.Compilers
+	// toolchains gives the Go toolchain go vet runs from in each module.
+	toolchains goenv.Pinner
 }
 
-// New returns the tools for the repository at root; node is the node
-// executable, "" when it was not found.
-func New(root, node string) *Tools { return &Tools{root: root, node: node} }
+// New returns the tools for the repository at root; trusted finds the
+// trusted ones, compilers the TypeScript compilers, and toolchains the Go
+// toolchain go vet runs from in each module (see goenv.Toolchains).
+func New(root string, trusted *toolpath.Tools, compilers *tsrelease.Compilers, toolchains goenv.Pinner) *Tools {
+	return &Tools{root: root, trusted: trusted, compilers: compilers, toolchains: toolchains}
+}
 
 type output struct {
 	stdout, stderr string
 	exitCode       int
 }
 
-// run runs a tool from dir with the engine's environment, unchanged (a nil
-// cmd.Env is the process's own): the engine never sets, overrides or
-// appends a variable, so what the user set, a Go variable included,
-// reaches the tool as set. Options the engine needs go on the command line.
-func (t *Tools) run(ctx context.Context, dir string, name string, args ...string) (output, error) {
-	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, name, args...)
+// runTrusted runs the trusted tool name from dir, with the PATH of one (see
+// toolpath.Tools.Program) and every other variable, the Go ones included,
+// as the user set it. Options the engine needs go on the command line.
+func (t *Tools) runTrusted(ctx context.Context, dir, name string, args ...string) (output, error) {
+	cmd, err := t.trusted.Program(ctx, t.abs(dir), name, args...)
+	if err != nil {
+		return output{}, err
+	}
+	return t.run(cmd)
+}
+
+// runPinned runs toolchain's go with args in dir, as a trusted tool, with
+// GOTOOLCHAIN=local and its GOROOT (see goenv.TrustedCommand).
+func (t *Tools) runPinned(ctx context.Context, dir string, toolchain domain.GoToolchain, args ...string) (output, error) {
+	cmd, err := goenv.TrustedCommand(ctx, t.trusted, t.abs(dir), toolchain, args...)
+	if err != nil {
+		return output{}, err
+	}
+	return t.run(cmd)
+}
+
+// runProject runs a project tool from dir, found on the user's PATH, with
+// the engine's environment, unchanged (a nil cmd.Env is the process's own):
+// the engine never sets, overrides or appends a variable. skip is the
+// tool's rule for the folders below dir (see loadingItsFolder).
+func (t *Tools) runProject(ctx context.Context, dir string, skip starter.TreeSkip, name string, args ...string) (output, error) {
+	cmd := starter.Command(ctx, name, args...)
 	cmd.Dir = t.abs(dir)
+	return t.run(loadingItsFolder(cmd, skip))
+}
+
+// loadingItsFolder is cmd, a tool that loads the folder it runs in whole,
+// with the folders below it (tsc -p ., mypy following imports, npm reading
+// the packages), with that tree among its Inputs, and skip, the tool's
+// own rule for the folders below it: a timeout's message names a special
+// file found there, such as a named pipe left as a source file in a
+// folder the tool loads, `_internal` included for tsc and mypy (SR-22g,
+// CR-3). The tree is looked at only on a timeout. The go command gets its
+// module's tree, and its rule, from goenv.
+func loadingItsFolder(cmd *starter.Cmd, skip starter.TreeSkip) *starter.Cmd {
+	cmd.Inputs.Trees = []string{cmd.Dir}
+	cmd.Inputs.Skip = skip
+	return cmd
+}
+
+// run runs cmd, a program of the repository's: the exit status of a
+// program that exited by itself is part of the output, not an error. One
+// that reached its deadline, was stopped or was ended by a signal gave no
+// answer, and its error is the starter's (see starter.Cmd.Wait), whatever
+// its status: mypy's status 1, findings, is never read from a killed one.
+func (t *Tools) run(cmd *starter.Cmd) (output, error) {
+	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.Inputs.Root = t.root
 	err := cmd.Run()
 	out := output{stdout: stdout.String(), stderr: stderr.String()}
 	var exitErr *exec.ExitError
@@ -71,7 +129,7 @@ func (t *Tools) Gofmt(ctx context.Context, files []string) ([]string, error) {
 	for _, f := range files {
 		args = append(args, t.abs(f))
 	}
-	out, err := t.run(ctx, "", "gofmt", args...)
+	out, err := t.runTrusted(ctx, "", "gofmt", args...)
 	if err != nil || out.exitCode != 0 {
 		return nil, toolFailure("gofmt", out, err)
 	}
@@ -97,12 +155,20 @@ var goVetArgs = []string{"vet", "-mod=readonly", "-json=false", "-n=false", "-fi
 // command defines, so it runs again without -fix=false.
 const fixUndefined = "flag provided but not defined: -fix\n"
 
-// GoVet runs go vet on the module in dir. Compile errors come back the same
-// way and are issues too.
-func (t *Tools) GoVet(ctx context.Context, dir string) ([]domain.LintIssue, error) {
-	out, err := t.run(ctx, dir, "go", goVetArgs...)
+// GoVet runs go vet on the module in dir, with the go command of the
+// toolchain pinned there for run (see goenv.Toolchains), as a trusted
+// tool. Compile errors come back the same way and are issues too.
+func (t *Tools) GoVet(ctx context.Context, dir string, run domain.GoRun) ([]domain.LintIssue, error) {
+	if t.toolchains == nil {
+		return nil, errors.New("go vet could not run: no Go toolchain was pinned for it (an engine bug)")
+	}
+	toolchain, err := t.toolchains.Pin(ctx, t.abs(dir), run)
+	if err != nil {
+		return nil, err
+	}
+	out, err := t.runPinned(ctx, dir, toolchain, goVetArgs...)
 	if err == nil && out.exitCode != 0 && strings.HasPrefix(out.stderr, fixUndefined) {
-		out, err = t.run(ctx, dir, "go", slices.DeleteFunc(slices.Clone(goVetArgs), func(arg string) bool { return arg == "-fix=false" })...)
+		out, err = t.runPinned(ctx, dir, toolchain, slices.DeleteFunc(slices.Clone(goVetArgs), func(arg string) bool { return arg == "-fix=false" })...)
 	}
 	if err != nil {
 		return nil, toolFailure("go vet", out, err)
@@ -116,18 +182,46 @@ func (t *Tools) GoVet(ctx context.Context, dir string) ([]domain.LintIssue, erro
 	return issues, nil
 }
 
-// TypeCheck runs the project's own tsc.
+// TypeCheck runs tsc --noEmit on the project in dir. tsc writes no file at
+// a place tsconfig.json names, reads no build-info file of the repository
+// and nothing an earlier run left: its build-info file is the engine's, new
+// for this run in the private place of the copy and removed after it (see
+// tsrelease.Compiler.BuildInfoFile), and --generateTrace is off. An error
+// in a declaration of the standard library is reported under the project's
+// node_modules/typescript.
 func (t *Tools) TypeCheck(ctx context.Context, dir string) ([]domain.LintIssue, error) {
-	tsc, err := t.tsc(dir)
+	compiler, err := t.tsc(dir)
 	if err != nil {
 		return nil, err
 	}
-	out, err := t.run(ctx, dir, t.node, tsc, "--noEmit", "--pretty", "false", "-p", ".")
+	buildInfo, remove, err := compiler.BuildInfoFile()
+	if err != nil {
+		return nil, fmt.Errorf("tsc could not run: %w", err)
+	}
+	issues, err := t.typeCheck(ctx, compiler, dir, buildInfo)
+	if err = errors.Join(err, remove()); err != nil {
+		return nil, err
+	}
+	return issues, nil
+}
+
+// typeCheck runs tsc --noEmit on the project in dir with the build-info
+// file buildInfo, and reads its issues.
+func (t *Tools) typeCheck(ctx context.Context, compiler *tsrelease.Compiler, dir, buildInfo string) ([]domain.LintIssue, error) {
+	args := []string{"--noEmit", "--pretty", "false", "-p", ".", "--incremental", "--tsBuildInfoFile", buildInfo}
+	if compiler.KnowsTrace() {
+		args = append(args, "--generateTrace", "null")
+	}
+	out, err := t.runTsc(ctx, compiler, dir, args...)
 	if err != nil {
 		return nil, toolFailure("tsc", out, err)
 	}
 	issues := t.parse(dir, out.stdout, tscIssue, func(m []string) domain.LintIssue {
-		return domain.LintIssue{File: m[1], Line: atoi(m[2]), Code: m[3], Message: m[4]}
+		file := m[1]
+		if original, ok := compiler.Original(t.abs(dir), file); ok {
+			file = original
+		}
+		return domain.LintIssue{File: file, Line: atoi(m[2]), Code: m[3], Message: m[4]}
 	})
 	if out.exitCode != 0 && len(issues) == 0 {
 		return nil, toolFailure("tsc", out, nil)
@@ -137,15 +231,24 @@ func (t *Tools) TypeCheck(ctx context.Context, dir string) ([]domain.LintIssue, 
 
 // TSConfig prints the effective configuration with tsc --showConfig.
 func (t *Tools) TSConfig(ctx context.Context, dir string) ([]byte, error) {
-	tsc, err := t.tsc(dir)
+	compiler, err := t.tsc(dir)
 	if err != nil {
 		return nil, err
 	}
-	out, err := t.run(ctx, dir, t.node, tsc, "--showConfig", "-p", ".")
+	out, err := t.runTsc(ctx, compiler, dir, "--showConfig", "-p", ".")
 	if err != nil || out.exitCode != 0 {
 		return nil, toolFailure("tsc --showConfig", out, err)
 	}
 	return []byte(out.stdout), nil
+}
+
+// runTsc runs the compiler's tsc with args in dir.
+func (t *Tools) runTsc(ctx context.Context, compiler *tsrelease.Compiler, dir string, args ...string) (output, error) {
+	cmd, err := compiler.Command(ctx, t.abs(dir), args...)
+	if err != nil {
+		return output{}, err
+	}
+	return t.run(loadingItsFolder(cmd, starter.SkipTypeScript))
 }
 
 // Mypy type-checks files from dir.
@@ -154,7 +257,7 @@ func (t *Tools) Mypy(ctx context.Context, dir string, files []string) ([]domain.
 	for _, f := range files {
 		args = append(args, filepath.FromSlash(domain.Relative(f, dir)))
 	}
-	out, err := t.run(ctx, dir, "mypy", args...)
+	out, err := t.runProject(ctx, dir, starter.SkipMypy, "mypy", args...)
 	if err != nil || out.exitCode > 1 {
 		return nil, toolFailure("mypy", out, err)
 	}
@@ -167,22 +270,18 @@ func (t *Tools) Mypy(ctx context.Context, dir string, files []string) ([]domain.
 	return issues, nil
 }
 
-// tsc finds the project's TypeScript compiler: in the project's own
+// tsc is the project's TypeScript compiler: the one in the project's own
 // node_modules or, for a workspace that hoists it, in a parent's, never
-// outside the repository.
-func (t *Tools) tsc(dir string) (string, error) {
-	if t.node == "" {
-		return "", errors.New("node was not found on PATH, so TypeScript cannot be type-checked")
+// outside the repository, when it is a listed release (see tsrelease).
+func (t *Tools) tsc(dir string) (*tsrelease.Compiler, error) {
+	if _, err := t.trusted.Find("node"); err != nil {
+		return nil, fmt.Errorf("TypeScript cannot be type-checked: %w", err)
 	}
-	for current := dir; ; current = parent(current) {
-		candidate := filepath.Join(t.abs(current), "node_modules", "typescript", "bin", "tsc")
-		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
-			return candidate, nil
-		}
-		if current == "" {
-			return "", fmt.Errorf("no node_modules/typescript for %s; install the project's dependencies (npm ci)", displayDir(dir))
-		}
+	compiler, err := t.compilers.Find(t.abs(dir))
+	if err != nil {
+		return nil, fmt.Errorf("TypeScript cannot be type-checked in %s: %w", displayDir(dir), err)
 	}
+	return compiler, nil
 }
 
 func (t *Tools) parse(dir, text string, pattern *regexp.Regexp, build func([]string) domain.LintIssue) []domain.LintIssue {
@@ -215,16 +314,6 @@ func (t *Tools) rel(abs string) string {
 }
 
 func (t *Tools) abs(p string) string { return filepath.Join(t.root, filepath.FromSlash(p)) }
-
-func parent(dir string) string {
-	if dir == "" || dir == "." {
-		return ""
-	}
-	if p := path.Dir(dir); p != "." {
-		return p
-	}
-	return ""
-}
 
 func displayDir(dir string) string {
 	if dir == "" {
@@ -264,10 +353,12 @@ func atoi(s string) int {
 var goEnvNames = []string{"GOSUMDB", "GONOSUMDB", "GONOSUMCHECK", "GOINSECURE", "GOFLAGS"}
 
 // GoEnv returns the settings that decide how the go command fetches and
-// verifies modules, for the module in dir, read with goenv.Read: a name
-// missing from go env's output is an error, not an empty setting.
+// verifies modules, for the module in dir, read with goenv.Read: by the
+// trusted go with GOTOOLCHAIN=local, so it starts and downloads no
+// toolchain go.mod asks for, and a name missing from go env's output is an
+// error, not an empty setting.
 func (t *Tools) GoEnv(ctx context.Context, dir string) (map[string]string, error) {
-	return goenv.Read(ctx, t.abs(dir), goEnvNames...)
+	return goenv.Read(ctx, t.trusted, t.abs(dir), goEnvNames...)
 }
 
 // NpmAuditSignatures verifies the registry signatures and provenance of the
@@ -278,7 +369,7 @@ func (t *Tools) NpmAuditSignatures(ctx context.Context, dir string) error {
 	if info, err := os.Stat(filepath.Join(t.abs(dir), "node_modules")); err != nil || !info.IsDir() {
 		return nil
 	}
-	out, err := t.run(ctx, dir, "npm", "audit", "signatures")
+	out, err := t.runProject(ctx, dir, starter.SkipUnloaded, "npm", "audit", "signatures")
 	if err != nil || out.exitCode != 0 {
 		return toolFailure("npm audit signatures", out, err)
 	}

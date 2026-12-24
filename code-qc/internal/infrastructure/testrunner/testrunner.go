@@ -1,7 +1,10 @@
 // Package testrunner runs test suites and reads their line coverage: go test
 // with a coverage profile, an embedded Python helper around unittest, and a
 // component's own command writing an lcov report. Commands run without a
-// shell and with a time limit.
+// shell and with a time limit. They run the project's own code, so they are
+// found on and given the user's PATH, an active virtualenv's included; only
+// the go that runs go test is not found there: it is the go command of the
+// toolchain pinned in the module (see goenv.Toolchains).
 package testrunner
 
 import (
@@ -24,6 +27,8 @@ import (
 	"millennium-code-qc/internal/application/port"
 	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/goanalyzer"
+	"millennium-code-qc/internal/infrastructure/goenv"
+	"millennium-code-qc/internal/infrastructure/starter"
 	"millennium-code-qc/internal/infrastructure/strictfile"
 )
 
@@ -34,23 +39,32 @@ var pythonRunner string
 // the run.
 const suiteTimeout = 15 * time.Minute
 
-// maxReportBytes bounds a coverage profile or Python test report.
+// maxReportBytes bounds a coverage profile, an lcov report or a Python
+// test report.
 const maxReportBytes = 256 << 20
+
+// maxGoModBytes bounds the read of a go.mod; real ones are a few
+// kilobytes.
+const maxGoModBytes = 1 << 20
 
 // Runner runs the suites of the repository at root.
 type Runner struct {
 	root   string
 	python []string
+	// toolchains gives the Go toolchain go test runs from in each module.
+	toolchains goenv.Pinner
 	// reportBases are where a run's report directory may go, most private
 	// first (see WithReportBases).
 	reportBases []string
 }
 
-// New returns a runner; python is the interpreter command, nil when none was
-// found. Its runs write their reports under the temporary directory until
-// WithReportBases names better places.
-func New(root string, python []string) *Runner {
-	return &Runner{root: root, python: python, reportBases: []string{os.TempDir()}}
+// New returns a runner; python is the command of the project's interpreter
+// (see toolpath.ProjectPython), nil when none was found, and toolchains
+// gives the Go toolchain go test runs from in each module (see
+// goenv.Toolchains). Its runs write their reports under the temporary
+// directory until WithReportBases names better places.
+func New(root string, python []string, toolchains goenv.Pinner) *Runner {
+	return &Runner{root: root, python: python, toolchains: toolchains, reportBases: []string{os.TempDir()}}
 }
 
 // WithReportBases sets where the runs write their coverage profiles and
@@ -70,23 +84,34 @@ func (r *Runner) WithReportBases(bases ...string) *Runner {
 // the last three exiting 0 with no test run.
 var goTestOutputFlags = []string{"-json=false", "-n=false", "-c=false", "-list="}
 
-// GoTest runs `go test -cover` for every package of the module in dir.
+// GoTest runs `go test -cover` for every package of the module in dir,
+// with the go command of the toolchain pinned there for run, by absolute
+// path,
+// with GOTOOLCHAIN=local and its GOROOT added to the engine's environment
+// (see goenv.UserCommand): a go1.X on the user's PATH is never run.
 // -coverpkg=./... counts a line as covered when any test of the module runs
 // it, not only the tests of its own package. A flag on the command line
 // takes precedence over GOFLAGS, so -mod=readonly keeps it from changing
 // go.mod and goTestOutputFlags hold whatever GOFLAGS says, while the
 // user's other GOFLAGS (build tags, for one) still apply.
-func (r *Runner) GoTest(ctx context.Context, dir string) (port.TestResult, error) {
+func (r *Runner) GoTest(ctx context.Context, dir string, run domain.GoRun) (port.TestResult, error) {
 	return r.inReportDir(func(reports string) (port.TestResult, error) {
-		return r.goTest(ctx, dir, filepath.Join(reports, "cover.out"))
+		return r.goTest(ctx, dir, run, filepath.Join(reports, "cover.out"))
 	})
 }
 
 // goTest runs go test with its coverage profile written to profile.
-func (r *Runner) goTest(ctx context.Context, dir, profile string) (port.TestResult, error) {
+func (r *Runner) goTest(ctx context.Context, dir string, run domain.GoRun, profile string) (port.TestResult, error) {
+	if r.toolchains == nil {
+		return port.TestResult{}, errors.New("go test could not run: no Go toolchain was pinned for it (an engine bug)")
+	}
+	toolchain, err := r.toolchains.Pin(ctx, r.abs(dir), run)
+	if err != nil {
+		return port.TestResult{}, err
+	}
 	args := append([]string{"test", "-mod=readonly"}, goTestOutputFlags...)
 	args = append(args, "-count=1", "-covermode=set", "-coverpkg=./...", "-coverprofile="+profile, "./...")
-	out, code, err := r.exec(ctx, dir, "go", args...)
+	out, code, err := r.execCommand("go test", goenv.UserCommand(ctx, r.abs(dir), toolchain, args...))
 	if err != nil {
 		return port.TestResult{}, err
 	}
@@ -145,7 +170,7 @@ func (r *Runner) Command(ctx context.Context, dir string, recipe domain.TestReci
 		return port.TestResult{}, err
 	}
 	result := port.TestResult{Failed: code != 0, Summary: tail(out)}
-	data, err := os.ReadFile(lcov)
+	data, err := readReport(lcov)
 	if err != nil {
 		if result.Failed {
 			return result, nil
@@ -162,17 +187,24 @@ func (r *Runner) Command(ctx context.Context, dir string, recipe domain.TestReci
 // included, reaches the command as set. Options the engine needs go on the
 // command line.
 func (r *Runner) exec(ctx context.Context, dir string, name string, args ...string) (string, int, error) {
-	ctx, cancel := context.WithTimeout(ctx, suiteTimeout)
-	defer cancel()
-	var output bytes.Buffer
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := starter.Command(ctx, name, args...)
 	cmd.Dir = r.abs(dir)
+	return r.execCommand(name, cmd)
+}
+
+// execCommand runs cmd, through the starter, with the suite's time limit,
+// and returns its output and exit status; name names it in errors. Only a
+// suite that exited by itself has a status: one that reached its deadline,
+// was stopped or was ended by a signal is an error (see
+// starter.Cmd.Wait).
+func (r *Runner) execCommand(name string, cmd *starter.Cmd) (string, int, error) {
+	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
+	cmd.Limit = suiteTimeout
+	cmd.Inputs.Root = r.root
 	err := cmd.Run()
 	var exitErr *exec.ExitError
 	switch {
-	case ctx.Err() != nil:
-		return "", 0, fmt.Errorf("%s did not finish within %s", name, suiteTimeout)
 	case errors.As(err, &exitErr):
 		return output.String(), exitErr.ExitCode(), nil
 	case err != nil:
@@ -181,8 +213,11 @@ func (r *Runner) exec(ctx context.Context, dir string, name string, args ...stri
 	return output.String(), 0, nil
 }
 
+// modulePath is the module path the go.mod in dir declares, read through
+// strictfile's one opener: never through a link nor waiting on a pipe
+// (SR-20a, U-23).
 func (r *Runner) modulePath(dir string) (string, error) {
-	data, err := os.ReadFile(filepath.Join(r.abs(dir), "go.mod"))
+	data, err := strictfile.ReadRegular(filepath.Join(r.abs(dir), "go.mod"), maxGoModBytes)
 	if err != nil {
 		return "", fmt.Errorf("read go.mod: %w", err)
 	}

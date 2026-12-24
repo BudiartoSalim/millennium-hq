@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -34,9 +35,11 @@ import (
 	"millennium-code-qc/internal/infrastructure/registry"
 	"millennium-code-qc/internal/infrastructure/shellanalyzer"
 	"millennium-code-qc/internal/infrastructure/shelltools"
+	"millennium-code-qc/internal/infrastructure/starter"
 	"millennium-code-qc/internal/infrastructure/statestore"
 	"millennium-code-qc/internal/infrastructure/testrunner"
 	"millennium-code-qc/internal/infrastructure/toolpath"
+	"millennium-code-qc/internal/infrastructure/tsrelease"
 	"millennium-code-qc/internal/interface/cli"
 )
 
@@ -44,17 +47,69 @@ import (
 var version = "dev"
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := cli.New(version, os.Stdin, os.Stdout, os.Stderr, buildDeps).Run(ctx, os.Args[1:])
+	// A closed terminal (SIGHUP) ends the engine as SIGTERM does: the hook
+	// still answers, and no program outlives it.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	code := newApp(os.Stdin, os.Stdout, os.Stderr, os.Exit).Run(ctx, os.Args[1:])
 	stop()
+	// No program outlives the engine, after SIGINT, SIGTERM or SIGHUP too
+	// (SR-22c).
+	_ = starter.KillAll() // what it killed is no longer anyone's answer
 	os.Exit(code)
 }
 
+// newApp builds the application: the commands over the dependencies of the
+// repository each runs in, the hooks over those of each repository their
+// session checks, the Stop counter, and the hooks' watchdog, which kills
+// every program the starter started and ends the engine with exit
+// (SR-22a).
+func newApp(stdin io.Reader, stdout, stderr io.Writer, exit func(code int)) *cli.App {
+	private := statestore.PrivateLocations()
+	attempts := usecase.NewStopAttempts(statestore.New(private.State, private.Place))
+	return cli.New(version, stdin, stdout, stderr, buildDeps).WithSessions(buildSession).WithStopAttempts(attempts).
+		WithWatchdog(starter.KillAll, exit).WithEngineCommand(engineCommand())
+}
+
+// buildDeps builds the dependencies of the repository dir lies in, the
+// current directory when dir is "": what a command acts on (SR-24e).
 func buildDeps(ctx context.Context, dir string) (cli.Deps, error) {
-	repo, err := openRepository(ctx, dir)
+	repo, err := openRepository(ctx, dir, gitrepo.Open)
 	if err != nil {
 		return cli.Deps{}, err
 	}
+	return repositoryDeps(ctx, repo)
+}
+
+// buildSession finds the repositories a hook in cwd checks, each built
+// when the hook first asks it (SR-24).
+func buildSession(_ context.Context, cwd string) (cli.Session, error) {
+	found, err := gitrepo.FindSession(cwd)
+	if err != nil {
+		return cli.Session{}, err
+	}
+	session := cli.Session{Problem: found.Problem(), Outside: found.Outside(), OwnRoot: found.OwnRoot(), Source: found.ProjectSource()}
+	for i, root := range found.ProjectRoots() {
+		session.Project = append(session.Project, cli.SessionRepository{Root: root, Role: found.ProjectRole(i), Open: func(ctx context.Context) (cli.Deps, error) {
+			return openedDeps(ctx, root, func(ctx context.Context, _ string) (*gitrepo.Repository, error) { return found.OpenProject(ctx, i) })
+		}})
+	}
+	if found.OwnRepository() {
+		session.Own = func(ctx context.Context, dir string) (cli.Deps, error) { return openedDeps(ctx, dir, found.OpenOwn) }
+	}
+	return session, nil
+}
+
+// openedDeps builds the dependencies of the repository open opens for dir.
+func openedDeps(ctx context.Context, dir string, open func(context.Context, string) (*gitrepo.Repository, error)) (cli.Deps, error) {
+	repo, err := openRepository(ctx, dir, open)
+	if err != nil {
+		return cli.Deps{}, err
+	}
+	return repositoryDeps(ctx, repo)
+}
+
+// repositoryDeps builds the dependencies of repo.
+func repositoryDeps(ctx context.Context, repo *gitrepo.Repository) (cli.Deps, error) {
 	builtinPacks, err := packs.Builtin()
 	if err != nil {
 		return cli.Deps{}, fmt.Errorf("load the builtin convention packs (an engine bug): %w", err)
@@ -65,10 +120,10 @@ func buildDeps(ctx context.Context, dir string) (cli.Deps, error) {
 	}
 	files := configFiles(repo.Root(), localPath, builtinPacks)
 	loadConfig := usecase.NewLoadConfig(files.Committed, repo).WithLocal(files.Local)
-	node := toolpath.Find("node")
-	analyzers, closeAnalyzers := newAnalyzers(repo.Root(), node)
+	compilers := tsrelease.New(repo.Root(), repo.Tools())
+	analyzers, closeAnalyzers := newAnalyzers(ctx, repo.Root(), repo.Tools(), compilers)
 	private := statestore.PrivateLocations()
-	g := gates(repo, node, analyzers, approvals.New(files.CommittedApprovals, files.LocalApprovals), private.ReportBases)
+	g := gates(repo, analyzers, compilers, approvals.New(files.CommittedApprovals, files.LocalApprovals), private.ReportBases)
 	runGates := usecase.NewRunGates(loadConfig, repo, g)
 	writer := projectfiles.New(repo.Root())
 	resolver := gitrepo.NewResolver()
@@ -78,7 +133,7 @@ func buildDeps(ctx context.Context, dir string) (cli.Deps, error) {
 		Config:          loadConfig,
 		Explain:         usecase.NewExplainFile(loadConfig),
 		Guard:           usecase.NewGuardToolCall(loadConfig),
-		Stop:            usecase.NewStopCheck(runGates, statestore.New(private.State, private.Place)),
+		Stop:            usecase.NewStopCheck(runGates),
 		Scope:           usecase.NewCheckScope(loadConfig, repo),
 		Apply:           usecase.NewApplyConfig(configfile.Codec{}, files, writer),
 		Discover:        usecase.NewDiscover(repo, repo, files.Committed),
@@ -91,7 +146,6 @@ func buildDeps(ctx context.Context, dir string) (cli.Deps, error) {
 		ResolveLocation: resolver.Location,
 		ReadProposal:    configfile.ReadProposal,
 		Close:           closeAnalyzers,
-		EngineCommand:   engineCommand(),
 	}, nil
 }
 
@@ -112,11 +166,11 @@ func configFiles(root, localPath string, builtin []domain.Pack) usecase.ConfigFi
 }
 
 // newAnalyzers builds one analyzer per language and the function that stops
-// the helper processes. Several gates read the same files; the cache parses
-// each version once.
-func newAnalyzers(root, node string) (map[domain.Language]port.Analyzer, func()) {
-	typeScript := helperanalyzer.TypeScript(root, node)
-	python := helperanalyzer.Python(root, toolpath.Python())
+// the helper processes.
+// Several gates read the same files; the cache parses each version once.
+func newAnalyzers(ctx context.Context, root string, tools *toolpath.Tools, compilers *tsrelease.Compilers) (map[domain.Language]port.Analyzer, func()) {
+	typeScript := helperanalyzer.TypeScript(ctx, root, tools, compilers)
+	python := helperanalyzer.Python(ctx, root, tools)
 	analyzers := map[domain.Language]port.Analyzer{
 		domain.LanguageGo:         analysiscache.Wrap(goanalyzer.New(root)),
 		domain.LanguageTypeScript: analysiscache.Wrap(typeScript),
@@ -132,7 +186,7 @@ func newAnalyzers(root, node string) (map[domain.Language]port.Analyzer, func())
 // openRepository opens the repository containing dir, the current directory
 // when dir is empty, and reports a directory outside any repository as
 // cli.ErrNoRepository and one that does not exist as cli.ErrNoDirectory.
-func openRepository(ctx context.Context, dir string) (*gitrepo.Repository, error) {
+func openRepository(ctx context.Context, dir string, open func(context.Context, string) (*gitrepo.Repository, error)) (*gitrepo.Repository, error) {
 	if dir == "" {
 		wd, err := os.Getwd()
 		if err != nil {
@@ -140,7 +194,7 @@ func openRepository(ctx context.Context, dir string) (*gitrepo.Repository, error
 		}
 		dir = wd
 	}
-	repo, err := gitrepo.Open(ctx, dir)
+	repo, err := open(ctx, dir)
 	switch {
 	case errors.Is(err, gitrepo.ErrNotRepository):
 		return nil, fmt.Errorf("%s: %w", dir, cli.ErrNoRepository)
@@ -150,17 +204,22 @@ func openRepository(ctx context.Context, dir string) (*gitrepo.Repository, error
 	return repo, err
 }
 
-// gates lists every gate in the order reports show them.
-func gates(repo *gitrepo.Repository, node string, analyzers map[domain.Language]port.Analyzer, approved port.ApprovalSource, reportBases []string) []port.Gate {
-	tools := buildtools.New(repo.Root(), node)
-	goPreflight := gate.NewGoPreflight(goenv.New(repo.Root()))
+// gates lists every gate in the order reports show them. The tools they run
+// are the repository's trusted ones, but for the project's own Python. go
+// vet and go test share the Go toolchains, picked once per module.
+func gates(repo *gitrepo.Repository, analyzers map[domain.Language]port.Analyzer, compilers *tsrelease.Compilers, approved port.ApprovalSource, reportBases []string) []port.Gate {
+	trusted := repo.Tools()
+	goEnv := goenv.New(repo.Root(), trusted)
+	toolchains := goenv.NewToolchains(goEnv)
+	tools := buildtools.New(repo.Root(), trusted, compilers, toolchains)
+	goPreflight := gate.NewGoPreflight(goEnv)
 	return []port.Gate{
-		gate.NewToolchain(toolpath.Locator{}),
+		gate.NewToolchain(trusted),
 		gate.NewStructure(analyzers, repo),
-		gate.NewShell(repo, shelltools.New(repo.Root())),
+		gate.NewShell(repo, shelltools.New(repo.Root(), trusted)),
 		gate.NewHygiene(analyzers, repo),
 		gate.NewBuild(tools, repo, goPreflight),
-		gate.NewTests(analyzers, repo, testrunner.New(repo.Root(), toolpath.Python()).WithReportBases(reportBases...), repo, goanalyzer.NewSources(repo.Root()), goPreflight),
+		gate.NewTests(analyzers, repo, testrunner.New(repo.Root(), toolpath.ProjectPython(), toolchains).WithReportBases(reportBases...), repo, goanalyzer.NewSources(repo.Root()), goPreflight),
 		gate.NewDeps(repo, manifests.Reader{}, approved, registry.New(registry.Public()), tools, time.Now),
 	}
 }

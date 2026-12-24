@@ -2,6 +2,7 @@ package helperanalyzer
 
 import (
 	"encoding/json"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,8 @@ import (
 	"testing"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/starter"
+	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
 )
 
 // runtimeProject is a TypeScript project whose tsconfig sets options.
@@ -191,7 +194,30 @@ func TestTypeScriptPlainAnalysisLeavesRuntimeUnknown(t *testing.T) {
 	}
 }
 
-// poisonedTypeScript is a typescript package that wraps the fixture's and
+// instrumentedTypeScript is the TypeScript analyzer of the repository at
+// root with a compiler API that is the module compiler, which wraps the
+// fixture's to observe how the helper uses it. The engine runs only a
+// listed release's own files, behind a guard that would not load it, so the
+// helper runs here without the guard.
+func instrumentedTypeScript(t *testing.T, root, compiler string) *Analyzer {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "typescript.js")
+	if err := os.WriteFile(file, []byte(compiler), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tools := toolpathtest.Trusted()
+	a := &Analyzer{
+		language: "typescript",
+		command: func() (*starter.Cmd, error) {
+			return tools.Program(t.Context(), root, "node", "-e", "const allowModule = () => {};\n"+typeScriptScript, "--", root)
+		},
+		compiler: func(string) (string, error) { return file, nil },
+	}
+	t.Cleanup(a.Close)
+	return a
+}
+
+// poisonedTypeScript is a compiler API that wraps the fixture's and
 // makes node.getChildren throw: the call builds and keeps a node for every
 // token, which on a 4 MiB file took the helper past a 512 MB heap.
 const poisonedTypeScript = `
@@ -209,16 +235,13 @@ module.exports = ts;
 // The runtime walk never asks the compiler for child token nodes (PERF-2):
 // it walks forEachChild and rescans the tokens between children.
 func TestTypeScriptRuntimeWalkMakesNoChildTokenNodes(t *testing.T) {
-	node, fixture := typeScriptFixture(t)
+	_, fixture := typeScriptFixture(t)
 	t.Setenv("MILLENNIUM_TYPESCRIPT", fixture)
 	root := repoWith(t, map[string]string{
-		"web/package.json":                         `{"name":"web"}`,
-		"web/tsconfig.json":                        `{"compilerOptions": {"experimentalDecorators": true}}`,
-		"web/node_modules/typescript/package.json": `{"name":"typescript","main":"index.js"}`,
-		"web/node_modules/typescript/index.js":     poisonedTypeScript,
+		"web/package.json":  `{"name":"web"}`,
+		"web/tsconfig.json": `{"compilerOptions": {"experimentalDecorators": true}}`,
 	})
-	a := TypeScript(root, node)
-	t.Cleanup(a.Close)
+	a := instrumentedTypeScript(t, root, poisonedTypeScript)
 	src := "import { a, type B } from './a';\n@dec\nexport class C {\n  @dec x: B = a;\n}\nexport enum E { A }\n"
 	facts, err := a.AnalyzeRuntime(t.Context(), "web/src/m.ts", []byte(src))
 	if err != nil || !facts.Runtime.Known() {
@@ -226,7 +249,7 @@ func TestTypeScriptRuntimeWalkMakesNoChildTokenNodes(t *testing.T) {
 	}
 }
 
-// rescanningTypeScript is a typescript package that wraps the fixture's and
+// rescanningTypeScript is a compiler API that wraps the fixture's and
 // makes a scanner throw when it scans a token at the same position more
 // than three times: a walk that rescans an empty gap rescans the leftmost
 // token of a left-nested chain once per level, which on a crafted 3.9 MB
@@ -254,15 +277,10 @@ module.exports = Object.assign({}, ts, {
 // The token walk scans no empty gap, so it scans each token a bounded
 // number of times however deep the tree nests (R2-PERF-3).
 func TestTypeScriptRuntimeWalkScansEachTokenABoundedNumberOfTimes(t *testing.T) {
-	node, fixture := typeScriptFixture(t)
+	_, fixture := typeScriptFixture(t)
 	t.Setenv("MILLENNIUM_TYPESCRIPT", fixture)
-	root := repoWith(t, map[string]string{
-		"web/package.json":                         `{"name":"web"}`,
-		"web/node_modules/typescript/package.json": `{"name":"typescript","main":"index.js"}`,
-		"web/node_modules/typescript/index.js":     rescanningTypeScript,
-	})
-	a := TypeScript(root, node)
-	t.Cleanup(a.Close)
+	root := repoWith(t, map[string]string{"web/package.json": `{"name":"web"}`})
+	a := instrumentedTypeScript(t, root, rescanningTypeScript)
 	src := "const a = 'b';\nexport const x = 'leftmost'" + strings.Repeat(" + a", 20) + ";\nexport const y = f(g(h(1).p).q)[0].r;\n"
 	facts, err := a.AnalyzeRuntime(t.Context(), "web/src/m.ts", []byte(src))
 	if err != nil || !facts.Runtime.Known() {

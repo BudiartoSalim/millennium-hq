@@ -14,14 +14,157 @@ as untrusted.
 
 | Event | What happens |
 |---|---|
-| `SessionStart`, `SubagentStart` | In an opted-in repository, tells the session, and every subagent as it starts, how its work is checked, so agents do not discover the gates by tripping over them. The briefing includes the guide of each convention the repository uses (see [Convention guides](#convention-guides)). |
+| `SessionStart`, `SubagentStart` | In an opted-in repository, tells the session, and every subagent as it starts, how its work is checked, so agents do not discover the gates by tripping over them: from the working directory's repository when it is opted in, else from the session's project (see [Which repositories the hooks check](#which-repositories-the-hooks-check)). The briefing includes the guide of each convention the repository uses (see [Convention guides](#convention-guides)). |
 | `PreToolUse` (file edits, reads, searches, shell) | Guards the call (below). A denial reaches the agent with the reason. If the hook itself fails, times out or cannot start, the tool call is blocked (`onFailure: "block"`). |
-| `Stop`, `SubagentStop` | Runs the **fast tier** of `millennium-code-qc gate` in the agent's working directory (an engineer's worktree for a subagent). While anything fails, the agent is sent back with the findings, up to 3 times in a row; after that the turn ends with a warning to you that the work is **not** done. The gates are never passed. |
+| `Stop`, `SubagentStop` | Runs the **fast tier** of `millennium-code-qc gate` in the session's project and, when that is another repository, in the agent's working directory's repository (an engineer's worktree for a subagent, which is checked as well as the project, never instead of it; see [Which repositories the hooks check](#which-repositories-the-hooks-check)). While anything fails, the agent is sent back with the findings, up to 3 times in a row; after that the turn ends with a warning to you that the work is **not** done. The gates are never passed. A Stop whose repository cannot be opened or checked at all (git fails or hits its deadline, the config cannot be read) is sent back the same way, with the reason. |
 
-The counter of blocked stops is kept per session and agent in the plugin's
-data directory, where sandboxed agents cannot write. `MILLENNIUM_STATE_DIR`
+A Stop counts as an attempt once it has run 10 seconds, or when it blocks,
+whichever comes first, and at most once. So a Stop that the harness kills
+at its time budget, or that crashes, after 10 seconds still counts toward
+the 3, and the next Stop after 3 that did not pass escalates; a Stop that
+passes removes the count, and one that passes within 10 seconds writes
+nothing at all. A Stop in a folder with no repository to check never
+touches the counter. A counter that cannot be read or written (a state
+folder you cannot write, a counter file that is not a regular file) blocks
+a Stop that checked an opted-in repository, saying so: such a Stop is not
+counted, so it cannot escalate until you fix the counter; elsewhere it
+passes. A Stop whose budget runs out before it is counted is blocked
+uncounted too, saying that stopping again retries; nothing needs fixing
+then. One whose count was still being written when its budget ran out is
+blocked uncounted as well, but that write in the state folder had run for
+minutes, so the message names the folder, says its file system may be
+hung, and that only you can fix it. A Stop on which the engine itself
+fails (a panic, an engine bug), anywhere from finding the session to
+answering, is blocked and counted like one that could not be checked,
+so it escalates after 3. The
+counter of blocked stops is kept per session and agent in
+the plugin's data directory, where sandboxed agents cannot write. `MILLENNIUM_STATE_DIR`
 sets another folder (see
 [Where the engine keeps its state](configuration.md#where-the-engine-keeps-its-state)).
+
+## What the hooks run
+
+A hook runs no program, and loads no code, from a place agents write. The
+engine finds `git`, `go`, `gofmt`, `node`, the Python of its analyzer
+helper, `bash` and `shellcheck` on `PATH`, but never uses a copy in, or
+reached through, the folder the session started in, the repository's
+working tree, its main checkout or any other worktree, so a planted `git`
+in the repository's `.venv/bin` or `node_modules/.bin` does not run, even
+first on `PATH`. It works these folders out from files before it runs git
+at all, reading each worktree record once a hook (the guard's list of
+worktrees comes from the same reading), several at a time, and writing
+nothing; nothing is kept between runs. It starts each tool by its absolute
+path with a `PATH` of the folders that are left. When `git` is found only there, every hook blocks
+with a message saying where it is; for the other tools the gate blocks
+with `tool-missing`.
+
+A worktree record (`.git/worktrees/<name>/gitdir`) is a file anyone who
+can write the repository can change, so a folder counts as a worktree only
+when it is one, as git itself checks: the main checkout when its `.git` is
+the repository's git directory, and a linked worktree when its `.git` file,
+followed if it is a link, names that record, by an absolute path or one
+relative to the worktree. A record naming `/usr/bin`, or a folder whose
+`.git` is missing, is a directory or names another record, adds nothing;
+so does a record, `commondir` or `.git` file whose path goes through a
+path that leads somewhere else for each process (`/proc/self`,
+`/proc/<pid>`, `/dev/fd`), such as `/proc/self/root/usr/bin`.
+A worktree inside a folder that counts already, such as
+`.claude/worktrees/<name>` in the main checkout, counts without that look,
+unless a link lies on the way. A `.git` that cannot be read (no permission,
+a named pipe, which is never waited on, a device, a file too large or
+holding a NUL byte, or no `gitdir:` line) keeps its folder counted. Every
+file and folder read there is opened without following a link in its
+last name and without waiting on a named pipe: a records directory
+(`.git/worktrees`) that is a link, a named pipe or a file, even one
+swapped in while it is read, blocks every write at once, with a message
+naming it, rather than holding the hook. When a
+tool is refused because of a folder that only a record names, the message
+names the record and the fix: `git worktree remove --force <path>` for a
+worktree you no longer need, or delete the record and run
+`git worktree prune`.
+
+Each record is read on every hook, before git may run, since nothing is
+kept between runs. On a Linux or macOS file system that costs little; on a
+Windows drive under WSL (drvfs), where each file look is a round trip to
+Windows, it costs about 0.75 ms per worktree record, more for a linked
+worktree outside the main checkout, whose `.git` is read too. Remove the
+worktrees you no longer need (`git worktree remove <path>`, and
+`git worktree prune` for ones whose folder is gone) to keep hooks quick. A Go toolchain that `go.mod`, `go.work` or
+`GOTOOLCHAIN` asks for runs only from outside those folders, and is
+downloaded only with its checksum checked against sum.golang.org; the
+guard runs no go at all. TypeScript runs only as a genuine release, from
+the engine's own copy, and mypy, which runs the project's code, only in
+the full tier, which no hook runs. See
+[The programs the engine runs](checks.md#the-programs-the-engine-runs),
+[Go toolchains](checks.md#go-toolchains) and
+[Genuine TypeScript only](checks.md#genuine-typescript-only).
+
+## Deadlines
+
+No program the engine starts may hold a hook without end: a named pipe an
+agent leaves as a `.gitignore`, a `.go` file or `.git/HEAD` makes git,
+`go vet` or `gofmt` wait for a writer that never comes. So every program
+runs until a deadline, 10 minutes, or less when the run has less time
+left, and a test suite 15 minutes. At the deadline the engine kills the
+program, and on Linux and macOS every process it started with it, waits at
+most 2 more seconds for its output, and blocks with `tool-failed`, naming
+the program, its arguments, the deadline and any named pipe, device or
+socket where it reads (see
+[Programs that do not finish](checks.md#programs-that-do-not-finish)). A
+timeout is never an answer: what the program printed before it is not
+read as a pass or a finding, and neither is the status of a program a
+signal ended. No program gets the engine's stdin, stdout or stderr; on
+Linux a program dies with the engine, and on `SIGINT`, `SIGTERM` or
+`SIGHUP` (a closed terminal) the engine answers, stops every program it
+started and exits. A process that leaves its program's process group
+(`setsid`) is not killed with it and may outlive the hook: a known limit.
+
+Each hook also has a budget, below the time Claude Code and pi give it,
+so that its answer always arrives in time: a guard that outlives its 30 s
+lets the call through on Claude Code releases before 2.1.295, and a Stop
+that outlives its 600 s lets the agent stop unchecked.
+
+| Event | Harness timeout | Budget |
+|---|---|---|
+| `PreToolUse` | 30 s | 20 s |
+| `Stop`, `SubagentStop` | 600 s | 540 s |
+| `SessionStart`, `SubagentStart` | 120 s | 100 s |
+
+Every program a hook runs has until 5 s before the budget, at most; then
+the engine stops it as above, and the hook answers with what it found. A
+hook that reaches that point answers as one out of budget, whatever its
+work returned, with a message that starts `the <event> hook ran out of its
+budget of <budget> before it could decide` and goes on with what stopped
+it, such as git's timeout naming a named pipe at `.git/HEAD`:
+
+- the guard denies the tool call, with that message as the reason;
+- a Stop sends the agent back, with the findings of the gates that
+  finished, what stopped the rest and that message, and counts as an
+  attempt like any Stop that did not pass, so after 3 in a row the next
+  one lets the agent stop with the warning to you that the work is not
+  done; a Stop not counted by then (its count was still being written,
+  which the hook does not wait for, or could not be) is sent back saying
+  so, as a block Claude Code holds the agent to;
+- a `SessionStart` or `SubagentStart` fails with the message, as it does
+  on any engine failure: the session starts without its briefing, and
+  the message is shown.
+
+At the budget itself a watchdog, which does not depend on the engine's
+work, answers if the hook has not, even when the engine is stuck in its
+own work rather than in a program: it kills every program the engine
+started, with their process groups, gives the same answer, naming what was
+still running, or saying that nothing was (run the check again if the
+machine was busy, and otherwise report it as an engine bug), and ends the
+engine. The hook answers once: either its own answer or the watchdog's,
+never both. The budget starts once the engine has read the event: a harness that
+never closes the engine's stdin would hold the hook until it gives up,
+which neither Claude Code nor pi does.
+
+On Windows the engine kills only the program itself: a process the program
+started (Git for Windows' `git.exe` and `bash.exe`, `py.exe` and `go`
+start others) may outlive it, and the engine stops waiting for its output
+2 seconds after the kill. Under WSL a Windows program killed from Linux
+may likewise leave its Windows process running. Both are known limits.
 
 ## A working directory that is gone
 
@@ -188,14 +331,99 @@ the link it leads through, or remove a linked worktree you no longer need
 A worktree whose root reaches nothing is not looked at, and one whose
 root cannot be resolved otherwise blocks every write (see below).
 
-The guard acts only for a session whose own checkout is opted in (it has a
-config, in the repository or a local one). A session in a checkout that is
-not is not guarded at all, even when that checkout lies inside or beside
-an opted-in one: a worktree checked out at a commit from before the
-repository opted in, a submodule, or a nested repository. From such a
-session a file tool can write the opted-in checkout's
-`.millennium/config.json`, so the protection above holds for sessions in
-an opted-in checkout only. Start agents in an opted-in checkout.
+The guard and the Stop gate act for the session's project, wherever the
+agent works, as well as for the working directory's repository (see
+[Which repositories the hooks check](#which-repositories-the-hooks-check)).
+Without `CLAUDE_PROJECT_DIR` (pi does not set it) the hook's working
+directory stands for the session's folder: pi runs every hook in the
+folder its session started in, which does not follow `cd`.
+
+## Which repositories the hooks check
+
+The session's project is the repository that `CLAUDE_PROJECT_DIR`, the
+folder Claude Code started the session in, lies in: the nearest repository
+at or above that folder, found from its files before git runs, together
+with every repository around it that is opted in (its working tree holds
+`.millennium/config.json`). Without `CLAUDE_PROJECT_DIR`, as under pi,
+the hook's working directory is that folder; pi gives every hook its
+session's folder. Every Stop and SubagentStop of the session runs
+the fast tier of each of them, and every tool call is guarded by each
+one's rules, wherever the agent works: inside the project, in a repository
+an agent made inside it (`git init nested`), in a submodule, in a
+worktree, or in a folder outside every repository. A repository made in
+the session's folder (`cd mono/svc && claude`, then `git init`) does not
+hide the opted-in one around it. When the working directory lies in
+another repository that is opted in, that repository is checked as well:
+its gates run, each report named by its repository, and its rules are
+protected. A Stop passes only when every run passes, a tool call any guard
+denies is denied, and one Stop counts once toward the 3, whichever run
+blocked it. Repositories are told apart by file identity, never by how
+their paths are spelled, so another letter case or a link changes nothing.
+
+No repository ever takes the project's place. A subagent working in a
+linked worktree of the project (`.claude/worktrees/<name>`) has its
+SubagentStop check the project and its worktree, as any Stop does: the
+project's failing work blocks it, and so does its own. Nothing in the
+worktree, the project's `.git/worktrees/` records included, changes what
+is checked, so a folder that only claims to be a worktree of the project
+(a `.git` file and a `commondir` naming the project's git directory, or a
+`.git` linked to a real worktree's) is one more repository, never a way
+around the project. Each such Stop runs the project's gates as well as
+the worktree's.
+
+When the project's gates block while the agent works outside the
+project's checkout, the reason heads the project's findings
+``in the session's project "<P>" (`CLAUDE_PROJECT_DIR`), which every Stop
+of this session checks`` (without `CLAUDE_PROJECT_DIR`, ``(the hook's
+`cwd`, as under pi, which sets no `CLAUDE_PROJECT_DIR`)`` says where the
+project's folder came from instead), tells the agent that one whose task
+did not change those files must not change them and should report them
+instead, and gives your way out: commit or stash the project's own
+changes, or start the session in the task's folder. The agent is sent
+back up to 3 times, then the turn ends with the warning, as for any
+failing Stop: so failing work in the project, your own uncommitted edits
+included, blocks agents working anywhere else in that session. A
+repository around the project is named the same way, as ``"<R>", an
+opted-in repository around the session's project``, wherever the agent
+works, and so is the first one checked when the nearest repository at
+the session's folder is left out (its `.git` cannot be read and it holds
+no config). A tool call the project's guard denies from there names the
+project, and a guard that cannot decide because of the project's own
+files (its config, its worktree records) names them and says that only
+you can fix it.
+
+`CLAUDE_PROJECT_DIR` is checked before anything else: a value that is not
+an absolute path, has a `..` part or names no folder blocks every hook,
+naming the variable; start the session again from the project's folder
+without setting the variable yourself, or leave it empty (an empty value
+counts as unset). A folder from the session's folder (`CLAUDE_PROJECT_DIR`,
+or the hook's working directory without it) up to the root that holds
+`.millennium/config.json` but no `.git` blocks every hook too: the
+project's `.git` is missing or moved, and only you can put it back. The
+walk goes on past every `.git` it meets, so a repository an agent makes
+below the moved one hides nothing. A Stop blocked so counts like any
+other, so it escalates after 3.
+
+A known limit, without a sandbox (pi, and Claude Code with its sandbox
+off or, as on native Windows, not available): the hooks find the project
+from the session's folder as it is when each hook runs, and do not yet
+remember which folder that was when the session started. An agent that
+can rename the session's folder, or put a link to an empty folder in its
+place, can leave the project unchecked: its Stops pass and its guard
+applies none of the project's rules. Claude Code's sandbox prevents
+this, since agents cannot write the folder that holds the session's
+folder. The pi extension will pin the session's folder when the session
+starts, in the next change. Until then, run pi in a container or VM
+where the folder holding the project is read-only (see
+[millennium in pi](pi.md#what-pi-cannot-enforce)), keep Claude Code's
+sandbox on, and run the final
+`millennium-code-qc gate --tier full --require-config` yourself, in the
+project, before you take the work.
+
+Commands you run (`gate`, `audit`, `scope`, `config explain`, `config
+apply`, `discover`) act on the repository of their own folder only, and
+never walk to the folders above it; `CLAUDE_PROJECT_DIR` only adds to the
+folders whose tools the engine does not trust.
 
 The role rules (acceptance tests, black box) apply in every worktree of
 the repository: each path is placed in the worktree it lies in, the
@@ -233,7 +461,11 @@ Windows a path rooted without a drive (`/mnt/d/...`, which WSL's git
 writes into the same records as Windows' git). A repository whose common
 git directory is not named `.git` (a bare `repo.git`, or one placed with
 `--separate-git-dir`) is listed by `git worktree list` instead, since git
-names its main checkout otherwise. That list must be read unambiguously:
+names its main checkout otherwise. Its records are read first, as above,
+so a `gitdir` that is a link, a named pipe, a directory or anything but a
+regular file blocks there too, before git could wait on it; each read
+refuses a named pipe at once, even one put in the file's place after it
+was looked at. That list must be read unambiguously:
 one with a worktree whose path holds a newline blocks the call with the
 reason, every write included, until you remove that worktree, and the
 list may name no more worktrees than git keeps records for (entries with
@@ -634,6 +866,33 @@ it, because the protected paths are unknown; reads stay allowed.
     worktree's `.git/worktrees/<name>` or at a `.git` below a checkout's
     root, whose real path is not resolved as a protected location; and
     writers not listed above (`sort -o`, `curl -o`).
+- **Tools are trusted by where they lie.** The engine refuses a tool in
+  the session's folder, the repository or its worktrees, and trusts any
+  other: an asdf-style shim outside the repository that runs the program a
+  repository file (`.tool-versions`, a `path:` version) names, a folder
+  outside the repository that the sandbox lets agents write (the session's
+  temporary directory), and under pi, which has no sandbox, any folder you
+  can write; likewise a Go module cache outside the repository that agents
+  can write, where a planted toolchain would run. What Claude Code itself
+  starts from `PATH`, such as the shell it runs a hook's command with, is
+  outside the engine's reach. A session
+  started in the root of a file system protects only the repository around
+  its working directory and that repository's worktrees. See
+  [The programs the engine runs](checks.md#the-programs-the-engine-runs).
+- **A linked worktree agents can write may be made to stop counting.** A
+  linked worktree counts only while its `.git` names its record (see
+  [What the hooks run](#what-the-hooks-run)), so an agent that can write a
+  linked worktree outside every folder that counts already (the main
+  checkout, the folder the session started in, the repository around its
+  working directory) can delete or repoint that `.git`, and from then on
+  a tool in that worktree is trusted. In Claude Code's sandbox agents
+  write only those folders and the session's temporary directory, so this
+  needs a folder added with `--add-dir`, or pi, which has no sandbox.
+  Worktrees under the main checkout, as Claude Code's
+  `.claude/worktrees/<name>` are, count without that look.
+- **The full tier runs the project's code.** Test suites, mypy's plugins
+  and `npm` run with your rights and your `PATH`, as when you run the tests
+  yourself. No hook runs them: the Stop hooks run the fast tier.
 - **A Stop hook that cannot run does not block.** Claude Code cannot send an
   agent back to repair a hook that will not start. If the engine is missing,
   agents can stop with unchecked work, which is why the tech lead's final
@@ -672,7 +931,13 @@ Every hook runs `plugin/scripts/millennium-code-qc`, the launcher, with `/bin/sh
 (Git Bash's on Windows), so a launcher whose execute bit was lost in
 packaging still runs. It runs, in order:
 
-1. the binary named by `MILLENNIUM_CODE_QC`, if set: one you built or vetted;
+1. the binary named by `MILLENNIUM_CODE_QC`, if set (an empty value is
+   treated as unset): one you built or vetted. It must be the absolute path of an executable regular file (in
+   Git Bash also `C:/...` or `C:\...`, which the launcher turns into
+   `/c/...` with `cygpath`). A bare name, a relative path, a folder or a
+   file that cannot be executed exits 2 with a message saying so, and is
+   never looked up on `PATH` or in the hook's working directory, both of
+   which agents can write;
 2. the release named in the plugin's `code-qc.lock` for your platform, kept
    in the plugin's `.code-qc/` directory (or the plugin's data directory),
    after checking its SHA-256 against the lock, on every run;
@@ -685,6 +950,18 @@ the kept binary but cannot change it. A binary that no longer matches the
 lock is refused, never replaced silently; delete it to download it again.
 Any failure blocks, with a message saying what to do. See
 [Releasing](releasing.md) for how the lock is made.
+
+The launcher runs outside the sandbox before any engine does, so it takes
+its own tools (`dirname`, `uname`, `sha256sum` or `shasum`, `curl` or
+`wget`, `mkdir`, `chmod`, `mv`, `rm`, and `cygpath` in Git Bash) only from
+these system folders, never from `PATH`, which can start with a folder an
+agent writes, where a planted `sha256sum` could vouch for a planted engine:
+`/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`, `/usr/local/bin`,
+`/run/current-system/sw/bin` (NixOS), `/mingw64/bin` and `/clangarm64/bin`
+(Git for Windows on x64 and arm64). A tool in none of them exits 2 and
+names it: `cannot find sha256sum or shasum in /usr/bin:/bin:..., the only
+folders the launcher takes its tools from; install it there`. The engine
+gets your `PATH` unchanged, unset included.
 
 Agents' shells and your `!` commands run the launcher by its path, so it
 must be executable. Millennium 0.3.0 and earlier shipped it without its

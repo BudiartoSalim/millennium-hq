@@ -11,7 +11,8 @@ import (
 	"millennium-code-qc/internal/domain"
 )
 
-// Toolchain blocks when an executable the configured checks need is missing.
+// Toolchain blocks when an executable the configured checks need is missing,
+// or only offered where the engine does not run it from.
 // It runs for every configured language, changed or not, so a missing tool
 // surfaces before the change that needs it.
 type Toolchain struct {
@@ -33,11 +34,12 @@ func (*Toolchain) Rules() []port.Rule {
 // Name identifies the gate in findings.
 func (*Toolchain) Name() string { return "toolchain" }
 
-// Run reports one finding per missing tool.
+// Run reports one finding per missing tool the run's tier needs: a project
+// tool, such as mypy, only in the full tier, which alone runs it.
 func (g *Toolchain) Run(_ context.Context, in port.GateInput) ([]domain.Finding, error) {
 	var findings []domain.Finding
-	for _, req := range domain.RequiredTools(in.Config) {
-		if err := g.locateAny(req.Names); err != nil {
+	for _, req := range domain.RequiredTools(in.Config, in.Tier) {
+		if err := g.tools.Locate(req); err != nil {
 			findings = append(findings, domain.Finding{
 				Gate:    g.Name(),
 				Rule:    "tool-missing",
@@ -46,20 +48,4 @@ func (g *Toolchain) Run(_ context.Context, in port.GateInput) ([]domain.Finding,
 		}
 	}
 	return findings, nil
-}
-
-// locateAny succeeds when any of names can be run, and otherwise returns the
-// error for the preferred name.
-func (g *Toolchain) locateAny(names []string) error {
-	var first error
-	for _, name := range names {
-		err := g.tools.Locate(name)
-		if err == nil {
-			return nil
-		}
-		if first == nil {
-			first = err
-		}
-	}
-	return first
 }

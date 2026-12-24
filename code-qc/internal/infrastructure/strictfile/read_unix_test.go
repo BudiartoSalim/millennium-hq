@@ -41,7 +41,7 @@ func TestOpenNeitherWaitsNorFollowsWhatWasSwappedIn(t *testing.T) {
 	if err := os.Symlink(regular, link); err != nil {
 		t.Fatal(err)
 	}
-	if f, err := openNoFollow(link); err == nil {
+	if f, err := openNoFollow(link, regularFile); err == nil {
 		_ = f.Close()
 		t.Fatal("the open followed a link")
 	}
@@ -57,7 +57,7 @@ func openWithin(t *testing.T, path string, limit time.Duration) *os.File {
 	}
 	done := make(chan opened, 1)
 	go func() {
-		f, err := openNoFollow(path)
+		f, err := openNoFollow(path, regularFile)
 		done <- opened{f, err}
 	}()
 	select {
@@ -78,4 +78,48 @@ func makeFIFO(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// A named pipe where a directory is read is refused at once, and one
+// swapped in after the directory was inspected fails to open as one,
+// without waiting for a writer (SR-20a, SEC-4r2).
+func TestReadDirNeverWaitsOnAPipe(t *testing.T) {
+	dir := t.TempDir()
+	fifo := makeFIFO(t, filepath.Join(dir, "fifo"))
+	start := time.Now()
+	assertDirRefused(t, fifo, "must be a directory, found a named pipe")
+	done := make(chan error, 1)
+	go func() {
+		f, err := openNoFollow(fifo, directory)
+		if err == nil {
+			_ = f.Close()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("a named pipe opened as a directory")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("opening a named pipe as a directory waited for a writer")
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("refusing a named pipe took %v", took)
+	}
+}
+
+// A named pipe in a root is refused at once, never opened.
+func TestReadRegularInRefusesANamedPipe(t *testing.T) {
+	dir := t.TempDir()
+	makeFIFO(t, filepath.Join(dir, "fifo"))
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	start := time.Now()
+	if _, err := ReadRegularIn(root, "fifo", 8); err == nil || time.Since(start) > time.Second {
+		t.Fatalf("err = %v after %v, want the pipe refused at once", err, time.Since(start))
+	}
 }

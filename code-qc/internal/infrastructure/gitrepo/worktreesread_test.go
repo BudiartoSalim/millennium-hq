@@ -95,6 +95,7 @@ var worktreeCases = map[string]worktreeCase{
 	"CRLF":                 editGitdir(func(s string) string { return s + "\r\n" }),
 	"a vertical tab and a form feed, which git keeps": editGitdir(func(s string) string { return s + "\v\f\n" }),
 	"no /.git":                         editGitdir(func(s string) string { return strings.TrimSuffix(s, "/.git") }),
+	"the OS's separators":              editGitdir(filepath.FromSlash), // on Windows `\.git`, which git keeps (WIN-1)
 	"a relative gitdir":                setGitdir("../../../.claude/worktrees/agent/.git\n"),
 	"a relative gitdir to nowhere":     setGitdir("../../../nowhere/x/.git\n"),
 	"a relative gitdir of the records": setGitdir("..\n"),
@@ -226,22 +227,26 @@ func TestOtherWorktreesRefusesTooManyRecords(t *testing.T) {
 	}
 }
 
-// readDirBounded reads up to its limit and refuses more.
-func TestReadDirBounded(t *testing.T) {
+// The records directory is listed when it is one; without it there is no
+// linked worktree, and anything else there blocks (SR-20a).
+func TestWorktreeRecords(t *testing.T) {
 	dir := t.TempDir()
-	if got, err := readDirBounded(dir, 2); err != nil || len(got) != 0 {
-		t.Fatalf("empty: %v, %v", got, err)
+	if got, exists, err := worktreeRecords(dir); err != nil || !exists || len(got) != 0 {
+		t.Fatalf("empty: %v, %v, %v", got, exists, err)
 	}
-	writeFile(t, filepath.Join(dir, "a"), "")
-	writeFile(t, filepath.Join(dir, "b"), "")
-	if got, err := readDirBounded(dir, 2); err != nil || len(got) != 2 {
-		t.Fatalf("at the limit: %v, %v", got, err)
+	if got, exists, err := worktreeRecords(filepath.Join(dir, "missing")); err != nil || exists || got != nil {
+		t.Fatalf("missing: %v, %v, %v; want no records and no error", got, exists, err)
 	}
-	if _, err := readDirBounded(dir, 1); !errorMatches(err, "more than 1 entries") {
-		t.Fatalf("over the limit: err = %v", err)
+	file := filepath.Join(dir, "file")
+	writeFile(t, file, "")
+	if _, exists, err := worktreeRecords(file); !exists || !errorMatches(err, "must be a directory, found a regular file") {
+		t.Fatalf("a file: %v, %v; want it refused", exists, err)
 	}
-	if _, err := readDirBounded(filepath.Join(dir, "missing"), 1); err == nil {
-		t.Fatal("a missing directory: no error")
+	link := filepath.Join(dir, "link")
+	if os.Symlink(t.TempDir(), link) == nil { // Windows may not allow links
+		if _, exists, err := worktreeRecords(link); !exists || !errorMatches(err, "must be a directory, found a symlink") {
+			t.Fatalf("a link to a directory: %v, %v; want it refused", exists, err)
+		}
 	}
 }
 
@@ -291,22 +296,22 @@ func TestGitdirPath(t *testing.T) {
 		name, content string
 		syntax        pathSyntax
 		want          string
-		kind          gitdirKind
+		kind          pathKind
 		wantErr       string
 	}{
-		{"absolute", "/r/w/.git\n", unixSyntax, "/r/w", gitdirAbsolute, ""},
-		{"CRLF and spaces", "/r/w/.git \t\r\n", unixSyntax, "/r/w", gitdirAbsolute, ""},
-		{"a vertical tab stays", "/r/w/.git\v", unixSyntax, "/r/w/.git\v", gitdirAbsolute, ""},
-		{"/.git only once", "/r/.git/.git", unixSyntax, "/r/.git", gitdirAbsolute, ""},
-		{"no /.git", "/r/w", unixSyntax, "/r/w", gitdirAbsolute, ""},
-		{"relative", "../../w/.git\n", unixSyntax, "../../w", gitdirRelative, ""},
-		{"white space only", " \n", unixSyntax, "", gitdirRelative, ""},
-		{"a Windows path on Linux", "D:/r/w/.git\n", unixSyntax, "D:/r/w", gitdirRelative, ""},
-		{"a backslash on Linux", `\r\w\.git`, unixSyntax, `\r\w\.git`, gitdirRelative, ""},
-		{"Windows, absolute", "D:/r/w/.git\n", windowsSyntax, "D:/r/w", gitdirAbsolute, ""},
-		{"Windows, backslashes keep .git", `D:\r\w\.git`, windowsSyntax, `D:\r\w\.git`, gitdirAbsolute, ""},
-		{"Windows, UNC", "//server/share/w/.git", windowsSyntax, "//server/share/w", gitdirAbsolute, ""},
-		{"Windows, relative", "../../w/.git", windowsSyntax, "../../w", gitdirRelative, ""},
+		{"absolute", "/r/w/.git\n", unixSyntax, "/r/w", pathAbsolute, ""},
+		{"CRLF and spaces", "/r/w/.git \t\r\n", unixSyntax, "/r/w", pathAbsolute, ""},
+		{"a vertical tab stays", "/r/w/.git\v", unixSyntax, "/r/w/.git\v", pathAbsolute, ""},
+		{"/.git only once", "/r/.git/.git", unixSyntax, "/r/.git", pathAbsolute, ""},
+		{"no /.git", "/r/w", unixSyntax, "/r/w", pathAbsolute, ""},
+		{"relative", "../../w/.git\n", unixSyntax, "../../w", pathRelative, ""},
+		{"white space only", " \n", unixSyntax, "", pathRelative, ""},
+		{"a Windows path on Linux", "D:/r/w/.git\n", unixSyntax, "D:/r/w", pathRelative, ""},
+		{"a backslash on Linux", `\r\w\.git`, unixSyntax, `\r\w\.git`, pathRelative, ""},
+		{"Windows, absolute", "D:/r/w/.git\n", windowsSyntax, "D:/r/w", pathAbsolute, ""},
+		{"Windows, backslashes keep .git", `D:\r\w\.git`, windowsSyntax, `D:\r\w\.git`, pathAbsolute, ""},
+		{"Windows, UNC", "//server/share/w/.git", windowsSyntax, "//server/share/w", pathAbsolute, ""},
+		{"Windows, relative", "../../w/.git", windowsSyntax, "../../w", pathRelative, ""},
 		{"Windows, a WSL path", "/mnt/d/r/w/.git\n", windowsSyntax, "", 0, `"/mnt/d/r/w", which is neither absolute nor plainly relative`},
 		{"Windows, rooted", `\r\w`, windowsSyntax, "", 0, "neither absolute nor plainly relative"},
 		{"Windows, a drive without a root", "D:r/w/.git", windowsSyntax, "", 0, "neither absolute nor plainly relative"},
@@ -366,13 +371,13 @@ func TestMainWorktree(t *testing.T) {
 		{filepath.Join(root, "repo.git"), "", false, ""},
 	}
 	for _, tt := range tests {
-		got, named, err := mainWorktree(tt.common)
+		got, named, err := mainWorktree(newOSFiles(), tt.common)
 		if got != tt.want || named != tt.named || !errorMatches(err, tt.wantErr) {
 			t.Errorf("mainWorktree(%s) = %q, %v, %v; want %q, %v, error %q", tt.common, got, named, err, tt.want, tt.named, tt.wantErr)
 		}
 	}
 	if runtime.GOOS != "windows" {
-		if _, _, err := mainWorktree("/proc/self/x/.git"); !errorMatches(err, "resolve the repository's common git directory") {
+		if _, _, err := mainWorktree(newOSFiles(), "/proc/self/x/.git"); !errorMatches(err, "resolve the repository's common git directory") {
 			t.Errorf("an unresolvable common directory: err = %v", err)
 		}
 	}

@@ -5,13 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 
 	"millennium-code-qc/internal/infrastructure/strictfile"
+	"millennium-code-qc/internal/infrastructure/toolpath"
 )
 
 // The guard reads the worktree records itself, as git's worktree.c does
@@ -36,8 +36,8 @@ const gitSpace = " \t\n\r"
 // without `/.git`. named is false when the common directory is not named
 // `.git` (a bare repository, or one placed with --separate-git-dir), whose
 // main checkout git names from its config; the caller then asks git.
-func mainWorktree(commonDir string) (root string, named bool, err error) {
-	real, err := resolvePath(newOSFiles(), commonDir)
+func mainWorktree(files fileSystem, commonDir string) (root string, named bool, err error) {
+	real, err := resolvePath(files, commonDir)
 	if err != nil {
 		return "", false, fmt.Errorf("resolve the repository's common git directory %s: %w", commonDir, err)
 	}
@@ -47,18 +47,40 @@ func mainWorktree(commonDir string) (root string, named bool, err error) {
 	return filepath.Dir(real), true, nil
 }
 
-// readWorktrees is the main checkout and the linked worktree of each of
-// records, an entry of recordsDir, that git lists.
-func readWorktrees(main, recordsDir string, records []fs.DirEntry) ([]string, error) {
-	files := newOSFiles()
+// recordReading is what recordWorktree found in one worktree record, and
+// whether the worktree counts as a folder agents can write (see
+// recordCounts).
+type recordReading struct {
+	root           string
+	listed, counts bool
+	err            error
+}
+
+// readRecords reads each of records, entries of recordsDir, as
+// recordWorktree does, and tells whether each worktree listed counts, with
+// containers the folders that count already, several records at a time
+// (see toolpath.EachInParallel). It returns what it found in the order of
+// records.
+func readRecords(files fileSystem, recordsDir string, records []fs.DirEntry, containers []string) []recordReading {
+	readings := make([]recordReading, len(records))
+	toolpath.EachInParallel(len(records), func(i int) {
+		r, record := &readings[i], filepath.Join(recordsDir, records[i].Name())
+		r.root, r.listed, r.err = recordWorktree(files, record)
+		r.counts = r.err == nil && r.listed && recordCounts(files, containers, record, r.root)
+	})
+	return readings
+}
+
+// linkedWorktrees is main and the linked worktree of each of readings that
+// git lists, or the first reading's error.
+func linkedWorktrees(main string, readings []recordReading) ([]string, error) {
 	roots := []string{main}
-	for _, record := range records {
-		root, listed, err := recordWorktree(files, filepath.Join(recordsDir, record.Name()))
-		if err != nil {
-			return nil, err
+	for _, r := range readings {
+		if r.err != nil {
+			return nil, r.err
 		}
-		if listed {
-			roots = append(roots, root)
+		if r.listed {
+			roots = append(roots, r.root)
 		}
 	}
 	return roots, nil
@@ -117,43 +139,18 @@ func gitdirError(p, problem string) error {
 	return fmt.Errorf("the worktree record's file %s %s, so the repository's worktrees cannot be listed and every write is blocked; remove that file or its record directory, then run `git worktree prune` (or `git worktree remove --force <path>` for a worktree you no longer need)", p, problem)
 }
 
-// pathSyntax is how an OS reads a path: hostSyntax for the OS the engine
-// runs on. Tests give Windows' rules on any OS.
-type pathSyntax struct {
-	isAbs       func(string) bool
-	volumeName  func(string) string
-	isSeparator func(byte) bool
-}
-
-var hostSyntax = pathSyntax{isAbs: filepath.IsAbs, volumeName: filepath.VolumeName, isSeparator: os.IsPathSeparator}
-
-// gitdirKind is how a `gitdir` path is read.
-type gitdirKind int
-
-const (
-	// gitdirAbsolute is a path git lists as it is.
-	gitdirAbsolute gitdirKind = iota
-	// gitdirRelative is a path git takes from the record's directory.
-	gitdirRelative
-)
-
 // gitdirPath is the worktree path a `gitdir` file's content names, as git
 // reads it: trailing white space (git's) and then `/.git` removed, and
 // whether it is absolute or relative to the record. A path that is
-// neither, on Windows one rooted without a drive (`/mnt/d/x`, which WSL's
-// git writes into the same records) or one with a drive and no root
-// (`D:x`), is an error: git for Windows would read it from the current
-// drive, which the engine does not guess.
-func gitdirPath(content string, syntax pathSyntax) (string, gitdirKind, error) {
+// neither (see pathSyntax.kindOf) is an error.
+func gitdirPath(content string, syntax pathSyntax) (string, pathKind, error) {
 	p := strings.TrimRight(content, gitSpace)
 	p = strings.TrimSuffix(p, "/.git")
-	switch {
-	case syntax.isAbs(p):
-		return p, gitdirAbsolute, nil
-	case syntax.volumeName(p) != "" || (p != "" && syntax.isSeparator(p[0])):
-		return "", 0, fmt.Errorf("its gitdir names %q, which is neither absolute nor plainly relative here (written by git on another OS?)", p)
+	kind := syntax.kindOf(p)
+	if kind == pathUnknown {
+		return "", kind, fmt.Errorf("its gitdir names %q, which is neither absolute nor plainly relative here (written by git on another OS?)", p)
 	}
-	return p, gitdirRelative, nil
+	return p, kind, nil
 }
 
 // gitdirWorktree is the root of the worktree a record's `gitdir` content
@@ -164,7 +161,7 @@ func gitdirWorktree(files fileSystem, recordDir, content string, syntax pathSynt
 	if err != nil {
 		return "", err
 	}
-	if kind == gitdirAbsolute {
+	if kind == pathAbsolute {
 		return filepath.Clean(filepath.FromSlash(p)), nil
 	}
 	return resolveFromRecord(files, recordDir, p)

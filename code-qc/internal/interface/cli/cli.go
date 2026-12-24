@@ -15,7 +15,9 @@ import (
 	"io"
 	"os"
 	"slices"
+	"time"
 
+	"millennium-code-qc/internal/application/port"
 	"millennium-code-qc/internal/application/usecase"
 	"millennium-code-qc/internal/domain"
 )
@@ -92,10 +94,15 @@ type ToolGuard interface {
 	Execute(ctx context.Context, call domain.ToolCall) domain.GuardDecision
 }
 
-// StopChecker decides whether an agent may stop; usecase.StopCheck
-// implements it.
+// StopChecker runs the gates a Stop runs; usecase.StopCheck implements it.
 type StopChecker interface {
-	Execute(ctx context.Context, key string) (usecase.StopVerdict, error)
+	Execute(ctx context.Context) (domain.Report, error)
+}
+
+// StopCounter counts an agent's Stops in a row; usecase.StopAttempts
+// implements it.
+type StopCounter interface {
+	Begin(key string) *usecase.StopCount
 }
 
 // ScopeChecker checks a branch against its work package; usecase.CheckScope
@@ -181,10 +188,6 @@ type Deps struct {
 	// Close releases what the dependencies hold, such as analyzer
 	// processes; nil when there is nothing to release.
 	Close func()
-	// EngineCommand is how an agent's shell runs the engine: the plugin's
-	// launcher, which is not on PATH, or plain "millennium-code-qc" outside the
-	// plugin.
-	EngineCommand string
 }
 
 // DepsFactory builds Deps on demand for the repository containing dir ("" is
@@ -209,6 +212,18 @@ func (a *App) withDepsIn(ctx context.Context, dir string, use func(Deps) error) 
 	return use(deps)
 }
 
+// refuseMoved refuses an opted-in repository that git takes from somewhere
+// other than where the engine found it (port.ErrMovedRepository), as the
+// config does for the gates: the commands that use no config would act on
+// a tree git does not check. Any other problem with the config is the
+// command's own: `config apply` replaces a broken one.
+func refuseMoved(ctx context.Context, deps Deps) error {
+	if _, _, err := deps.Config.Execute(ctx); errors.Is(err, port.ErrMovedRepository) {
+		return err
+	}
+	return nil
+}
+
 // App is the command-line application.
 type App struct {
 	version string
@@ -219,12 +234,72 @@ type App struct {
 	// terminal reports whether stdin is an interactive terminal, where
 	// `config apply` may ask for confirmation.
 	terminal func() bool
+	// sessions finds what a hook checks (see WithSessions).
+	sessions SessionFactory
+	// attempts counts Stops; it needs no repository (see stopEvent).
+	attempts StopCounter
+	// countAfter is how long a Stop runs, from the hook's start, before
+	// it is counted, and after starts the timer that counts it then
+	// (time.AfterFunc, but in tests).
+	countAfter time.Duration
+	after      func(d time.Duration, f func()) stopper
+	// engineCommand is how an agent's shell runs the engine: the plugin's
+	// launcher, which is not on PATH, or plain "millennium-code-qc" outside the
+	// plugin.
+	engineCommand string
+	// budgets are the hooks' budgets, and reserve what each keeps for its
+	// answer (hookBudgets and answerTime, but in tests).
+	budgets map[string]time.Duration
+	reserve time.Duration
+	// killAll kills every program the engine runs and says what it
+	// killed, and exit ends the engine with a status: the watchdog's,
+	// when a hook's budget runs out (see watch).
+	killAll func() []domain.ProgramTimeout
+	exit    func(code int)
 }
 
 // New returns the application. Text reports go to stderr, where Claude Code
 // hooks pick them up; JSON reports go to stdout; hook events arrive on stdin.
 func New(version string, stdin io.Reader, stdout, stderr io.Writer, deps DepsFactory) *App {
-	return &App{version: version, stdin: stdin, stdout: stdout, stderr: stderr, deps: deps, terminal: func() bool { return isTerminal(stdin) }}
+	return &App{version: version, stdin: stdin, stdout: stdout, stderr: stderr, deps: deps, terminal: func() bool { return isTerminal(stdin) },
+		budgets: hookBudgets, reserve: answerTime, killAll: func() []domain.ProgramTimeout { return nil }, exit: func(int) {},
+		countAfter: countAfter, after: afterFunc}
+}
+
+// countAfter is how long a Stop runs before it is counted (SR-22f, U-29):
+// past it, the harness may kill the hook or its budget run out before it
+// answers, and such Stops must still escalate; a Stop that passes sooner
+// writes nothing.
+const countAfter = 10 * time.Second
+
+// stopper stops a timer, as *time.Timer does.
+type stopper interface{ Stop() bool }
+
+// afterFunc is time.AfterFunc. Its timer runs on the monotonic clock.
+func afterFunc(d time.Duration, f func()) stopper { return time.AfterFunc(d, f) }
+
+// WithEngineCommand sets how agents' shells run the engine, which the
+// session context names.
+func (a *App) WithEngineCommand(command string) *App {
+	a.engineCommand = command
+	return a
+}
+
+// WithWatchdog sets what a hook's watchdog does at the budget: killAll
+// kills every program the engine runs and says what it killed, and exit
+// ends the engine with the answer's status. Without them the watchdog
+// kills nothing and leaves the exit to the hook, which ends once its work
+// does.
+func (a *App) WithWatchdog(killAll func() []domain.ProgramTimeout, exit func(code int)) *App {
+	a.killAll, a.exit = killAll, exit
+	return a
+}
+
+// WithStopAttempts sets where the Stop hooks count an agent's Stops. A
+// Stop is blocked without one.
+func (a *App) WithStopAttempts(attempts StopCounter) *App {
+	a.attempts = attempts
+	return a
 }
 
 // isTerminal reports whether r is a character device, such as a terminal.

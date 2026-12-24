@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"millennium-code-qc/internal/application/usecase"
 	"millennium-code-qc/internal/domain"
@@ -85,6 +87,8 @@ type harness struct {
 	explain        *fakeExplain
 	guard          *fakeGuard
 	stop           *fakeStop
+	attempts       *memoryAttempts
+	noAttempts     bool
 	scope          *fakeScope
 	applier        *fakeApplier
 	discover       *fakeDiscover
@@ -95,6 +99,8 @@ type harness struct {
 	terminal       bool
 	config         fakeConfig
 	depsErr        error
+	session        *fakeSession
+	timer          *fakeTimer
 	gotDir         string
 	stdin          bytes.Buffer
 	stdout, stderr bytes.Buffer
@@ -136,8 +142,105 @@ func (h *harness) run(t *testing.T, args ...string) int {
 			OtherWorktrees: func(context.Context) ([]string, error) { return h.worktrees, nil }, ResolvePath: resolveAsNamed, ResolveLocation: locateAsNamed}, h.depsErr
 	}
 	app := New("1.2.3", &h.stdin, &h.stdout, &h.stderr, deps)
+	if h.session != nil {
+		app.WithSessions(h.session.find)
+	}
+	if h.timer != nil {
+		app.after = h.timer.after
+	}
+	if h.attempts == nil {
+		h.attempts = &memoryAttempts{}
+	}
+	if !h.noAttempts {
+		app.WithStopAttempts(usecase.NewStopAttempts(h.attempts))
+	}
 	app.terminal = func() bool { return h.terminal }
 	return app.Run(t.Context(), args)
+}
+
+// fakeSession is what a hook's session holds (Session): the project's
+// repositories and the working directory's own.
+type fakeSession struct {
+	problem error
+	project []*sessionRepository
+	own     *sessionRepository
+	outside bool
+	source  domain.ProjectFolderSource
+	// panics, when set, is what finding the session panics with.
+	panics any
+}
+
+// find is the Session of s.
+func (s *fakeSession) find(context.Context, string) (Session, error) {
+	if s.panics != nil {
+		panic(s.panics)
+	}
+	session := Session{Problem: s.problem, Outside: s.outside, Source: s.source}
+	for _, r := range s.project {
+		session.Project = append(session.Project, SessionRepository{Root: r.root, Role: r.role, Open: r.open})
+	}
+	if s.own != nil {
+		session.OwnRoot = s.own.root
+		session.Own = func(ctx context.Context, _ string) (Deps, error) { return s.own.open(ctx) }
+	}
+	return session, nil
+}
+
+// sessionRepository is one repository of a fakeSession.
+type sessionRepository struct {
+	guard  *fakeGuard
+	stop   *fakeStop
+	config fakeConfig
+	root   string
+	err    error
+	closed int
+	// role is which of the project's repositories it is.
+	role domain.ProjectRole
+}
+
+// open is the repository's dependencies, or its error.
+func (r *sessionRepository) open(context.Context) (Deps, error) {
+	if r.guard == nil {
+		r.guard = &fakeGuard{}
+	}
+	if r.stop == nil {
+		r.stop = &fakeStop{}
+	}
+	return Deps{Guard: r.guard, Stop: r.stop, Root: r.root, Config: r.config, RepoPath: repoPath,
+		OtherWorktrees: func(context.Context) ([]string, error) { return nil, nil }, ResolvePath: resolveAsNamed, ResolveLocation: locateAsNamed,
+		Close: func() { r.closed++ }}, r.err
+}
+
+// fakeTimer stands in for the timer that counts a Stop: it fires only
+// when the test says the Stop has run long enough.
+type fakeTimer struct {
+	mu      sync.Mutex
+	delays  []time.Duration
+	fire    func()
+	stopped bool
+}
+
+func (f *fakeTimer) after(d time.Duration, fire func()) stopper {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.delays, f.fire = append(f.delays, d), fire
+	return f
+}
+
+// Stop stops the timer, as time.Timer's does.
+func (f *fakeTimer) Stop() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stopped = true
+	return true
+}
+
+// elapse fires the timer, as the Stop running past countAfter would.
+func (f *fakeTimer) elapse() {
+	f.mu.Lock()
+	fire := f.fire
+	f.mu.Unlock()
+	fire()
 }
 
 // readProposalFile stands in for the strict reader main wires in, which
@@ -422,6 +525,32 @@ func TestLeftOutIsAlwaysShown(t *testing.T) {
 	plain.run(t, "gate", "--format", "json")
 	if strings.Contains(plain.stdout.String(), "leftOut") || strings.Contains(plain.stderr.String(), "left out") {
 		t.Fatalf("a report with nothing left out names something: %s", plain.stdout.String())
+	}
+}
+
+// AC-11: a report names each project tool its tier did not run, passing or
+// blocked, saying that the full gate runs it; the JSON report lists them,
+// and a report with none says nothing about them.
+func TestNotRunIsAlwaysShown(t *testing.T) {
+	notRun := []domain.ToolNotRun{{Tool: "mypy", Reason: `python.typeCheck is "mypy"`}}
+	want := []string{`  not run: mypy (python.typeCheck is "mypy") runs the project's own code, so only the full gate runs it: millennium-code-qc gate --tier full` + "\n"}
+	blocked := domain.Report{Enabled: true, Results: []domain.GateResult{{Gate: "g", Findings: []domain.Finding{{Gate: "g", Rule: "r", Message: "m"}}}}}
+	for _, report := range []domain.Report{passing, blocked} {
+		report.NotRun = notRun
+		h := &harness{gates: &fakeGates{report: report}}
+		h.run(t, "gate", "--tier", "fast")
+		assertContainsAll(t, h.stderr.String(), want)
+		h = &harness{gates: &fakeGates{report: report}}
+		h.run(t, "gate", "--tier", "fast", "--format", "json")
+		var out jsonReport
+		if err := json.Unmarshal(h.stdout.Bytes(), &out); err != nil || !slices.Equal(out.NotRun, []jsonNotRun{{Tool: "mypy", Reason: `python.typeCheck is "mypy"`}}) {
+			t.Fatalf("json not run = %+v, %v", out.NotRun, err)
+		}
+	}
+	plain := &harness{gates: &fakeGates{report: passing}}
+	plain.run(t, "gate", "--format", "json")
+	if strings.Contains(plain.stdout.String(), "notRun") || strings.Contains(plain.stderr.String(), "not run") {
+		t.Fatalf("a report with every tool run names one as not run: %s", plain.stdout.String())
 	}
 }
 

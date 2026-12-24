@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"millennium-code-qc/internal/infrastructure/strictfile"
 )
 
 // maxWorktreeList bounds `git worktree list` output: a few hundred bytes a
@@ -26,25 +26,29 @@ const maxWorktreeRecords = 10_000
 // ones whose directory is gone but that git still lists. Git keeps a
 // record of each linked worktree under <git-common-dir>/worktrees; without
 // that directory there is none. With it, the records are read the way git
-// reads them for `git worktree list` (see readWorktrees), with no git
+// reads them for `git worktree list` (see linkedWorktrees), with no git
 // process: starting one costs a tenth of a second or more on some file
-// systems, on every guarded write. Only a common directory not named
-// `.git`, whose main checkout git names otherwise, is listed by git.
+// systems, on every guarded write. They are the records Open read, which
+// it reads before its first git call anyway (see agentFolders), so a hook
+// reads each once. Only a common directory not named `.git`, whose main
+// checkout git names otherwise, is listed by git.
 func (r *Repository) OtherWorktrees(ctx context.Context) ([]string, error) {
-	recordsDir := filepath.Join(r.commonDir, "worktrees")
-	records, exists, err := worktreeRecords(recordsDir)
-	if err != nil || !exists {
-		return nil, err
+	listing := r.worktrees
+	if listing == nil {
+		var err error
+		if listing, err = readListing(newOSFiles(), r.commonDir, nil); err != nil {
+			return nil, err
+		}
 	}
-	main, named, err := mainWorktree(r.commonDir)
-	if err != nil {
-		return nil, err
+	if listing.err != nil || !listing.exists {
+		return nil, listing.err
 	}
 	var roots []string
-	if named {
-		roots, err = readWorktrees(main, recordsDir, records)
+	var err error
+	if listing.named {
+		roots, err = linkedWorktrees(listing.main, listing.readings)
 	} else {
-		roots, err = r.listWorktrees(ctx, recordsDir, records)
+		roots, err = r.listWorktrees(ctx, listing.recordsDir, listing.records)
 	}
 	if err != nil {
 		return nil, err
@@ -53,92 +57,105 @@ func (r *Repository) OtherWorktrees(ctx context.Context) ([]string, error) {
 	return slices.DeleteFunc(roots, func(root string) bool { return root == own }), nil
 }
 
-// worktreeRecords lists the entries of git's worktree records directory,
-// and whether it exists: when it does not, the repository has no linked
-// worktree. Anything else that is not a directory there is an error, and
-// so are more than maxWorktreeRecords entries. Lstat decides, not
-// ReadDir: on Windows, reading a file as a directory reports the path as
-// not found, which would pass for "no worktrees".
-func worktreeRecords(dir string) ([]fs.DirEntry, bool, error) {
-	info, err := os.Lstat(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, false, nil
-	}
-	if err == nil && !info.IsDir() {
-		err = fmt.Errorf("%s is not a directory", dir)
-	}
-	if err != nil {
-		return nil, true, fmt.Errorf("read the repository's worktree records: %w", err)
-	}
-	records, err := readDirBounded(dir, maxWorktreeRecords)
-	if err != nil {
-		return nil, true, fmt.Errorf("read the repository's worktree records: %w", err)
-	}
-	return records, true, nil
+// worktreeListing is one reading of a repository's worktree records.
+type worktreeListing struct {
+	// main is the main checkout, when the common directory is named
+	// `.git` (see mainWorktree), and mainCounts whether it counts as a
+	// folder agents can write (see mainCounts).
+	main              string
+	named, mainCounts bool
+	// records are the entries of recordsDir, when it exists, and
+	// readings what each holds; err says why they could not be listed.
+	recordsDir string
+	records    []fs.DirEntry
+	exists     bool
+	err        error
+	readings   []recordReading
 }
 
-// readDirBounded is the entries of dir, at most limit of them: more is an
-// error, found without reading them all.
-func readDirBounded(dir string, limit int) ([]fs.DirEntry, error) {
-	f, err := os.Open(dir)
+// readListing reads the worktree records of the repository whose common
+// git directory is common, and tells which worktrees count as folders
+// agents can write, with known the folders that count already. Its error
+// is that of a common directory that cannot be resolved; one of records
+// that cannot be listed is the listing's err, and one of a record that
+// cannot be read that of its reading.
+func readListing(files fileSystem, common string, known []string) (*worktreeListing, error) {
+	main, named, err := mainWorktree(files, common)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	entries, err := f.ReadDir(limit + 1)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("list %s: %w", dir, err)
+	l := &worktreeListing{main: main, named: named, recordsDir: filepath.Join(common, "worktrees")}
+	l.mainCounts = named && mainCounts(files, filepath.Join(main, ".git"))
+	l.records, l.exists, l.err = worktreeRecords(l.recordsDir)
+	if l.err == nil {
+		l.readings = readRecords(files, l.recordsDir, l.records, counted(files, known, l.countedMain()))
 	}
-	if len(entries) > limit {
-		return nil, fmt.Errorf("%s holds more than %d entries, more worktree records than the engine reads; remove the worktrees you no longer need (`git worktree remove`, then `git worktree prune`)", dir, limit)
+	return l, nil
+}
+
+// countedMain is the main checkout when it counts, otherwise "".
+func (l *worktreeListing) countedMain() string {
+	if l.mainCounts {
+		return l.main
 	}
-	return entries, nil
+	return ""
+}
+
+// worktreeRecords lists the entries of git's worktree records directory,
+// and whether it exists: when it does not, the repository has no linked
+// worktree. Anything else there, a link or a named pipe included, is an
+// error, and so are more than maxWorktreeRecords entries. It is listed
+// through strictfile.ReadDir, which looks before it opens, so on Windows a
+// file there, which a plain listing reports as not found, does not pass
+// for "no worktrees"; and a pipe swapped in cannot hold the hook.
+func worktreeRecords(dir string) ([]fs.DirEntry, bool, error) {
+	records, err := strictfile.ReadDir(dir, maxWorktreeRecords)
+	switch {
+	case err == nil:
+		return records, true, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, false, nil
+	case errors.Is(err, strictfile.ErrTooManyEntries):
+		return nil, true, fmt.Errorf("read the repository's worktree records: %s holds more than %d entries, more worktree records than the engine reads; remove the worktrees you no longer need (`git worktree remove`, then `git worktree prune`)", dir, maxWorktreeRecords)
+	}
+	return nil, true, fmt.Errorf("read the repository's worktree records: %w", err)
 }
 
 // listWorktrees asks git for the worktrees, for a common directory not
 // named `.git`: git reads its main checkout from where that directory
-// lies and from its config, which the engine does not read.
+// lies and from its config, which the engine does not read. The records are
+// counted first: that refuses a named pipe, which git would wait on.
 func (r *Repository) listWorktrees(ctx context.Context, recordsDir string, records []fs.DirEntry) ([]string, error) {
+	recorded, err := listedRecords(recordsDir, records)
+	if err != nil {
+		return nil, err
+	}
 	out, err := r.git(ctx, maxWorktreeList, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, fmt.Errorf("list the repository's worktrees: %w", err)
 	}
-	return parseWorktrees(out, listedRecords(recordsDir, records)+1)
+	return parseWorktrees(out, recorded+1)
 }
 
 // listedRecords counts the worktree records in dir that git lists: those
 // with a gitdir file git reads at least one byte of, which names the
 // worktree; git skips every other entry, one whose gitdir it cannot read
 // included. Counting those too would leave room in the listing for a
-// record forged by a worktree path with a newline. An entry whose gitdir
-// cannot be looked at is not counted: counting too few refuses the listing,
-// which blocks, and never hides a worktree.
-func listedRecords(dir string, entries []fs.DirEntry) int {
+// record forged by a worktree path with a newline. A gitdir the engine
+// refuses to read, such as a link or a named pipe, is an error, as it is
+// where the engine reads the records itself (see readGitdir).
+func listedRecords(dir string, entries []fs.DirEntry) (int, error) {
 	listed := 0
 	for _, entry := range entries {
-		if hasContent(filepath.Join(dir, entry.Name(), "gitdir")) {
+		content, err := readGitdir(filepath.Join(dir, entry.Name(), "gitdir"))
+		if err != nil {
+			return 0, err
+		}
+		if len(content) > 0 {
 			listed++
 		}
 	}
-	return listed
-}
-
-// hasContent reports whether p is a regular file that a read of one byte
-// gets a byte from. It is opened only once it is known to be a regular
-// file, so a pipe in its place cannot hold the hook. Any failure is
-// "no": the record is then not counted (see listedRecords).
-func hasContent(p string) bool {
-	info, err := os.Stat(p)
-	if err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	f, err := os.Open(p)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	n, _ := f.Read(make([]byte, 1)) // a failed read gets no byte, which is the answer
-	return n > 0
+	return listed, nil
 }
 
 // worktreeLine is what may follow a line of a `git worktree list

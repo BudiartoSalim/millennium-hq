@@ -14,13 +14,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"strconv"
 	"strings"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/strictfile"
 )
 
 // maxCounterBytes bounds a counter file: a number.
@@ -45,7 +45,7 @@ func New(dir string, place domain.StateFolderPlace) *Store {
 
 // Increment adds one to key's count and returns the new value.
 func (s *Store) Increment(key string) (int, error) {
-	root, err := s.open()
+	root, err := s.open(createFolder)
 	if err != nil {
 		return 0, err
 	}
@@ -56,10 +56,10 @@ func (s *Store) Increment(key string) (int, error) {
 	switch {
 	case err == nil:
 		if count, err = strconv.Atoi(strings.TrimSpace(string(data))); err != nil {
-			return 0, fmt.Errorf("unreadable counter %s in %s: %w", name, s.dir, err)
+			return 0, fmt.Errorf("unreadable counter %s in %s: %w; remove that file", name, s.dir, err)
 		}
 	case !errors.Is(err, fs.ErrNotExist):
-		return 0, fmt.Errorf("read counter: %w", err)
+		return 0, fmt.Errorf("read the counter %s in %s: %w; remove that file", name, s.dir, err)
 	}
 	count++
 	if err := write(root, name, strconv.Itoa(count)); err != nil {
@@ -68,9 +68,14 @@ func (s *Store) Increment(key string) (int, error) {
 	return count, nil
 }
 
-// Reset forgets key's count.
+// Reset forgets key's count. Without a count to forget it writes nothing,
+// and creates no folder: a Stop that passes leaves the disk as it was
+// (SR-22f2, U-12).
 func (s *Store) Reset(key string) error {
-	root, err := s.open()
+	root, err := s.open(existingFolder)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -81,15 +86,28 @@ func (s *Store) Reset(key string) error {
 	return nil
 }
 
-// open opens the state folder, creating it on first use. A folder chosen
-// by the user or the harness is used as it is; any other place is the
-// shared fallback, and checked.
-func (s *Store) open() (*os.Root, error) {
+// folderUse is whether opening the state folder creates it.
+type folderUse int
+
+const (
+	// createFolder creates a missing folder.
+	createFolder folderUse = iota
+	// existingFolder leaves a missing folder missing: the error wraps
+	// fs.ErrNotExist.
+	existingFolder
+)
+
+// open opens the state folder, creating it first when use says so. A
+// folder chosen by the user or the harness is used as it is; any other
+// place is the shared fallback, and checked.
+func (s *Store) open(use folderUse) (*os.Root, error) {
 	if s.place != domain.StateFolderChosen {
-		return s.openShared()
+		return s.openShared(use)
 	}
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
-		return nil, fmt.Errorf("create state directory: %w", err)
+	if use == createFolder {
+		if err := os.MkdirAll(s.dir, 0o700); err != nil {
+			return nil, fmt.Errorf("create state directory: %w", err)
+		}
 	}
 	root, err := os.OpenRoot(s.dir)
 	if err != nil {
@@ -98,15 +116,18 @@ func (s *Store) open() (*os.Root, error) {
 	return root, nil
 }
 
-// openShared creates the fallback folder owner-only, its parents unchecked
-// (the temporary directory), opens it, and trusts the opened directory
-// only as the user's own, not a link, writable by no one else.
-func (s *Store) openShared() (*os.Root, error) {
+// openShared creates the fallback folder owner-only when use says so, its
+// parents unchecked (the temporary directory), opens it, and trusts the
+// opened directory only as the user's own, not a link, writable by no one
+// else.
+func (s *Store) openShared(use folderUse) (*os.Root, error) {
 	if !s.ownersChecked {
 		return nil, s.untrusted(domain.StateFolderFacts{})
 	}
-	if err := os.Mkdir(s.dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return nil, fmt.Errorf("create state directory: %w", err)
+	if use == createFolder {
+		if err := os.Mkdir(s.dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return nil, fmt.Errorf("create state directory: %w", err)
+		}
 	}
 	inspected, err := os.Lstat(s.dir)
 	if err != nil {
@@ -149,21 +170,11 @@ func (s *Store) untrusted(facts domain.StateFolderFacts) error {
 	return errors.New(domain.UntrustedStateFolder(s.dir, facts.Problem()))
 }
 
-// readCounter reads a counter, bounded.
+// readCounter reads a counter, bounded, through the strict reader: a
+// counter that is a link, a named pipe or anything but a regular file is
+// refused at once, never followed or waited on (SR-22f3).
 func readCounter(root *os.Root, name string) ([]byte, error) {
-	f, err := root.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxCounterBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > maxCounterBytes {
-		return nil, fmt.Errorf("counter %s is longer than %d bytes", name, maxCounterBytes)
-	}
-	return data, nil
+	return strictfile.ReadRegularIn(root, name, maxCounterBytes)
 }
 
 // write replaces the file atomically, so a parallel hook never reads half.

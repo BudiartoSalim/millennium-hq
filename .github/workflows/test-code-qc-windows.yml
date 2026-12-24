@@ -1,7 +1,9 @@
 # Runs the engine's Windows-specific code on Windows: the path walk that
 # follows directory junctions and volume mount points, 8.3 short names, the
-# guard end to end through a junction, and the state folder's Windows
-# fallback. Nothing else runs it, and it cannot be run on Linux. See
+# guard end to end through a junction, the state folder's Windows fallback,
+# and the trusted tool lookup's and the TypeScript runner's Windows paths
+# (PATH quoting, NoDefaultCurrentDirectoryInExePath, the command line's
+# length). Nothing else runs it, and it cannot be run on Linux. See
 # docs/releasing.md.
 #
 # No third-party actions, as in release-code-qc.yml: the commit is fetched
@@ -71,7 +73,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          go test -count=1 ./internal/infrastructure/gitrepo/... ./internal/infrastructure/statestore/... ./internal/domain/... ./internal/interface/cli/...
+          go test -count=1 ./internal/infrastructure/gitrepo/... ./internal/infrastructure/starter/... ./internal/infrastructure/statestore/... ./internal/infrastructure/toolpath/... ./internal/infrastructure/tsrelease/... ./internal/domain/... ./internal/interface/cli/...
           # The Windows tests by name, verbose, so a skip shows in the log; the
           # junction tests must have run and passed, not just matched nothing.
           go test -count=1 -v -run 'Junction|ShortNames' ./internal/infrastructure/gitrepo/ | tee ../../walk.log

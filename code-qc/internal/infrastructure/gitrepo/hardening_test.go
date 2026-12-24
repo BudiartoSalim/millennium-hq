@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"millennium-code-qc/internal/infrastructure/toolpath"
 )
 
 // The version gates which protections hold, so anything but "git version"
@@ -206,13 +208,15 @@ func TestNeutralisingEnvIsBounded(t *testing.T) {
 }
 
 // Open's rev-parse must give three absolute paths, a line each; a path
-// with a newline in it makes more lines and is refused.
+// with a newline in it makes more lines and is refused. Each is taken in
+// the OS's form: git for Windows prints `C:/x/y` (WIN-2).
 func TestPinnedRepository(t *testing.T) {
-	abs := func(name string) string { return t.TempDir() + "/" + name }
+	abs := func(name string) string { return filepath.Join(t.TempDir(), name) }
 	gitDir, common, top := abs(".git"), abs("common"), abs("top")
-	repo, err := pinnedRepository([]byte(gitDir + "\n" + common + "\n" + top + "\n"))
-	if err != nil || repo.gitDir != gitDir || repo.commonDir != common || repo.Root() != top {
-		t.Fatalf("pinnedRepository = %+v, %v", repo, err)
+	printed := filepath.ToSlash(gitDir) + "\n" + filepath.ToSlash(common) + "\n" + filepath.ToSlash(top) + "\n"
+	repo, err := pinnedRepository([]byte(printed))
+	if err != nil || repo.gitDir != gitDir || repo.commonDir != common || repo.top != top {
+		t.Fatalf("pinnedRepository(%q) = %+v, %v; want %s, %s and %s", printed, repo, err, gitDir, common, top)
 	}
 	for name, out := range map[string]string{
 		"two lines":     gitDir + "\n" + top + "\n",
@@ -228,8 +232,8 @@ func TestPinnedRepository(t *testing.T) {
 
 // SR-30: an old git prints the git and common directories, asked at the
 // top level, absolute or relative to it; each relative one is joined to
-// it. A line that is empty, or that a git echoes for an option it does not
-// know, is refused.
+// it, and every one is taken in the OS's form (WIN-2). A line that is
+// empty, or that a git echoes for an option it does not know, is refused.
 func TestPinnedFromTop(t *testing.T) {
 	top := t.TempDir()
 	linked, common := filepath.Join(t.TempDir(), "worktrees", "x"), t.TempDir()
@@ -239,11 +243,12 @@ func TestPinnedFromTop(t *testing.T) {
 	}{
 		{"a main checkout", ".git\n.git\n", filepath.Join(top, ".git"), filepath.Join(top, ".git")},
 		{"a linked worktree", linked + "\n" + common + "\n", linked, common},
+		{"paths as git for Windows prints them", filepath.ToSlash(linked) + "\n" + filepath.ToSlash(common) + "\n", linked, common},
 		{"a relative common directory", linked + "\n../shared\n", linked, filepath.Join(filepath.Dir(top), "shared")},
 	}
 	for _, tt := range tests {
 		repo, err := pinnedFromTop(top, []byte(tt.out))
-		if err != nil || repo.Root() != top || repo.gitDir != tt.wantGit || repo.commonDir != tt.wantCommon {
+		if err != nil || repo.gitDir != tt.wantGit || repo.commonDir != tt.wantCommon {
 			t.Errorf("%s: pinnedFromTop = %+v, %v; want %s and %s", tt.name, repo, err, tt.wantGit, tt.wantCommon)
 		}
 	}
@@ -321,14 +326,19 @@ func assertOnlyTheDiffsBlock(t *testing.T, repo *Repository, want string) {
 func TestEveryCallPassesTheProtectingOptions(t *testing.T) {
 	dir := t.TempDir()
 	gitDir := filepath.Join(dir, ".git")
+	tools := toolpath.New(NewResolver())
 	calls := map[string]gitCall{
-		"Open's":        {dir: dir},
-		"a pinned call": (&Repository{root: dir, gitDir: gitDir, commonDir: gitDir}).pinned(),
+		"Open's":        {tools: tools, dir: dir},
+		"a pinned call": (&Repository{tools: tools, root: dir, gitDir: gitDir, commonDir: gitDir}).pinned(),
 	}
 	want := [][2]string{{"-c", "alias.remote-%.command="}, {"-c", "core.fsmonitor=false"}, {"-c", "safe.bareRepository=explicit"}, {"-C", dir}}
 	for name, call := range calls {
 		for _, args := range [][]string{{"version"}, {"cat-file", "blob", "HEAD:a.go"}, {"diff", "--name-status", "-z", "HEAD", "--"}} {
-			options := optionsBefore(t, call.command(t.Context(), args).Args, args)
+			cmd, err := call.command(t.Context(), args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			options := optionsBefore(t, cmd.Args, args)
 			if missing := slices.DeleteFunc(slices.Clone(want), func(p [2]string) bool { return containsPair(options, p) }); len(missing) != 0 {
 				t.Errorf("%s: git %q: options %q before the subcommand lack %q", name, args, options, missing)
 			}

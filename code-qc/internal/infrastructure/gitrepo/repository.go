@@ -6,10 +6,12 @@
 // revisions that look like options, disables core.fsmonitor, refuses to
 // discover a bare repository, and can use no transport, so it never
 // fetches; every call after Open names the git directory, common directory
-// and working tree Open found. Only the two diffs against the working tree
-// read files through filters, so only they list the config's filter
-// drivers and neutralise them (see filters.go): every other call reads
-// objects alone, and runs whatever the config's filters and git's version.
+// and working tree Open found. Git itself is a trusted tool, so it is never
+// one an agent could have planted (see toolpath). Only the two diffs
+// against the working tree read files through filters, so only they list
+// the config's filter drivers and neutralise them (see filters.go): every
+// other call reads objects alone, and runs whatever the config's filters
+// and git's version.
 package gitrepo
 
 import (
@@ -25,6 +27,8 @@ import (
 
 	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/boundedio"
+	"millennium-code-qc/internal/infrastructure/starter"
+	"millennium-code-qc/internal/infrastructure/toolpath"
 )
 
 // specialFile matches entries that cannot hold source code. Claude Code's
@@ -34,15 +38,20 @@ const specialFile = fs.ModeDevice | fs.ModeCharDevice | fs.ModeNamedPipe | fs.Mo
 
 // Repository is a git working tree.
 type Repository struct {
-	root string
+	root  string
+	tools *toolpath.Tools
 	// gitDir and commonDir are the git directory and the common directory
 	// Open found, absolute. Every later call names them, and root, so a
 	// gitfile or commondir file rewritten after Open cannot point git at
 	// another repository's config.
 	gitDir, commonDir string
+	// worktrees is what Open read of the common directory's worktree
+	// records, or nil (see OtherWorktrees).
+	worktrees *worktreeListing
 	// unsupported says why the git Open found cannot run the working-tree
-	// diffs safely, or is nil (see Supported).
-	unsupported error
+	// diffs safely, or is nil, and moved how git takes the repository from
+	// elsewhere than the engine found it, or is nil (see Supported).
+	unsupported, moved error
 	// listed makes filterEnv once, for both working-tree diffs (see
 	// diffWorkingTree).
 	listed    sync.Once
@@ -62,29 +71,58 @@ var ErrNoDirectory = errors.New("the directory does not exist")
 // repository is opted in is told from these and from calls that read
 // objects alone, and a repository that is not opted in needs nothing more.
 // A git too old for the working-tree diffs is asked without the options it
-// lacks, and Supported reports it.
+// lacks, and Supported reports it. The folders agents can write are worked
+// out from files before git is first looked up (see newSession); git's
+// answer adds none of its own (SR-23d): the root is the folder the engine
+// found, and only the worktrees of the common directory it pinned are
+// added, before any other tool is looked up. It is what a command opens:
+// dir's own repository, whatever CLAUDE_PROJECT_DIR names (SR-24e); a hook
+// opens those of its Session.
 func Open(ctx context.Context, dir string) (*Repository, error) {
-	unsupported := gitSupport(ctx, dir)
+	s, err := newSession(newOSFiles(), dir, forCommand)
+	if err != nil {
+		return nil, err
+	}
+	return s.OpenOwn(ctx, dir)
+}
+
+// locateRepository asks git, run by in, where the repository is, and
+// whether that git supports the working-tree diffs, and pins what git
+// found as the repository at, the one the engine found, allows (see
+// anchor.adopt).
+func locateRepository(ctx context.Context, in gitCall, at anchor) (*Repository, error) {
+	unsupported, err := gitSupport(ctx, in)
+	if err != nil {
+		return nil, err
+	}
 	locate := locateAbsolute
 	if unsupported != nil {
 		locate = locateFromTop
 	}
-	repo, err := locate(ctx, dir)
+	found, err := locate(ctx, in, at)
 	if err != nil {
 		return nil, err
 	}
-	repo.unsupported = unsupported
+	repo := at.adopt(found, in.dir)
+	repo.tools, repo.unsupported = in.tools, unsupported
 	return repo, nil
 }
 
-// openError says why git could not find a repository in dir. Only a dir
-// that is not there at all, looked at without following a final symlink,
-// is ErrNoDirectory: a file, a dangling symlink, or a directory git cannot
-// enter or use stays an error of its own.
-func openError(dir string, err error) error {
+// openError says why git could not find a repository in dir, near which
+// the engine found at. Git saying it is in none is decided as
+// anchor.notARepository says, and any other failure with GIT_DIR or
+// GIT_WORK_TREE set in an opted-in repository as anchor.failedByEnvironment
+// says. Only a dir that is not there at all, looked
+// at without following a final symlink, is ErrNoDirectory: a file, a
+// dangling symlink, or a directory git cannot enter or use stays an error
+// of its own.
+func (a anchor) openError(dir string, err error) error {
 	var gitErr *gitError
 	if errors.As(err, &gitErr) && strings.Contains(gitErr.stderr, "not a git repository") {
-		return fmt.Errorf("%s: %w", dir, ErrNotRepository)
+		return a.notARepository(dir, err)
+	}
+	if moved := a.failedByEnvironment(err); moved != nil {
+		return moved
 	}
 	if _, statErr := os.Lstat(dir); errors.Is(statErr, fs.ErrNotExist) {
 		return fmt.Errorf("%s: %w", dir, ErrNoDirectory)
@@ -94,6 +132,11 @@ func openError(dir string, err error) error {
 
 // Root is the absolute path of the working tree.
 func (r *Repository) Root() string { return r.root }
+
+// Tools finds the trusted tools for this repository: none that lies in, or
+// is reached through, the session's folder or any of the repository's
+// working trees.
+func (r *Repository) Tools() *toolpath.Tools { return r.tools }
 
 // Changes lists files that differ between base and the working tree, staged,
 // unstaged and untracked alike, sorted by path, with the tree they were
@@ -197,11 +240,17 @@ func (r *Repository) hasCommit(ctx context.Context, rev string) (bool, error) {
 	return true, nil
 }
 
-// Supported reports why the git installed cannot check this repository
-// safely, or nil: a git older than 2.31 cannot keep the working-tree diffs
-// from running the programs the config names for filters. Only an opted-in
-// repository needs them, so only one is refused.
-func (r *Repository) Supported() error { return r.unsupported }
+// Supported reports why this repository cannot be checked safely here, or
+// nil: git takes it from elsewhere than the engine found it (an error that
+// wraps port.ErrMovedRepository), or a git older than 2.31 cannot keep the
+// working-tree diffs from running the programs the config names for
+// filters. Only an opted-in repository needs them, so only one is refused.
+func (r *Repository) Supported() error {
+	if r.moved != nil {
+		return r.moved
+	}
+	return r.unsupported
+}
 
 // git runs a command that reads objects, refs, the index or the worktree
 // records, and no file through a filter: it needs no filter listing, so a
@@ -229,7 +278,8 @@ func (r *Repository) diffWorkingTree(ctx context.Context, args ...string) ([]byt
 // pinned is how every git call after Open runs: in root, naming the
 // locations Open pinned.
 func (r *Repository) pinned() gitCall {
-	return gitCall{dir: r.root, env: []string{"GIT_DIR=" + r.gitDir, "GIT_COMMON_DIR=" + r.commonDir, "GIT_WORK_TREE=" + r.root}}
+	return gitCall{tools: r.tools, dir: r.root, env: []string{"GIT_DIR=" + r.gitDir, "GIT_COMMON_DIR=" + r.commonDir, "GIT_WORK_TREE=" + r.root},
+		reads: gitReads{root: r.root, gitDir: r.gitDir, commonDir: r.commonDir}}
 }
 
 // neutralised lists the config's filter drivers and gives each empty
@@ -249,10 +299,13 @@ func (r *Repository) neutralised(ctx context.Context) ([]string, error) {
 	return neutralisingEnv(os.Getenv("GIT_CONFIG_COUNT"), drivers)
 }
 
-// gitCall runs git in dir, with env added to the engine's own environment.
+// gitCall runs the git of tools in dir, with env added to the environment
+// of a trusted tool, reading the repository reads names.
 type gitCall struct {
-	dir string
-	env []string
+	tools *toolpath.Tools
+	dir   string
+	env   []string
+	reads gitReads
 }
 
 // Limits of what one git command may print. The repository decides how
@@ -282,19 +335,36 @@ const maxGitStderr = 64 << 10
 // limit bytes: that is an error, not a buffer that grows, and the command
 // stops when the pipe closes.
 func (c gitCall) output(ctx context.Context, limit int, args ...string) ([]byte, error) {
-	cmd := c.command(ctx, args)
+	cmd, err := c.command(ctx, args)
+	if err != nil {
+		return nil, &gitError{args: args, err: err}
+	}
 	stdout := boundedio.New(limit, boundedio.Refuse)
 	stderr := boundedio.New(maxGitStderr, boundedio.KeepHead)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	err := cmd.Run()
+	err = cmd.Run()
 	out, overflow := stdout.Bytes()
 	if overflow != nil {
 		return nil, fmt.Errorf("git %s %w, more than any real repository makes it print, so none of it is read", strings.Join(args, " "), overflow)
 	}
 	if err != nil {
-		return nil, &gitError{args: args, stderr: strings.TrimSpace(stderr.String()), err: err}
+		return nil, failedGit(args, stderr.String(), err)
 	}
 	return out, nil
+}
+
+// failedGit is the error of a git call that ended with err. What git wrote
+// on stderr is kept only when git exited by itself: the starter decides
+// first whether it reached its deadline, was stopped or was ended by a
+// signal, and such a git gave no answer, so nothing it printed before may
+// read as one, "not a git repository" included (SR-22b).
+func failedGit(args []string, stderr string, err error) *gitError {
+	failed := &gitError{args: args, err: err}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		failed.stderr = strings.TrimSpace(stderr)
+	}
+	return failed
 }
 
 // command is the git command line every call shares. safe.bareRepository
@@ -320,10 +390,14 @@ func (c gitCall) output(ctx context.Context, limit int, args ...string) ([]byte,
 // 2.45, stops the fetch before it starts; below, the allowlist and the
 // alias override are the only barrier. The environment's last value of a
 // variable wins, so env overrides what the engine inherited.
-func (c gitCall) command(ctx context.Context, args []string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", append(append(slices.Clone(protectingOptions), "-C", c.dir), args...)...)
-	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_ALLOW_PROTOCOL=%", "GIT_NO_LAZY_FETCH=1"), c.env...)
-	return cmd
+func (c gitCall) command(ctx context.Context, args []string) (*starter.Cmd, error) {
+	cmd, err := c.tools.Program(ctx, "", "git", append(append(slices.Clone(protectingOptions), "-C", c.dir), args...)...)
+	if err != nil {
+		return nil, err
+	}
+	cmd.Env = append(append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_ALLOW_PROTOCOL=%", "GIT_NO_LAZY_FETCH=1"), c.env...)
+	cmd.Inputs = c.reads.inputs(c.dir, args)
+	return cmd, nil
 }
 
 // protectingOptions go before every call's subcommand (see command).

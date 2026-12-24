@@ -15,6 +15,14 @@ import (
 // config file at all. Any other load failure is a different error.
 var ErrConfigNotFound = errors.New("config not found")
 
+// ErrMovedRepository is wrapped by what a Repository's Supported returns
+// when version control takes the repository, or its working tree, from
+// somewhere other than the folder the engine found it in itself (git's
+// core.worktree, GIT_DIR, GIT_WORK_TREE). Whether the repository is opted
+// in is then told without its working tree: only an opted-in one is
+// refused.
+var ErrMovedRepository = errors.New("the repository is not where the engine found it")
+
 // ConfigSource loads and validates the project config, resolved against
 // the convention packs available to it.
 type ConfigSource interface {
@@ -97,8 +105,9 @@ type Repository interface {
 	Tracked(ctx context.Context, rev, path string) (bool, error)
 	// Supported reports why the repository cannot be checked safely here,
 	// such as a version control tool too old for the protections Changes
-	// relies on, or nil. Tracked works either way, so whether a repository
-	// is opted in can always be told.
+	// relies on, or one that takes the repository from elsewhere (an error
+	// that wraps ErrMovedRepository), or nil. Tracked works either way, so
+	// whether a repository is opted in can always be told.
 	Supported() error
 }
 
@@ -131,8 +140,9 @@ type ShellChecker interface {
 type BuildTools interface {
 	// Gofmt returns the files that are not gofmt-formatted.
 	Gofmt(ctx context.Context, files []string) ([]string, error)
-	// GoVet runs go vet on every package of the module in dir.
-	GoVet(ctx context.Context, dir string) ([]domain.LintIssue, error)
+	// GoVet runs go vet on every package of the module in dir, with the
+	// toolchain picked there for run, whose checks passed.
+	GoVet(ctx context.Context, dir string, run domain.GoRun) ([]domain.LintIssue, error)
 	// TypeCheck runs the project's own tsc --noEmit for the tsconfig in dir.
 	TypeCheck(ctx context.Context, dir string) ([]domain.LintIssue, error)
 	// TSConfig returns the effective tsconfig of dir, extends resolved, as
@@ -172,8 +182,9 @@ type ForeignCoverageSource interface {
 // TestRunner runs test suites with line coverage. Directories are
 // repository-relative. An error means the suite could not run at all.
 type TestRunner interface {
-	// GoTest runs go test with a coverage profile for the module in dir.
-	GoTest(ctx context.Context, dir string) (TestResult, error)
+	// GoTest runs go test with a coverage profile for the module in dir,
+	// with the toolchain picked there for run, whose checks passed.
+	GoTest(ctx context.Context, dir string, run domain.GoRun) (TestResult, error)
 	// PythonTest runs unittest discovery for the project in dir.
 	PythonTest(ctx context.Context, dir string) (TestResult, error)
 	// Command runs a component's own test recipe from dir and reads its
@@ -223,15 +234,35 @@ type IntegrityTools interface {
 }
 
 // GoEnvironment says what GOFLAGS the go command would run with, where it
-// keeps its caches and whether it can write there. It reads and probes
-// only; it never sets a variable.
+// keeps its caches and whether it can write there, and what the trusted go
+// is. It reads and probes only; it never sets a Go variable.
 type GoEnvironment interface {
-	// GoSettings is GOCACHE, GOMODCACHE and GOPATH as `go env` reports them,
-	// run with the engine's environment, unchanged, and GOFLAGS in each
-	// place it is set: the environment, and the GOENV file, which a set
-	// environment hides from go env. With an error, the GOFLAGS read before
-	// it are still set: the environment's is known without go env.
+	// GoSettings is GOCACHE, GOMODCACHE, GOPATH, GOVERSION, GOSUMDB and
+	// GOPROXY as `go env` reports them, run with GOTOOLCHAIN=local and every
+	// other Go variable as the user set it, and GOFLAGS in each place it is
+	// set: the environment, and the GOENV file, which a set environment
+	// hides from go env. With an error, the GOFLAGS read before it are still
+	// set: the environment's is known without go env.
 	GoSettings(ctx context.Context) (domain.GoSettings, error)
+	// GoEnvFileToolchain is GOTOOLCHAIN as the GOENV file sets it, or as
+	// $GOROOT/go.env does where the file sets none, read without switching
+	// to the toolchain it names: trusted is the trusted go's GOVERSION,
+	// which must be a release (domain.GoTrustedProblem).
+	GoEnvFileToolchain(ctx context.Context, trusted string) (string, error)
+	// GoModCacheOrigin is where GOMODCACHE was set: in the environment or
+	// the GOENV file, directly or through GOPATH, or nowhere.
+	GoModCacheOrigin(ctx context.Context) (domain.GoModCacheOrigin, error)
+	// CheckOutsideAgentFolders is nil when path, absolute, lies in no
+	// folder agents can write and no link on the way to it leads through
+	// one; otherwise it says which, or why that cannot be told.
+	CheckOutsideAgentFolders(path string) error
+	// GoEnvFile is each of names as the GOENV file (`go env -w`) sets it and
+	// as its default, in the order of names, read without starting any
+	// program but the go command, and with each name unset in the
+	// environment, so the user's own setting hides neither. It sets GOROOT
+	// to its default to read the rest when the file's GOROOT keeps the go
+	// command from running, and says so in that setting's Refused.
+	GoEnvFile(ctx context.Context, names []string) ([]domain.GoEnvSetting, error)
 	// ProbeWritable creates, with O_EXCL, and removes a file of an
 	// unpredictable name in dir, or in its nearest ancestor that exists,
 	// leaving nothing behind; an error says why it cannot.
@@ -283,10 +314,11 @@ type AttemptStore interface {
 	Reset(key string) error
 }
 
-// ToolLocator finds executables. Locate returns an error describing why name
-// cannot be run.
+// ToolLocator finds executables. Locate returns an error describing why none
+// of the tool's names can be run. A trusted tool that only a place agents
+// write offers cannot be: the error then says where it is.
 type ToolLocator interface {
-	Locate(name string) error
+	Locate(tool domain.ToolRequirement) error
 }
 
 // GateInput is what every gate receives.

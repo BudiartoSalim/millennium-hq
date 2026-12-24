@@ -2,7 +2,9 @@ package gitrepo
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os/exec"
 	"strconv"
 	"strings"
 )
@@ -24,19 +26,27 @@ func (v gitVersion) atLeast(o gitVersion) bool {
 func (v gitVersion) String() string { return fmt.Sprintf("%d.%d", v.major, v.minor) }
 
 // gitSupport asks git for its version and says why it cannot run the
-// working-tree diffs safely, or nil when it can. It never fails Open: any
-// git can tell whether a repository is opted in, and only an opted-in
-// repository needs the diffs.
-func gitSupport(ctx context.Context, dir string) error {
-	out, err := gitCall{dir: dir}.output(ctx, maxLineOutput, "version")
+// working-tree diffs safely, or nil when it can. A git that answers with a
+// failure, or with a version the engine cannot read, does not fail Open:
+// any git can tell whether a repository is opted in, and only an opted-in
+// repository needs the diffs. A git that gave no answer at all (it reached
+// its deadline, was stopped or ended by a signal, or could not start) is
+// the error: read as an older git, it would send Open down the older-git
+// path, whose next call would then be the one reported, with no time left
+// (QT-1).
+func gitSupport(ctx context.Context, in gitCall) (unsupported, err error) {
+	out, err := in.output(ctx, maxLineOutput, "version")
+	if err != nil && !errors.As(err, new(*exec.ExitError)) {
+		return nil, fmt.Errorf("ask git for its version: %w", err)
+	}
 	if err != nil {
-		return fmt.Errorf("ask git for its version: %w", err)
+		return fmt.Errorf("ask git for its version: %w", err), nil
 	}
 	v, err := parseGitVersion(trimLine(out))
 	if err != nil {
-		return err
+		return err, nil
 	}
-	return checkGitVersion(v)
+	return checkGitVersion(v), nil
 }
 
 // parseGitVersion reads `git version` output: "git version 2.53.0", with

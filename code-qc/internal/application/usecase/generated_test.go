@@ -51,7 +51,7 @@ func (markerSource) ChangedLines(context.Context, string, string) (domain.LineSe
 // markerRunner runs the module's tests, which never execute line 4.
 type markerRunner struct{}
 
-func (markerRunner) GoTest(context.Context, string) (port.TestResult, error) {
+func (markerRunner) GoTest(context.Context, string, domain.GoRun) (port.TestResult, error) {
 	return port.TestResult{Coverage: domain.Coverage{generatedFile: {4: 0}}}, nil
 }
 
@@ -63,14 +63,28 @@ func (markerRunner) Command(context.Context, string, domain.TestRecipe) (port.Te
 	return port.TestResult{}, errors.New("no recipe here")
 }
 
-// markerGoEnv has a build cache the go command can write.
+// markerGoEnv has a build cache the go command can write, a GOENV file
+// that sets nothing, and a trusted go 1.26 with its module cache outside
+// every agent folder.
 type markerGoEnv struct{}
 
 func (markerGoEnv) GoSettings(context.Context) (domain.GoSettings, error) {
-	return domain.GoSettings{Caches: domain.GoCaches{Build: "/cache/go-build"}}, nil
+	return domain.GoSettings{Caches: domain.GoCaches{Build: "/cache/go-build", Modules: "/cache/mod"}, Trusted: domain.GoTrusted{Version: "go1.26.0"}}, nil
+}
+
+func (markerGoEnv) GoEnvFile(context.Context, []string) ([]domain.GoEnvSetting, error) {
+	return nil, nil
 }
 
 func (markerGoEnv) ProbeWritable(string) error { return nil }
+
+func (markerGoEnv) GoEnvFileToolchain(context.Context, string) (string, error) { return "auto", nil }
+
+func (markerGoEnv) GoModCacheOrigin(context.Context) (domain.GoModCacheOrigin, error) {
+	return domain.GoModCacheDefault, nil
+}
+
+func (markerGoEnv) CheckOutsideAgentFolders(string) error { return nil }
 
 // markerFinder knows one module, at svc.
 type markerFinder struct{}

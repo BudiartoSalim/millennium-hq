@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"millennium-code-qc/internal/infrastructure/toolpath"
 )
 
 // gitDirLayout is where a test repository keeps its git directory.
@@ -90,7 +92,7 @@ func assertSameSet(t *testing.T, got, want []string) {
 // A repository decides how much git prints, so the listing is bounded.
 func TestWorktreeListIsBounded(t *testing.T) {
 	main, _, _ := worktreeRepo(t)
-	in := gitCall{dir: main}
+	in := gitCall{tools: toolpath.New(NewResolver()), dir: main}
 	_, err := in.output(t.Context(), 16, "worktree", "list", "--porcelain")
 	if err == nil || !strings.Contains(err.Error(), "printed more than 16 bytes") {
 		t.Fatalf("err = %v, want the output limit", err)
@@ -189,7 +191,8 @@ func TestOtherWorktreesReadsAPathWithANewline(t *testing.T) {
 // git lists only the worktree records that have a gitdir file to name the
 // worktree, so where git lists them, an entry without one, which an agent
 // can make under the records, must not make room in the count for a
-// record forged by a path with a newline.
+// record forged by a path with a newline. One whose gitdir is no regular
+// file is refused outright (see swappedpipe_unix_test.go).
 func TestOtherWorktreesCountsOnlyRecordsGitLists(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows file names cannot hold a newline")
@@ -200,8 +203,7 @@ func TestOtherWorktreesCountsOnlyRecordsGitLists(t *testing.T) {
 			mkdir(t, dir)
 			writeFile(t, filepath.Join(dir, "gitdir"), "")
 		},
-		"a gitdir directory": func(t *testing.T, dir string) { mkdir(t, filepath.Join(dir, "gitdir")) },
-		"a file":             func(t *testing.T, dir string) { writeFile(t, dir, "x") },
+		"a file": func(t *testing.T, dir string) { writeFile(t, dir, "x") },
 		"a gitdir file that cannot be read": func(t *testing.T, dir string) {
 			if os.Geteuid() == 0 {
 				t.Skip("root reads a file whatever its mode")
@@ -295,4 +297,23 @@ func errorMatches(err error, want string) bool {
 		return err == nil
 	}
 	return err != nil && strings.Contains(err.Error(), want)
+}
+
+// The guard lists the worktrees from the records Open read before its first
+// git call, so a hook reads them once (PERF-1): a record broken after Open
+// changes nothing. A repository whose records Open did not read has them
+// read when asked, and a broken one blocks.
+func TestOtherWorktreesReadsTheRecordsOnce(t *testing.T) {
+	main, common, linked, gone := worktreeRepoIn(t, dotGit)
+	repo := open(t, main)
+	writeFile(t, recordFile(common, "agent", "gitdir"), "/x\x00/y/.git\n")
+	got, err := repo.OtherWorktrees(t.Context())
+	if err != nil {
+		t.Fatalf("OtherWorktrees after a record broke: %v", err)
+	}
+	assertSameSet(t, got, []string{linked, gone})
+	unread := &Repository{root: repo.root, gitDir: repo.gitDir, commonDir: repo.commonDir}
+	if _, err := unread.OtherWorktrees(t.Context()); !errorMatches(err, "holds a NUL byte") {
+		t.Fatalf("records Open did not read: err = %v; want the broken record refused", err)
+	}
 }

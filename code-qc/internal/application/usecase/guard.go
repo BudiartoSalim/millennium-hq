@@ -2,7 +2,9 @@ package usecase
 
 import (
 	"context"
+	"errors"
 
+	"millennium-code-qc/internal/application/port"
 	"millennium-code-qc/internal/domain"
 )
 
@@ -23,7 +25,7 @@ func (u *GuardToolCall) Execute(ctx context.Context, call domain.ToolCall) domai
 	cfg, enabled, err := u.config.Execute(ctx)
 	if err != nil {
 		if domain.IsWriteTool(call.Tool) {
-			return domain.GuardDecision{Deny: true, Reason: "millennium-code-qc: the config cannot be read, so file changes are blocked until a human fixes it: " + err.Error()}
+			return domain.GuardDecision{Deny: true, Reason: undecidedReason(err)}
 		}
 		return domain.GuardDecision{}
 	}
@@ -31,4 +33,15 @@ func (u *GuardToolCall) Execute(ctx context.Context, call domain.ToolCall) domai
 		return domain.GuardDecision{}
 	}
 	return domain.Guard(cfg, call)
+}
+
+// undecidedReason says why a write is denied when the config cannot be
+// loaded: the config cannot be read, or the repository is opted in but git
+// takes it from elsewhere, so which paths are protected is unknown.
+func undecidedReason(err error) string {
+	what := "the config cannot be read, so file changes are blocked until it is fixed"
+	if errors.Is(err, port.ErrMovedRepository) {
+		what = "file changes are blocked until where git takes this repository from is fixed"
+	}
+	return domain.ReasonPrefix + what + " (" + domain.UserOnlyFix + "): " + err.Error()
 }

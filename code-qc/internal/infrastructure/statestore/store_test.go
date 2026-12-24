@@ -86,3 +86,29 @@ func assertUntrusted(t *testing.T, s *Store, want string) {
 		}
 	}
 }
+
+// SR-22f2, U-12: a Reset with no count to forget writes nothing and
+// creates no folder, chosen or the shared fallback, so a Stop that passes
+// leaves the disk as it was. Where the OS reports no owner the engine
+// checks (Windows), Reset in the fallback refuses, as every use of it does
+// (SR-28), and creates no folder either.
+func TestResetCreatesNoFolder(t *testing.T) {
+	tests := []struct {
+		place domain.StateFolderPlace
+		// refusal is what Reset's error says; empty, Reset succeeds.
+		refusal string
+	}{
+		{domain.StateFolderChosen, ""},
+		{domain.StateFolderSharedTemp, sharedFallbackRefusal},
+	}
+	for _, tt := range tests {
+		dir := filepath.Join(t.TempDir(), "a", "state")
+		err := New(dir, tt.place).Reset("k")
+		if (err != nil) != (tt.refusal != "") || err != nil && !strings.Contains(err.Error(), tt.refusal) {
+			t.Fatalf("place %v: Reset = %v, want the refusal %q (none: nothing to forget)", tt.place, err, tt.refusal)
+		}
+		if _, err := os.Lstat(filepath.Dir(dir)); !os.IsNotExist(err) {
+			t.Fatalf("place %v: Reset created a folder: %v", tt.place, err)
+		}
+	}
+}

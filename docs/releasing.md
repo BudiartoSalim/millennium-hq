@@ -30,6 +30,10 @@ so a published binary can only be one built from reviewed source.
 
 ## Steps
 
+Run the scripts on Linux or macOS; on Windows, run them in WSL.
+`scripts/verify.sh` and `scripts/release-build.sh` refuse to start anywhere
+else, Git Bash included.
+
 1. On a branch, with the code to release merged:
 
    ```
@@ -109,9 +113,11 @@ scripts get every value through `env`, never through `${{ }}`.
 every push to `main`, on a pinned `windows-2025` runner. The engine has
 Windows-only code that no Linux run reaches: the path walk that follows
 directory junctions and volume mount points, the respelling of 8.3 short
-names, and the call that lists where Windows mounts a volume. The job runs
-`go vet ./...`, the tests of `gitrepo`, `statestore`, `domain` and
-`interface/cli`, and
+names, the call that lists where Windows mounts a volume, and how trusted
+tools and node are started there (`PATH` quoting,
+`NoDefaultCurrentDirectoryInExePath`, the length of node's command line).
+The job runs `go vet ./...`, the tests of `gitrepo`, `statestore`,
+`toolpath`, `tsrelease`, `domain` and `interface/cli`, and
 the end-to-end hook test through a junction
 (`TestHookFollowsJunctionsOnWindows`), and fails unless the junction tests
 and the state folder's Windows test (`TestSharedFolderAlwaysBlocksOnWindows`:
@@ -130,6 +136,45 @@ such as on a machine without `mountvol`, the test reports a skip in its
 log and the rest still runs. A folder-mounted second volume cannot be
 made on a hosted runner, so that case is covered by the Linux tests with a
 fake file system (`TestWalkFollowsVolumesWhereWindowsMountsThem`).
+
+## The list of TypeScript releases
+
+The engine runs a project's TypeScript only when it is a genuine release
+on its list: `code-qc/internal/infrastructure/tsrelease/releases.json`, which
+it embeds. The list holds every stable release from 4.0 to 6.x, each with the
+size and SHA-256 of the files of it the engine reads or runs
+(`lib/typescript.js`, `lib/tsc.js`, `lib/_tsc.js` where the release ships it,
+and the `lib/lib*.d.ts` declarations). It is data, never edited by hand:
+`scripts/typescript-releases.sh` makes it from the npm registry.
+
+Run it when TypeScript publishes a new stable release of 6.x or older, which
+users would otherwise see refused as "not a release millennium runs", and
+before cutting an engine release that should accept it:
+
+```
+bash scripts/typescript-releases.sh
+```
+
+It needs Go and network access to `registry.npmjs.org`, and writes the list
+in place. For each release it first checks the registry signature of
+`typescript@<version>:<integrity>` with npm's public keys, which are pinned
+in `code-qc/internal/infrastructure/tsrelease/maker/keys.go` and never
+fetched; npm's signing key that expired on 2025-01-29 counts only for
+releases published before that day. It then downloads the archive from the
+registry, checks its SHA-512 against the signed integrity hash, and reads it
+in memory; nothing in it is written to disk or run. A missing or wrong
+signature, an unknown key, a wrong hash or a malformed archive fails the
+whole run, and the list is not written. A release already in the list must
+come out the same: published releases never change, so a difference means
+the registry or a key cannot be trusted.
+
+Review the change like code: only new versions should appear. Then run
+`bash scripts/verify.sh` and release the engine as above. If npm adds or
+rotates a signing key, the run fails with "not one of npm's pinned keys":
+take the new key from `https://registry.npmjs.org/-/npm/v1/keys`, confirm
+it against npm's announcement, and add it to `keys.go` in its own reviewed
+change. The tool's tests run offline from
+`scripts/fixtures/typescript-releases/` in the engine's test suite.
 
 ## When the Go version changes
 

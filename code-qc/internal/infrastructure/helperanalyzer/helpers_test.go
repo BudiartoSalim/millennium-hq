@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/toolpath"
+	"millennium-code-qc/internal/infrastructure/tsrelease"
 )
 
 func repoWith(t *testing.T, files map[string]string) string {
@@ -62,15 +64,6 @@ func constructKinds(facts domain.FileFacts) []string {
 	return kinds
 }
 
-func pythonCommand(t *testing.T) []string {
-	t.Helper()
-	path, err := exec.LookPath("python3")
-	if err != nil {
-		t.Fatalf("python3 is required for these tests: %v", err)
-	}
-	return []string{path}
-}
-
 // typeScriptFixture returns a directory holding node_modules/typescript (a
 // classic-API TypeScript, 6 or older), from MILLENNIUM_TYPESCRIPT. The
 // package is not a dependency of this repository; scripts/verify.sh refuses
@@ -101,4 +94,11 @@ func linkTypeScript(t *testing.T, project, fixture string) {
 	if err := os.Symlink(filepath.Join(fixture, "node_modules", "typescript"), filepath.Join(project, "node_modules", "typescript")); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// newTypeScript is the TypeScript analyzer of the repository at root, with
+// the trusted tools and compilers of its own.
+func newTypeScript(t *testing.T, root string, tools *toolpath.Tools) *Analyzer {
+	t.Helper()
+	return TypeScript(t.Context(), root, tools, tsrelease.New(root, tools))
 }

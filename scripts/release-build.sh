@@ -15,6 +15,16 @@
 # Written for the bash 3.2 that macOS ships.
 set -euo pipefail
 
+# Elsewhere, Git Bash included, the build is untested: its hashes go into the
+# lock every user's launcher trusts.
+case "$(uname -s)" in
+Linux | Darwin) ;;
+*)
+	echo "release-build: this script runs on Linux and macOS only; on Windows, run it in WSL." >&2
+	exit 2
+	;;
+esac
+
 go_version="go1.26.10"
 repo_url="https://github.com/BudiartoSalim/millennium-hq"
 targets="linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64"

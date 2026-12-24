@@ -10,6 +10,11 @@ import (
 	"testing"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/goenv"
+	"millennium-code-qc/internal/infrastructure/goenv/fakego"
+	"millennium-code-qc/internal/infrastructure/toolpath"
+	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
+	"millennium-code-qc/internal/infrastructure/tsrelease"
 )
 
 func repoWith(t *testing.T, files map[string]string) string {
@@ -27,6 +32,27 @@ func repoWith(t *testing.T, files map[string]string) string {
 	return root
 }
 
+// newTools is the build tools of the repository at root, with the trusted
+// tools, the TypeScript compilers of its own, and Go
+// toolchains the trusted go picks, as the engine's are.
+func newTools(t *testing.T, root string, trusted *toolpath.Tools) *Tools {
+	t.Helper()
+	return newToolsPinning(t, root, trusted, goenv.NewToolchains(goenv.New(root, trusted)))
+}
+
+// newToolsPinning is newTools with the Go toolchains toolchains gives.
+func newToolsPinning(t *testing.T, root string, trusted *toolpath.Tools, toolchains goenv.Pinner) *Tools {
+	t.Helper()
+	return New(root, trusted, tsrelease.New(root, trusted), toolchains)
+}
+
+// trustedRun is the run of the trusted go of trusted at root, checked as
+// the gates' Go preflight checks it.
+func trustedRun(t *testing.T, root string, trusted *toolpath.Tools) domain.GoRun {
+	t.Helper()
+	return fakego.CheckedRun(t, goenv.New(root, trusted))
+}
+
 func TestGofmtAndVet(t *testing.T) {
 	root := repoWith(t, map[string]string{
 		"svc/go.mod":      "module svc\n\ngo 1.25\n",
@@ -35,12 +61,13 @@ func TestGofmtAndVet(t *testing.T) {
 		"svc/sub/vet.go":  "package sub\n\nimport \"fmt\"\n\nfunc V() { fmt.Printf(\"%d\", \"x\") }\n",
 		"svc/sub/vet2.go": "package sub\n",
 	})
-	tools := New(root, "")
+	trusted := toolpathtest.Trusted()
+	tools := newTools(t, root, trusted)
 	unformatted, err := tools.Gofmt(t.Context(), []string{"svc/ok.go", "svc/messy.go"})
 	if err != nil || !slices.Equal(unformatted, []string{"svc/messy.go"}) {
 		t.Fatalf("Gofmt = %q, %v", unformatted, err)
 	}
-	issues, err := tools.GoVet(t.Context(), "svc")
+	issues, err := tools.GoVet(t.Context(), "svc", trustedRun(t, root, trusted))
 	if err != nil {
 		t.Fatalf("GoVet: %v", err)
 	}
@@ -54,27 +81,27 @@ func TestGoVetReportsCompileErrorsAsIssues(t *testing.T) {
 		"go.mod":    "module m\n\ngo 1.25\n",
 		"broken.go": "package m\n\nfunc F() { undefinedThing() }\n",
 	})
-	issues, err := New(root, "").GoVet(t.Context(), "")
+	trusted := toolpathtest.Trusted()
+	issues, err := newTools(t, root, trusted).GoVet(t.Context(), "", trustedRun(t, root, trusted))
 	if err != nil || len(issues) == 0 || issues[0].File != "broken.go" || issues[0].Line != 3 {
 		t.Fatalf("issues = %+v, %v; want the compile error as an issue", issues, err)
 	}
 }
 
-func typeScriptFixture(t *testing.T) (node, fixture string) {
+func typeScriptFixture(t *testing.T) string {
 	t.Helper()
-	fixture = os.Getenv("MILLENNIUM_TYPESCRIPT")
+	fixture := os.Getenv("MILLENNIUM_TYPESCRIPT")
 	if fixture == "" {
 		t.Skip("MILLENNIUM_TYPESCRIPT is not set; see AGENTS.md for the vetted TypeScript test fixture")
 	}
-	node, err := exec.LookPath("node")
-	if err != nil {
+	if _, err := exec.LookPath("node"); err != nil {
 		t.Fatalf("node is required: %v", err)
 	}
-	return node, fixture
+	return fixture
 }
 
 func TestTypeCheckAndTSConfig(t *testing.T) {
-	node, fixture := typeScriptFixture(t)
+	fixture := typeScriptFixture(t)
 	root := repoWith(t, map[string]string{
 		"tsconfig.base.json":    `{ "compilerOptions": { "strict": true } }`,
 		"web/tsconfig.json":     `{ "extends": "../tsconfig.base.json", "compilerOptions": { "noEmit": true, "strictNullChecks": false }, "include": ["src"] }`,
@@ -91,7 +118,7 @@ func TestTypeCheckAndTSConfig(t *testing.T) {
 	if err := os.Symlink(filepath.Join(fixture, "node_modules"), filepath.Join(root, "node_modules")); err != nil {
 		t.Fatal(err)
 	}
-	tools := New(root, node)
+	tools := newTools(t, root, toolpathtest.Trusted())
 	issues, err := tools.TypeCheck(t.Context(), "web")
 	if err != nil {
 		t.Fatalf("TypeCheck: %v", err)
@@ -111,16 +138,17 @@ func TestTypeCheckAndTSConfig(t *testing.T) {
 
 func TestTypeCheckWithoutTypeScriptFailsClosed(t *testing.T) {
 	root := repoWith(t, map[string]string{"web/tsconfig.json": "{}"})
-	if _, err := New(root, "/usr/bin/node").TypeCheck(t.Context(), "web"); err == nil || !strings.Contains(err.Error(), "npm ci") {
+	if _, err := newTools(t, root, toolpathtest.Trusted()).TypeCheck(t.Context(), "web"); err == nil || !strings.Contains(err.Error(), "npm ci") {
 		t.Fatalf("err = %v, want an install hint", err)
 	}
-	if _, err := New(root, "").TypeCheck(t.Context(), "web"); err == nil || !strings.Contains(err.Error(), "node was not found") {
+	t.Setenv("PATH", t.TempDir())
+	if _, err := newTools(t, root, toolpathtest.Trusted()).TypeCheck(t.Context(), "web"); err == nil || !strings.Contains(err.Error(), `cannot be type-checked: exec: "node"`) {
 		t.Fatalf("err = %v, want node missing", err)
 	}
 }
 
 func TestParsers(t *testing.T) {
-	tools := New("/repo", "")
+	tools := newTools(t, "/repo", toolpathtest.Trusted())
 	mypy := "pkg/a.py:7: error: Incompatible types in assignment  [assignment]\npkg/b.py:2:5: error: Name \"x\" is not defined  [name-defined]\nnote: something\n"
 	got := tools.parse("svc", mypy, mypyIssue, func(m []string) domain.LintIssue {
 		return domain.LintIssue{File: m[1], Line: atoi(m[2]), Code: m[4], Message: m[3]}
@@ -145,7 +173,7 @@ func TestParsers(t *testing.T) {
 func TestGoEnv(t *testing.T) {
 	root := repoWith(t, map[string]string{"go.mod": "module m\n\ngo 1.25\n"})
 	t.Setenv("GOINSECURE", "example.com")
-	env, err := New(root, "").GoEnv(t.Context(), "")
+	env, err := newTools(t, root, toolpathtest.Trusted()).GoEnv(t.Context(), "")
 	if err != nil || env["GOINSECURE"] != "example.com" {
 		t.Fatalf("GoEnv = %v, %v", env, err)
 	}
@@ -155,14 +183,14 @@ func TestGoEnv(t *testing.T) {
 }
 
 func TestNpmAuditSignatures(t *testing.T) {
-	if err := New(t.TempDir(), "").NpmAuditSignatures(t.Context(), ""); err != nil {
+	if err := newTools(t, t.TempDir(), toolpathtest.Trusted()).NpmAuditSignatures(t.Context(), ""); err != nil {
 		t.Fatalf("nothing installed means nothing to verify: %v", err)
 	}
 	if _, err := exec.LookPath("npm"); err != nil {
 		t.Skip("npm is not installed")
 	}
 	root := repoWith(t, map[string]string{"node_modules/.keep": ""})
-	if err := New(root, "").NpmAuditSignatures(t.Context(), ""); err == nil {
+	if err := newTools(t, root, toolpathtest.Trusted()).NpmAuditSignatures(t.Context(), ""); err == nil {
 		t.Fatal("npm audit signatures on a project without a lockfile must fail, not pass")
 	}
 }

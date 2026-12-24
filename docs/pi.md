@@ -56,6 +56,19 @@ the plugin's launcher, exactly as the Claude Code hooks do.
 | `tool_call` | The guard checks `read`, `edit`, `write`, `grep`, `find`, `ls`, `bash` and `powershell`, including calls a codemode script makes. A call the guard cannot check (no engine, a timeout, unexpected output) is blocked. |
 | `agent_before_settle` | When an agent finishes, the fast tier of the gates runs. While it fails, the findings go back to the agent and pi continues the run, up to 3 times in a row; then you get a warning that the work is **not** done. |
 
+Each hook checks the repositories that
+[Which repositories the hooks check](hooks.md#which-repositories-the-hooks-check)
+describes. pi sets no `CLAUDE_PROJECT_DIR` and runs every hook in the
+folder its process started in, so that folder stands for the session's
+folder: the repository it lies in, and every opted-in repository around
+it, are checked on every tool call and every finish, and a folder from
+there up to the root that holds `.millennium/config.json` but no `.git`
+(a renamed `.git`) blocks every hook. An agent that `millennium_agent`
+starts in a worktree under `.pi/worktrees/` is a pi process of its own,
+so its worktree is its session's folder, with your checkout around it:
+when it finishes, the gates run in both, and failing work left in your
+checkout sends it back too.
+
 The guard resolves each tool's path the way pi does (`@` prefix, `~`,
 `file://` URLs, relative paths) and writes the absolute path back into the
 call, so the tool touches the file that was checked.
@@ -141,6 +154,30 @@ millennium's off.
   afterwards. Agents inherit pi's environment, so to keep them out of your
   caches, start pi with `GOCACHE` and `GOMODCACHE` pointing at scratch
   directories, or run pi in a container.
+- **Tools outside the repository.** The engine runs no `git`, `go`,
+  `node`, Python, `bash` or `shellcheck` from the repository or its
+  worktrees (see
+  [Checks: the programs the engine runs](checks.md#the-programs-the-engine-runs)),
+  but with no sandbox an agent can write any folder you can, such as
+  `~/.local/bin`, and a tool it puts there on `PATH` runs from the gates.
+  pi sets no `CLAUDE_PROJECT_DIR`, so the folders agents write are worked
+  out from the working directories alone (each hook's is the folder its pi
+  process started in), and the engine keeps its copies
+  of TypeScript in your user cache directory. The extension's own git
+  calls, which make agents' worktrees, take `git` from pi's `PATH`.
+- **A renamed session folder leaves the project unchecked.** pi sets no
+  `CLAUDE_PROJECT_DIR`, so the hooks take the folder pi started in, each
+  hook's working directory, as the session's folder, and find the project
+  from it as it is when the hook runs. With no sandbox, an agent that can
+  rename that folder, or replace it with a link to an empty folder, leaves
+  the project unchecked: its Stops pass and the guard applies none of the
+  project's rules. The extension will pin the session folder's identity
+  when the session starts, in the next change. Until then, run pi in a
+  container or VM where the folder that holds the project is read-only, so
+  that no agent can rename the project's folder, and run the final
+  `millennium-code-qc gate --tier full --require-config` yourself in the
+  project before you take the work. See
+  [Hooks: which repositories the hooks check](hooks.md#which-repositories-the-hooks-check).
 - **Your own extensions and settings.** An extension you install runs inside
   pi with full access and can change any tool call after the guard has
   checked it. Files outside the repository, such as `~/.pi/agent/`, are not

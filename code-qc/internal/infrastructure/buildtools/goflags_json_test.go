@@ -7,6 +7,7 @@ import (
 
 	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/goenv/fakego"
+	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
 )
 
 // Fail closed: a vet issue blocks whatever GOFLAGS the environment carries.
@@ -24,7 +25,7 @@ func TestGoVetReportsIssuesWhateverGOFLAGSSays(t *testing.T) {
 				"v.go":   "package m\n\nimport \"fmt\"\n\n// F is vetted with GOFLAGS=" + goflags + " in " + t.TempDir() + ".\nfunc F() { fmt.Printf(\"%d\", \"x\") }\n",
 			})
 			t.Setenv("GOFLAGS", goflags)
-			issues, err := New(root, "").GoVet(t.Context(), "")
+			issues, err := newTools(t, root, toolpathtest.Trusted()).GoVet(t.Context(), "", trustedRun(t, root, toolpathtest.Trusted()))
 			if err != nil || !slices.ContainsFunc(issues, func(i domain.LintIssue) bool { return i.File == "v.go" && strings.Contains(i.Message, "Printf") }) {
 				t.Fatalf("GoVet = %+v, %v; want the printf issue of v.go: GOFLAGS=%s hid it", issues, err, goflags)
 			}
@@ -40,9 +41,9 @@ func TestGoVetWithoutFix(t *testing.T) {
 	root := repoWith(t, map[string]string{"go.mod": "module m\n\ngo 1.22\n"})
 	for _, vet := range []string{"go1.25", "quoting"} {
 		t.Run(vet, func(t *testing.T) {
-			fakego.Install(t)
+			toolchain := fakego.Install(t)
 			t.Setenv(fakeGoVet, vet)
-			issues, err := New(root, "").GoVet(t.Context(), "")
+			issues, err := newToolsPinning(t, root, toolpathtest.Trusted(), &fakego.Pinned{Toolchain: toolchain}).GoVet(t.Context(), "", fakego.Run(t))
 			if err != nil || len(issues) != 1 || issues[0].File != "v.go" || issues[0].Line != 5 {
 				t.Fatalf("GoVet = %+v, %v; want the issue of v.go:5", issues, err)
 			}
@@ -55,7 +56,7 @@ func TestGoVetWithoutFix(t *testing.T) {
 func TestGoEnvRefusesOutputWithoutANameItAskedFor(t *testing.T) {
 	root := repoWith(t, map[string]string{"go.mod": "module m\n\ngo 1.22\n"})
 	t.Setenv("GOFLAGS", "-changed")
-	env, err := New(root, "").GoEnv(t.Context(), "")
+	env, err := newTools(t, root, toolpathtest.Trusted()).GoEnv(t.Context(), "")
 	if err == nil || !strings.Contains(err.Error(), "GOSUMDB") || !strings.Contains(err.Error(), "-changed") {
 		t.Fatalf("GoEnv = %v, %v; want an error naming GOSUMDB and -changed", env, err)
 	}

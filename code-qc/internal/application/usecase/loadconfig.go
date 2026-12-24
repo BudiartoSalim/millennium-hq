@@ -46,8 +46,13 @@ func (u *LoadConfig) WithLocal(local port.ConfigSource) *LoadConfig {
 // working tree while still tracked at HEAD is ErrConfigRemoved, not "never
 // opted in", so deleting the file cannot disable the gates. An opted-in
 // repository that cannot be checked safely here is an error; one that is
-// not opted in is never refused for it, as nothing checks it.
+// not opted in is never refused for it, as nothing checks it. A repository
+// version control takes from elsewhere is told opted in without its
+// working tree (see refuseMoved).
 func (u *LoadConfig) Execute(ctx context.Context) (domain.Config, bool, error) {
+	if moved := u.repo.Supported(); errors.Is(moved, port.ErrMovedRepository) {
+		return domain.Config{}, false, u.refuseMoved(ctx, moved)
+	}
 	cfg, enabled, err := u.find(ctx)
 	if err != nil || !enabled {
 		return domain.Config{}, false, err
@@ -56,6 +61,26 @@ func (u *LoadConfig) Execute(ctx context.Context) (domain.Config, bool, error) {
 		return domain.Config{}, false, fmt.Errorf("this repository is opted in, but cannot be checked here: %w", err)
 	}
 	return cfg, true, nil
+}
+
+// refuseMoved refuses a repository that version control takes from
+// somewhere other than where the engine found it, moved, when it is opted
+// in. Its working tree is not the one version control would check, so
+// that is told without it: by the config committed at HEAD, or the local
+// config (SR-23c). One that is not opted in is not checked, so it is not
+// refused; whatever cannot be told is.
+func (u *LoadConfig) refuseMoved(ctx context.Context, moved error) error {
+	committed, err := u.repo.Tracked(ctx, "HEAD", domain.ConfigPath)
+	if err != nil {
+		return fmt.Errorf("%w; and whether %s is committed cannot be told: %w", moved, domain.ConfigPath, err)
+	}
+	if !committed {
+		_, local, err := u.loadLocal()
+		if err != nil || !local {
+			return err
+		}
+	}
+	return fmt.Errorf("this repository is opted in, but cannot be checked here: %w", moved)
 }
 
 // find returns the committed config, else the local one, and whether there

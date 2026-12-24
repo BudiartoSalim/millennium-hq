@@ -3,6 +3,279 @@
 User-facing changes to millennium and its engine, `millennium-code-qc`.
 Releases of the engine are tagged `code-qc/vX.Y.Z` (see docs/releasing.md).
 
+## 0.7.0
+
+Hooks run only trusted code: no program, and no code loaded, from a place
+agents write. The spec is `docs/specs/hook-runs-only-trusted-code.md`; its
+decisions and evidence are in
+`docs/specs/hook-runs-only-trusted-code.decisions.md`.
+
+### Breaking
+
+- **Trusted tools found only in `.venv` or `node_modules/.bin` block.**
+  `git`, `go`, `gofmt`, `node`, the Python of the analyzer helper, `bash`
+  and `shellcheck` are used only from folders agents cannot write: never
+  from the folder the session started in, the repository's working tree,
+  its main checkout or any worktree, reached by name or through a link, so
+  not from the repository's `.venv/bin` or `node_modules/.bin`, which an
+  active virtualenv, `npm run` and `npx` put first on `PATH`. The next copy
+  on `PATH` runs instead; when there is none, the gate blocks with
+  `tool-missing`, naming where the ignored copy is, and for `git` every
+  hook blocks. A Python found only in the repository's `.venv` blocks:
+  install Python 3.10 or newer outside the repository, and at least as new
+  as the Python syntax your project uses: the helper parses with that
+  Python, never a newer one in a repository virtualenv. Relative and empty
+  `PATH` entries are ignored. Test suites, mypy and `npm` still run with
+  your `PATH`, a virtualenv's included. See docs/checks.md.
+- **Only genuine TypeScript releases run.** The TypeScript checks run only
+  a stable release from 4.0 to 6.0.3 whose files the engine reads or runs
+  are byte for byte those npm published, checked against hashes the engine
+  embeds. A patched or modified compiler (`patch-package`, an edited file),
+  a pre-release, a release older than 4.0 and one newer than the engine are
+  refused with `analysis-failed` and `build`'s `tool-failed`, naming the
+  package and the version it claims; `npm ci` restores a genuine one. The
+  engine runs its own copy of the release, kept in the plugin's data
+  directory (`$CLAUDE_PLUGIN_DATA/typescript`) or the user cache directory
+  (`millennium/typescript`), up to about 19 MB per version, and never in a
+  temporary folder: when neither place can be used (unset, inside the
+  repository or reached through it, not writable), every TypeScript check
+  blocks with one message naming each place, why it could not be used and
+  what to set (`CLAUDE_PLUGIN_DATA`, or the user cache directory, to a
+  folder outside the repository). See docs/checks.md.
+- **`tsc` reuses no build-info file of the project.** It runs with
+  `--tsBuildInfoFile` naming the engine's own file and with
+  `--generateTrace null`, so it writes nothing where `tsconfig.json`'s
+  `tsBuildInfoFile` or `generateTrace` point, and a `.tsbuildinfo` in the
+  repository is never read. The engine's file is new for each run, in an
+  owner-only folder of its own beside its copy of TypeScript
+  (`typescript/tsbuildinfo/`), never in a temporary folder, and removed
+  after the run: `tsc` keeps no state between runs, so no type check rests
+  on what an earlier one recorded, which with
+  `assumeChangesOnlyAffectDirectDependencies` would hide errors in files
+  that import a changed file only indirectly. Each check is a full one.
+- **mypy runs in the full tier only.** It imports the plugins its config
+  names, which are the project's code, so the hooks' fast tier no longer
+  runs it; every fast-tier report says `not run: mypy` (`notRun` in JSON),
+  and a missing mypy blocks only the full tier. Run
+  `millennium-code-qc gate --tier full` for mypy's findings. A passing Stop
+  hook says nothing, so the context a new session or subagent gets says so
+  too.
+- **GOENV file settings that choose a program block the Go tools** (rule
+  `goenv-file` in `build` and `tests`, which cannot be disabled): `GOROOT`,
+  `CC`, `CXX`, `AR`, `FC`, `GCCGO`, `PKG_CONFIG`, `GOCACHEPROG`, `GOAUTH`,
+  the `CGO_*FLAGS` and the `CGO_*FLAGS_ALLOW` set by `go env -w` to other
+  than their defaults. The finding names each with its value and default,
+  and gives the `go env -u` line that removes them. The same settings in
+  the environment are yours and pass. See docs/checks.md.
+- **Go's toolchain is picked, then pinned.** When `go.mod`, `go.work` or
+  `GOTOOLCHAIN` asks for another Go, the trusted `go` picks it with
+  agent-writable folders off `PATH` and its checksum checked against
+  sum.golang.org, and `go vet` and `go test` run that toolchain's go by
+  absolute path with `GOTOOLCHAIN=local` and its `GOROOT`; a wrapper named
+  `go` on `PATH` no longer sees them. These now block once per gate, under
+  the new rule `go-toolchain` in `build` and `tests`, which cannot be
+  disabled, however many modules changed: a `GOMODCACHE` inside the
+  repository or not absolute; a GOENV-file `GOTOOLCHAIN` older than the
+  `go` on `PATH`, or not a release name (fix:
+  `GOTOOLCHAIN=local go env -u GOTOOLCHAIN`); a `go` on `PATH` older than
+  1.23, or a development build. These block per module, as `tool-failed`
+  with a message saying what to do: a picked toolchain inside the
+  repository, or whose `GOVERSION` is not a release name; and a toolchain
+  no verified copy of which can be had (with `GOTOOLCHAIN` in path mode,
+  which never downloads, the message offers only to install it, and it
+  names a copy on your `PATH` that the engine skips, with where and why).
+  A Go version with a vendor's or a distribution's suffix
+  (`go1.23.4-bigcorp`, `go1.24.1 X:boringcrypto`) counts as its release.
+  A lone `file://` `GOPROXY` no longer downloads
+  toolchains unverified, so an air-gapped mirror with `GOSUMDB=off` no
+  longer supplies them: install the `go1.X` outside the repository, or
+  point `GOSUMDB` at a mirror of sum.golang.org. See docs/checks.md.
+- **`MILLENNIUM_CODE_QC` must be an absolute path** of an executable
+  regular file (in Git Bash also `C:/...` or `C:\...`). A bare name or a
+  relative path now exits 2 instead of being looked up on `PATH` or in the
+  hook's working directory. See docs/install.md.
+- **The launcher takes its own tools only from system folders**
+  (`/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`, `/usr/local/bin`,
+  `/run/current-system/sw/bin`, `/mingw64/bin`, `/clangarm64/bin`), never
+  from `PATH`. A `sha256sum`, `curl` or `uname` found only elsewhere (a
+  Homebrew prefix other than `/usr/local`, a user folder) exits 2 naming
+  the tool. See docs/hooks.md.
+- **A worktree record whose `gitdir` is a link is refused** in a
+  repository whose common git directory is not named `.git` (a bare
+  `repo.git` with worktrees, `--separate-git-dir`), as it already was
+  elsewhere: every write blocks until you remove the record, then run
+  `git worktree prune`. A named pipe, a folder or another special file
+  there blocks at once instead of holding git and the hook.
+- **A repository git takes from elsewhere blocks when it is opted in.**
+  With `core.worktree` (in `.git/config`, or in `config.worktree` with
+  `extensions.worktreeConfig`), `GIT_DIR` or `GIT_WORK_TREE` set, git
+  would check another tree than the one agents change, such as a clean
+  copy, so a Stop would pass while the real tree fails. Every hook and
+  command now checks the folder whose `.git` it found itself, and in an
+  opted-in repository blocks with a message naming the setting, its file
+  and how to remove it; a repository that is not opted in passes as
+  before. Start Claude Code or pi without `GIT_DIR` and `GIT_WORK_TREE`
+  (`env -u GIT_DIR -u GIT_WORK_TREE claude`). When `GIT_DIR`,
+  `GIT_CEILING_DIRECTORIES` or a mount boundary makes git find no
+  repository where a working tree holds `.millennium/config.json`, the
+  hooks block instead of passing. See docs/checks.md.
+- **A Stop whose repository cannot be opened is a block, counted.** It
+  was a hook error (exit 2); it now sends the agent back with the reason,
+  like a gate run that cannot decide, and after 3 such Stops in a row the
+  turn ends with a warning to you. See docs/hooks.md.
+- **Every Stop checks the session's project, wherever the agent works.**
+  With `CLAUDE_PROJECT_DIR` set, Stop and SubagentStop run the gates of the
+  project's repository, and of every opted-in repository around it, and
+  the guard protects their rules, whether the agent works inside the
+  project, in a repository made inside it, in a submodule, in a worktree,
+  or in a folder outside every repository; the working directory's own
+  repository is checked as well when it is another opted-in one. So
+  failing work in the project, your own uncommitted edits included, now
+  blocks agents working elsewhere in the session, up to 3 times each; the
+  reason names the session's project and your way out (commit or stash
+  the project's changes, or start the session in the task's folder). No
+  repository ever takes the project's place: a subagent working in its
+  own worktree has its SubagentStop check the project and the worktree,
+  so failing work left in the main checkout sends it back too. Before, a
+  working directory outside the project, a fake submodule or another
+  letter case could leave the project unchecked and its rules writable.
+  Without `CLAUDE_PROJECT_DIR`, as under pi, the hook's working directory,
+  the folder the session started in, stands for it: pi's sessions, and
+  the agents `millennium_agent` starts in `.pi/worktrees/`, now also check
+  every opted-in repository around their folder; their messages name the
+  hook's `cwd`, not `CLAUDE_PROJECT_DIR`, as where the project's folder
+  came from, and a repository around the project is never called the
+  session's project. Without a sandbox, an agent that renames the
+  session's folder can still leave the project unchecked: a known limit
+  until the pi extension pins that folder. See docs/hooks.md and
+  docs/pi.md.
+- **A `CLAUDE_PROJECT_DIR` the engine cannot use blocks every hook**: a
+  relative path, one with a `..` part, or one that names no folder. So
+  does any folder from the session's folder up to the root that holds
+  `.millennium/config.json` but no `.git`, as when the project's `.git`
+  was renamed, also above a repository an agent made in the session's
+  folder, and also under pi. See docs/checks.md.
+
+### Engine
+
+- **Not covered**, documented in docs/checks.md: version-manager shims
+  outside the repository that obey repository files (asdf's
+  `.tool-versions` and `path:` versions); what Claude Code itself starts
+  from `PATH`; project tools in the full tier, which run the project's
+  code; folders outside the repository that agents can write, a Go module
+  cache among them; GOENV settings that a Go release newer than the engine
+  adds. A session started
+  in the root of a file system protects only the repository around its
+  working directory; outside any repository, with no git it can trust, a
+  hook passes unless `GIT_DIR` or `GIT_WORK_TREE` is set.
+- **The analyzer helper's Python runs with `-I -S`**, so a virtualenv's
+  `.pth` files and an editable install's `sitecustomize.py` do not run.
+- **node runs the compiler behind a module guard**: it loads only Node's
+  own modules and the copy's files, without `NODE_OPTIONS`, `NODE_PATH`,
+  `NODE_ENV`, `TS_ETW_MODULE_PATH`, `NODE_COMPILE_CACHE` and
+  `NODE_COMPILE_CACHE_PORTABLE`, and with Node's compile cache off
+  (`NODE_DISABLE_COMPILE_CACHE=1`): nothing checks what a cache holds, and
+  a planted entry would run as code node read from the copy; a plain
+  `--max-old-space-size` from `NODE_OPTIONS` is kept.
+- **A forged or stale worktree record no longer blocks every hook**: a
+  folder counts as a worktree only when its `.git` points back to the
+  record, as git checks, and a refusal because of a folder a record names
+  says which record and how to remove it.
+- **A worktree record through `/proc/self/root` no longer blocks every
+  hook.** A worktree record, `commondir` or `.git` file whose path goes
+  through a per-process path (`/proc/self`, `/proc/thread-self`,
+  `/proc/<pid>`, `/dev/fd`) makes no folder agent-writable. A refusal
+  because of a worktree record shows the record and the worktree quoted.
+- **A named pipe in place of `.git/worktrees` no longer holds every
+  hook.** The records directory is opened without following a link and
+  without waiting on a pipe, even one swapped in after it was looked at; a
+  pipe there now blocks writes at once, naming it. A `.git` file that names
+  no path the engine can tell (an empty one, a NUL byte, or on Windows a
+  path like `/mnt/d/x`) adds no worktree before git runs, as one without
+  `gitdir:` already did.
+- **Files read for analysis refuse a named pipe at once**, even one put in
+  a file's place after it was looked at, as do the reads of worktree
+  records. So do the reads of `go.mod` and the lcov report in the full
+  tier's tests.
+- **No program the engine runs waits without end.** Each runs until a
+  deadline, 10 minutes, or sooner when the run has less time left (test
+  suites keep 15 minutes), and is then stopped, on Linux and macOS with
+  every process it started, and blocks with `tool-failed`, naming the
+  program, its arguments, the deadline and any named pipe, device or
+  socket where it reads. A program a signal ended, or one the engine
+  stopped, is an error too, whatever it printed or its status says: a
+  `mypy` killed while it ran no longer passes. No program gets the
+  engine's stdin, stdout or stderr. On Windows only the program itself is
+  stopped. On Linux and macOS a process that leaves the program's process
+  group (`setsid`) is not stopped with it. git runs the same way: a git call that does not finish blocks
+  the run, naming a named pipe among git's own files (a linked worktree's
+  included), and what a stopped git printed, `not a git repository`
+  included, is never read as an answer. A tool that loads whole packages
+  or a project (`go vet`, `go test`, `tsc`, `mypy`) that does not finish
+  names a named pipe left anywhere in the folders it loads, such as a
+  `.go` file no one gave it, or a file in `src/_internal/` for `tsc` and
+  `mypy`, each looked for by that tool's own rule of what it skips. See docs/checks.md and docs/hooks.md.
+- **Every hook answers within a budget below its harness timeout**: the
+  guard 20 s, Stop and SubagentStop 540 s, SessionStart and SubagentStart
+  100 s. A hook whose programs ran out of time answers as out of budget:
+  the guard denies, a Stop sends the agent back (and counts toward the 3,
+  so the fourth escalates), a briefing fails. A watchdog gives the same
+  answer at the budget even when the engine is stuck in its own work,
+  after killing every program it started, so a guard no longer lets a
+  call through, nor a Stop lets an agent stop unchecked, because the
+  harness gave up first. See docs/hooks.md.
+- **A refused folder is shown quoted**, cut to 200 characters, in every
+  message that names one.
+- **Stops that never answer still escalate, and a quick pass writes
+  nothing.** A Stop is counted once it has run 10 seconds, or when it
+  blocks, so a Stop killed by the harness, cut off by its time budget or
+  crashed after 10 seconds counts toward the 3, and the next one
+  escalates; one that passes within 10 seconds writes nothing to disk. A
+  Stop with no repository to check never touches the counter, and a
+  counter that cannot be written blocks only a Stop that checked an
+  opted-in repository, saying so; a Stop whose budget ran out before it
+  was counted says that stopping again retries, with no advice about the
+  state folder; one whose count was still being written when its budget
+  ran out names the state folder, says its file system may be hung, and
+  that only you can fix it. A counter file that is a named pipe or a link is refused
+  at once. An engine bug that panics anywhere on a Stop's way, from
+  finding the session to answering, is a blocked Stop, counted, so it
+  escalates after 3. See docs/hooks.md.
+- **A closed terminal (`SIGHUP`) ends the engine as `SIGTERM` does**: the
+  hook answers and every program it started is stopped.
+- **A `git version` that did not finish is no longer taken for an older
+  git**: it blocks naming that call and its deadline. When git fails with
+  `GIT_DIR` or `GIT_WORK_TREE` set in an opted-in repository, the message
+  names the variable and how to start without it. A git call that does not
+  finish names a named pipe left as a `.gitignore` or `.gitattributes` in
+  any folder it reads, `testdata`, `.github`, `_tools` and `node_modules`
+  included; `node_modules` is looked through last, so a large one does not
+  hide a pipe in your own folders. See docs/checks.md.
+- **Commands act on their own folder's repository only**: `gate`,
+  `audit`, `scope`, `config explain`, `config apply` and `discover` never
+  act on the session's project instead, and never look for repositories
+  above their own. See docs/cli.md.
+- **tsc build-info folders a killed run left are removed.** The next type
+  check removes `run-*` folders more than 15 minutes old from the engine's
+  private place; a pile of them it cannot remove blocks the type check
+  with the folder to clean. See docs/checks.md.
+- **`go.mod`, the Go files beside changed code and the convention-pack
+  folders are read strictly**: a named pipe or a device there is refused
+  at once, a `go.mod` or a pack folder that is a link is refused, and a Go
+  file may still be a link to a regular file, as `go build` reads it.
+
+### Release and CI
+
+- **`scripts/typescript-releases.sh`** makes the engine's list of genuine
+  TypeScript releases from the npm registry, checking each release's
+  registry signature against npm's pinned keys and its integrity hash. See
+  docs/releasing.md.
+- **`scripts/verify.sh` and `scripts/release-build.sh` run on Linux and
+  macOS only**; elsewhere, Git Bash included, they refuse to start and say
+  to run them in WSL.
+- The Windows workflow also runs the tests of the trusted tool lookup and
+  of the TypeScript runner.
+
 ## 0.6.0
 
 Eval scoring fixes and a re-score mode, Linux CI, and engine hardening from

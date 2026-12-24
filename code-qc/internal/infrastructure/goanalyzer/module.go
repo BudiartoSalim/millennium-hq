@@ -5,15 +5,14 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
-	"os"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/strictfile"
 )
 
 // maxGoModBytes bounds the read of a go.mod; real ones are a few kilobytes.
@@ -72,19 +71,16 @@ func (f *moduleFinder) forFile(file string) (module, error) {
 	}
 }
 
+// read reads the go.mod of the repository-relative dir, if it has one. It
+// is read through strictfile, never through a link nor waiting on a pipe
+// put in its place (SR-20a): a go.mod that is no regular file is an error,
+// since the module it would name is unknown.
 func (f *moduleFinder) read(dir string) (module, bool, error) {
 	goMod := filepath.Join(f.root, filepath.FromSlash(dir), "go.mod")
-	info, err := os.Lstat(goMod)
+	data, err := strictfile.ReadRegular(goMod, maxGoModBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return module{}, false, nil
 	}
-	if err != nil {
-		return module{}, false, fmt.Errorf("inspect %s: %w", goMod, err)
-	}
-	if !info.Mode().IsRegular() {
-		return module{}, false, fmt.Errorf("%s must be a regular file", goMod)
-	}
-	data, err := readLimited(goMod)
 	if err != nil {
 		return module{}, false, err
 	}
@@ -96,22 +92,6 @@ func (f *moduleFinder) read(dir string) (module, bool, error) {
 		dir = ""
 	}
 	return module{path: modPath, dir: dir}, true, nil
-}
-
-func readLimited(name string) ([]byte, error) {
-	file, err := os.Open(name)
-	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", name, err)
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxGoModBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", name, err)
-	}
-	if len(data) > maxGoModBytes {
-		return nil, fmt.Errorf("%s is larger than %d bytes", name, maxGoModBytes)
-	}
-	return data, nil
 }
 
 // ModulePath reads the module directive of a go.mod, for other adapters

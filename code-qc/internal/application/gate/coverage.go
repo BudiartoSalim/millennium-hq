@@ -50,22 +50,23 @@ func (g *Tests) runSuite(ctx context.Context, suite suite) (*domain.Finding, por
 			"component %s has %s code but no test recipe; add \"test\": {\"command\": [...], \"lcov\": \"...\"} to it", suite.component, suite.lang)}, port.TestResult{}
 	}
 	if suite.kind != "go" {
-		return suiteOutcome(ctx, suite, g.runner)
+		return suiteOutcome(suite, func() (port.TestResult, error) { return suite.run(ctx, g.runner) })
 	}
-	if problem, ok := g.goPreflight.check(ctx); ok {
-		return &problem, port.TestResult{}
+	run, problem := g.goPreflight.check(ctx)
+	if problem != nil {
+		return problem, port.TestResult{}
 	}
-	finding, result := suiteOutcome(ctx, suite, g.runner)
+	finding, result := suiteOutcome(suite, func() (port.TestResult, error) { return g.runner.GoTest(ctx, suite.dir, run) })
 	if finding != nil {
 		finding.Message = g.goPreflight.withHint(finding.Message)
 	}
 	return finding, result
 }
 
-// suiteOutcome runs a suite: the finding of a suite that could not run or
-// failed, or its result.
-func suiteOutcome(ctx context.Context, suite suite, runner port.TestRunner) (*domain.Finding, port.TestResult) {
-	result, err := suite.run(ctx, runner)
+// suiteOutcome runs a suite with test: the finding of a suite that could
+// not run or failed, or its result.
+func suiteOutcome(suite suite, test func() (port.TestResult, error)) (*domain.Finding, port.TestResult) {
+	result, err := test()
 	if err != nil {
 		return &domain.Finding{Rule: "tool-failed", Message: fmt.Sprintf("tests of %s: %v", suite.label(), err)}, port.TestResult{}
 	}

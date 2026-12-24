@@ -5,7 +5,11 @@
 #
 #   bash tests/acceptance/run.sh                       # every test
 #   bash tests/acceptance/run.sh tests/acceptance/ac09-git-config-writes.test.mjs
-#   bash tests/acceptance/run.sh --test-name-pattern 'AC-12'
+#   bash tests/acceptance/run.sh --test-name-pattern '^AC-12'          # eval-scoring-and-hardening.md
+#   bash tests/acceptance/run.sh --test-name-pattern '^trusted AC-12'  # hook-runs-only-trusted-code.md
+#
+# The trusted-*.test.mjs tests need MILLENNIUM_TYPESCRIPT and
+# MILLENNIUM_TYPESCRIPT_OLDEST (see README.md); without them they fail.
 #
 # Set ACCEPTANCE_KEEP=1 to keep the temporary directory for inspection.
 set -euo pipefail

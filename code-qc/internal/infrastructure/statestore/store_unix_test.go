@@ -6,12 +6,17 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"millennium-code-qc/internal/domain"
 )
+
+// sharedFallbackRefusal is empty: on Unix the shared temporary directory's
+// fallback is checked, not refused outright (SR-27).
+const sharedFallbackRefusal = ""
 
 // The fallback folder is made owner-only, checked, and counts (SR-27).
 func TestSharedFolderOfTheUsersOwnCounts(t *testing.T) {
@@ -115,5 +120,54 @@ func chmod(t *testing.T, dir string, mode fs.FileMode) {
 	t.Helper()
 	if err := os.Chmod(dir, mode); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// SR-22f3: a counter is read without following a final link and without
+// waiting: a named pipe in its place is refused at once, and so is a link,
+// whatever it points to.
+func TestACounterThatIsNoRegularFileIsRefusedAtOnce(t *testing.T) {
+	tests := []struct {
+		name  string
+		place func(t *testing.T, path string)
+	}{
+		{"a named pipe", func(t *testing.T, path string) {
+			if err := syscall.Mkfifo(path, 0o600); err != nil {
+				t.Skipf("cannot create a named pipe here: %v", err)
+			}
+		}},
+		{"a link to a counter", func(t *testing.T, path string) {
+			target := filepath.Join(t.TempDir(), "count")
+			if err := os.WriteFile(target, []byte("1"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, path); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			tt.place(t, filepath.Join(dir, counterName("k")))
+			if err := incrementWithin(t, dir, time.Second); err == nil || !strings.Contains(err.Error(), "remove that file") {
+				t.Fatalf("Increment = %v, want the counter refused, saying to remove it", err)
+			}
+		})
+	}
+}
+
+// incrementWithin is the error of incrementing a count in dir, failing the
+// test when the increment waits past within.
+func incrementWithin(t *testing.T, dir string, within time.Duration) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { _, err := New(dir, domain.StateFolderChosen).Increment("k"); done <- err }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(within):
+		t.Fatal("Increment waited on the counter")
+		return nil
 	}
 }

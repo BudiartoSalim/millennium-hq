@@ -244,8 +244,12 @@ func IsDocument(p string) bool {
 	return false
 }
 
+// ReasonPrefix starts every reason the engine gives a harness, so that
+// the user can tell who gave it.
+const ReasonPrefix = "millennium-code-qc: "
+
 func deny(format string, args ...any) GuardDecision {
-	return GuardDecision{Deny: true, Reason: "millennium-code-qc: " + fmt.Sprintf(format, args...)}
+	return GuardDecision{Deny: true, Reason: ReasonPrefix + fmt.Sprintf(format, args...)}
 }
 
 func displayPath(p string) string {

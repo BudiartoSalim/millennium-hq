@@ -86,7 +86,7 @@ func runAll(ctx context.Context, gates []port.Gate, in port.GateInput) (domain.R
 	if err := checkDisabled(in.Config, gates); err != nil {
 		return domain.Report{}, err
 	}
-	report := domain.Report{Enabled: true, ChangedFiles: len(in.Changes.Files), LeftOut: in.Changes.LeftOut}
+	report := domain.Report{Enabled: true, ChangedFiles: len(in.Changes.Files), LeftOut: in.Changes.LeftOut, NotRun: domain.ToolsNotRun(in.Config, in.Tier)}
 	for _, g := range gates {
 		report.Results = append(report.Results, runGate(ctx, g, in))
 	}

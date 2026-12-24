@@ -392,6 +392,246 @@ Additional rules:
   sandbox, that holds for any config file git reads. The planned follow-up
   closes the filter class by construction: the engine reads working-tree
   files itself, and git reads only committed objects.
+- **Hooks run only trusted tools** (`docs/specs/hook-runs-only-trusted-code.md`,
+  closing PATH-1 and PATH-2). Hooks run the engine outside the sandbox with
+  the user's rights, and an active virtualenv, `npm run` and `npx` put the
+  repository's own folders first on `PATH`, so a planted `git` or a `.pth`
+  file of a repository virtualenv ran from the hooks (E-1). The engine now
+  tells trusted tools (`git`, `go`, `gofmt`, `node`, the helper's Python,
+  `bash`, `shellcheck`: they read or check code, in every tier) from
+  project tools (the test suites, mypy, `npm`: they run the project's code
+  by purpose, in the full tier only, found on and given the user's `PATH`).
+  `toolpath.Tools` is the one resolver of trusted tools: it takes a copy
+  from `PATH` only when neither its `PATH` folder as written nor any link
+  on the way to the file lies in an agent-writable folder (the session's
+  folder, `CLAUDE_PROJECT_DIR`, the repository's working tree, its main
+  checkout and every worktree), compared by identity (`os.SameFile`) so
+  links, letter case and short names hide none; ignores relative and empty
+  entries; and starts the tool by absolute path with a `PATH` of the
+  folders left (on Windows also `NoDefaultCurrentDirectoryInExePath=1`).
+  Git is the first program a hook runs and the one that says where the
+  repository is, so `gitrepo` works the folders out from files alone,
+  before git first runs, as git finds a repository (the nearest `.git`
+  entry at or above the event's cwd, the engine's own directory and
+  `CLAUDE_PROJECT_DIR`, each opted-in repository around the project, the
+  main checkout and the records under `.git/worktrees/`) (SR-1). Git's
+  answer adds no folder: it must agree, by identity, with the repository
+  found from files, or the repository is refused as moved (SR-23). The root of a file
+  system never counts, since it would leave no tool to trust; outside any
+  repository with no git to trust, a hook passes, unless `GIT_DIR` or
+  `GIT_WORK_TREE` is set. The helper's Python runs with `-I -S`: `-I` alone
+  still runs a virtualenv's `.pth` files and an editable install's
+  `sitecustomize.py` (SR-7). A Python found only in the repository's
+  `.venv` blocks (U-5). A tool found only where agents write blocks with
+  `tool-missing` naming where it is and why; for git every hook blocks.
+- **One starter for every program** (SR-22 to SR-22d, U-21, U-24). A
+  named pipe an agent leaves where a program reads held a hook until the
+  harness gave up, and the agent stopped unchecked (H-1, H-2). Every
+  program the engine runs starts through `infrastructure/starter`, a
+  package of its own because project tools (`testrunner`, mypy, `npm`,
+  `go test`) are not `toolpath`'s, and gitrepo, toolpath and the gates'
+  adapters all use it; `toolpath.Tools.Program` is a trusted tool through
+  it. `starter.Command` gives the program a limit (10 minutes, the CLI
+  cap, unless the context ends sooner; suites set 15), stdin the null
+  device and never the engine's stdio; on Linux and macOS its own process
+  group, killed whole at the deadline, and a wait delay of 2 s for output
+  a process outside the group holds; on Linux `Pdeathsig=SIGKILL`. A
+  group is signalled only while its leader is not reaped (Linux waits
+  with `waitid(WNOWAIT)`, macOS with a kqueue exit event, before exec
+  reaps), and what is left of it is killed when the leader exits. Its
+  `Wait` decides how the run ended before any status is read: a deadline
+  is a `*TimeoutError` naming the program, its arguments and the special
+  files found with `Lstat` alone among its folder, arguments, the ignore
+  files on their way and git's own files (SR-22g); a stop is a
+  `*StoppedError`; a signal a `*SignalError`, which wraps no exit status,
+  so a killed `mypy` no longer passes. `starter.KillAll` kills every live
+  group, refuses new programs and says what it killed: `main` calls it
+  before exit, and so does the hook watchdog. On Windows only the program
+  is killed (no job object yet, U-24). The helpers start with the run's
+  context and give each request the smaller of 60 s and what is left of
+  it. gitrepo's `gitCall` runs git through `toolpath.Tools.Program` too,
+  and keeps git's stderr, which `openError` reads for "not a git
+  repository", only from a git that exited by itself; its `Inputs` name
+  the files git reads in the git directory and the common directory,
+  apart in a linked worktree, the paths after `--`, and the `.gitignore`
+  and `.gitattributes` in each folder from the root down to the folder git
+  runs in and to each of those paths (MR-3: built from the path text, with
+  no file system access on a normal run). A git call that walks the
+  working tree (`status`, `ls-files` listing untracked files, a diff of
+  the whole tree) also names the root as one of its `Inputs.Trees`
+  (CR-5), so an ignore file anywhere in it is found; the tree's listing is
+  bounded, which is why the ignore files on the way are named as well. A
+  `git version` stopped at its deadline or by a signal is that call's
+  error, never an older git (QT-1). A tool that loads
+  whole packages or a project names the folder it loads as one of its
+  `Inputs.Trees` (goenv's go commands, buildtools' tsc, mypy and npm):
+  only on a timeout, the probe lists those folders and the ones below
+  them through `strictfile`, skipping what the program skips
+  (`Inputs.Skip`: the go command's and tsc's folders by default, `.git`
+  alone for git's walks, round 4's CR-3) and following no link, within
+  the probe's 4,096 looks and a second, so a named pipe left as a `.go`
+  file go vet loads is named at no cost to a normal run.
+  A static test
+  allows `os/exec`'s `Command`, `CommandContext` and `Cmd`, and the other
+  ways to start a process, nowhere else.
+- **Hook budgets and the watchdog** (SR-22a, SR-22f). Each hook has a
+  budget below its harness timeout (`cli.hookBudgets`: `PreToolUse` 20 s,
+  `Stop` and `SubagentStop` 540 s, `SessionStart` and `SubagentStart`
+  100 s, any other event 20 s); a unit test reads `plugin/hooks/hooks.json`
+  and `pi/src/engine.ts` and keeps each 10 s, 60 s and 20 s below its
+  timeout. The hook's context ends 5 s before the budget (`answerTime`:
+  the starter's wait delay and the work after it), so a program that does
+  not finish is stopped in time for the hook to answer itself, with what
+  it found: a hook whose context reached its deadline gives the event's
+  out-of-budget answer whatever its work returned, since a timeout is
+  never an answer. At the budget a watchdog, a timer independent of that
+  context, answers if the hook has not, even when the engine is stuck in
+  its own work: it kills every live group (`starter.KillAll`, wired by
+  `main`), names what was running as a timeout does, and exits. Its answer
+  and the hook's go through one writer: the hook makes its answer in
+  memory, the first to claim the answer writes it to the real stdout and
+  stderr, and a hook that lost the claim waits for the watchdog's exit.
+  The out-of-budget answer is the event's own: the guard denies; a Stop
+  is decided as one whose gates did not pass, with the attempt it was
+  counted as, so the fourth escalates; a briefing fails with exit 2 as on
+  any engine failure. A Stop out of budget is not decided by its own
+  work, which would reset the count of one whose gates passed late. The
+  policy is the hook protocol's, so it lives in `interface/cli`; `main`
+  only wires `starter.KillAll`, `os.Exit` and `SIGHUP`, which ends the
+  engine as `SIGTERM` does.
+- **A Stop is counted after 10 s** (SR-22f to SR-22f6, user decision
+  U-29). Counting every Stop as it started wrote and
+  removed a counter file on every passing Stop, against U-12. A Stop is
+  now counted once it has run 10 s (`cli.countAfter`, a timer measured
+  from the hook's start on the monotonic clock, injected in tests) or when
+  it blocks, whichever is first: a Stop the harness kills, or the budget
+  ends, after 10 s still counts, and one that passes sooner writes
+  nothing. `usecase.StopCount` holds one Stop's count: the timer's
+  `Count` and the decision (`Decide`) take one lock, so a Stop is counted
+  at most once, a pass that finds a count being written waits for it and
+  removes it, and a decided Stop's timer writes nothing. At the budget the
+  watchdog decides with `DecideNow`, which takes the lock only if it is
+  free and writes nothing: a Stop not counted by then is blocked with the
+  JSON block answer and exit 0, saying it could not be counted, never
+  exit 2 alone (QT-2). A counter that cannot be read or written blocks
+  only a Stop that checked an opted-in repository, or one that could not
+  be checked, uncounted; a Stop with nothing to check never touches the
+  counter (CR-2). The store reads a counter with `strictfile.ReadRegularIn`
+  through its `os.Root` (no final link, no wait on a special file), and
+  `Reset` creates no folder. A panic anywhere in the Stop's path once the
+  event is read (finding the session, checking, deciding, answering) is
+  an engine bug answered as a run that could not decide, counted and
+  blocked; one before counting began begins it (CR-4, round 4). An
+  uncounted Stop's advice follows its cause: the state folder only when
+  the store failed, "stopping again retries" when the budget ran out
+  first (CR-5, MR-9).
+- **The repository is the one found from files** (SR-23, U-22, U-26).
+  `core.worktree`, `GIT_WORK_TREE` or `GIT_DIR` made git check a copy, or
+  run in a folder of the attacker's choosing. `gitrepo` finds the
+  repository from files first (the nearest `.git` entry at or above the
+  directory git runs in, its gitfile and `commondir` followed as git
+  does), and accepts git's `--show-toplevel`, `--absolute-git-dir` and
+  common directory only when each is, by identity, what the files lead
+  to; from then on every call names the root it walked itself as
+  `GIT_WORK_TREE`. A mismatch blocks only a repository opted in by its
+  committed or local config. `GIT_DIR` or `GIT_WORK_TREE` set in an
+  opted-in repository blocks with U-26's message, also when git fails
+  with them set (QT-3), naming the variable and how to start the session
+  without it.
+- **The session's project, always** (SR-24 to SR-24f, U-25; user
+  decisions U-28 project always, U-31 fix T3 and T4 now, U-32 accept the
+  block message, U-33 never swap, U-34 the walk to the root and pi).
+  Three rounds of findings
+  showed that deciding which repository a hook checks by comparing the
+  working directory with the project (inside it, nested in it, a
+  submodule of it) could always be got around: a fake submodule, another
+  letter case, a working directory outside the project. Hooks now check
+  the session's project wherever the agent works. `gitrepo.FindSession`
+  finds, from files and before git runs, the project (the nearest
+  repository at or above a validated `CLAUDE_PROJECT_DIR`, plus every
+  opted-in repository around it, T3) and the working directory's own
+  repository; any folder from there up to the root that holds the config
+  but no `.git` is the session's problem, which blocks every hook (T4).
+  The walk goes past every `.git` it meets, so `git init` in the
+  session's folder plus a renamed `.git` above it hides nothing (U-34).
+  Without `CLAUDE_PROJECT_DIR` (pi) the hook's cwd, which pi fixes at the
+  session's folder, is the project's folder for these rules (U-34).
+  `usecase.CheckSession` combines the repositories' answers: every one of
+  the project's repositories is asked, then the working directory's own
+  when it is another one; a call any guard denies is denied, and a Stop
+  passes only when every kept run passes (a repository not opted in adds
+  nothing). No repository ever takes the project's place, and SubagentStop
+  is decided as Stop is (U-33). A swap for a subagent's own worktree
+  (U-30) drew a high finding in round 4: a folder whose `.git` is a hard
+  link or symlink to a real worktree's passed its record check, and an
+  agent could move into another agent's real worktree; binding the swap to
+  the agent would rest on unverified harness behaviour, so it was removed,
+  with its read of the worktree records on every hook. The cost the user
+  accepted: a subagent in its own worktree is blocked by failing work left
+  in the main checkout, as any agent elsewhere is (U-32), and each of its
+  Stops runs the project's gates as well. The guard is never substituted.
+  No path text and no submodule recognition decide anything. A failing run
+  of the project while the agent works in another repository, or none, is
+  headed as the session's project, with the agent's duty and the user's
+  way out (U-32); the trade-off the user accepted is that failing work in
+  the project blocks agents elsewhere in the session up to 3 times each.
+  The CLI acts on its own folder's repository only and never walks
+  (SR-24e).
+- **Hooks run only genuine TypeScript** (T34, user decision U-1,
+  2026-12-14). A planted `node_modules/typescript` ran from the hooks (E-1),
+  and even a genuine compiler run in place loads modules from the
+  `node_modules` above it (`source-map-support`, E-4). Node's permission
+  model is no boundary (E-5) and an OS sandbox would be two untested
+  policies that cannot stop a planted compiler from faking a pass (option
+  B), so the engine embeds the size and SHA-256 of each file it reads or
+  runs of every stable release from 4.0 to 6.0.3
+  (`tsrelease/releases.json`; no later release has the classic API, so
+  the list is nearly closed), reads the version from `package.json` as
+  data, hashes the project's files byte for byte, and runs its own copy of
+  exactly those
+  files, kept in `$CLAUDE_PLUGIN_DATA/typescript`, else the user cache
+  directory, never where agents write and never in a temporary folder,
+  since a hook may inherit the sandbox's `TMPDIR` (U-16): when neither can
+  be used, the TypeScript checks block with one message naming each place,
+  why and what to set (AC-2, SR-12). The copy is built beside its place and
+  renamed, and hashed again before every run (SR-4). Node runs the copy behind a module guard
+  that loads only Node's built-ins and the files allowed, without
+  `NODE_OPTIONS`, `NODE_PATH`, `NODE_ENV`, `TS_ETW_MODULE_PATH`,
+  `NODE_COMPILE_CACHE` and `NODE_COMPILE_CACHE_PORTABLE`, and with
+  `NODE_DISABLE_COMPILE_CACHE=1`, since a compile cache cannot be checked
+  and a planted entry runs code (SR-5, U-15); the scripts node runs are
+  files beside the copies whose hash node checks before it runs them,
+  since the analyzer does not fit a Windows command line. `tsc` gets
+  `--incremental --tsBuildInfoFile <private file> --generateTrace null`
+  (4.1 and later), so it writes nothing where `tsconfig.json` says and
+  trusts no build-info file of the repository (T-4, T-5, SR-6); the
+  private file is new for each run, in an owner-only folder of its own
+  beside the copy, removed after the run, so no type check depends on what
+  an earlier run left (SR-12, SR-12a, U-19): a kept file hid errors under
+  `assumeChangesOnlyAffectDirectDependencies`. No build-info file at all
+  (`--incremental false`) was rejected: a `composite` project refuses it
+  unless `--composite false` is passed too, which drops the errors only
+  `composite` reports (TS6307) and turns `declarationMap` into an error
+  (TS5069). The list
+  is data made by `scripts/typescript-releases.sh` from the npm registry:
+  each release only with a registry signature by one of npm's public keys,
+  pinned in `tsrelease/maker/keys.go` and never fetched, and with its
+  archive's integrity hash; the key that expired on 2025-01-29 counts only
+  for releases published before that day; archives are read in memory and
+  nothing in them runs (SR-10). Approving a patched or unlisted compiler
+  through the config was rejected: the closed list makes it unnecessary.
+- **mypy runs in the full tier only** (U-3). mypy imports the plugins the
+  project's config names, and no option turns that off alone (E-6), so the
+  fast tier never starts it, and every fast-tier report names it as not
+  run (`domain.ToolsNotRun`, `notRun` in JSON), so a pass is not read as
+  type-checked.
+- **The launcher's own tools** come only from fixed system folders
+  (`/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`, `/usr/local/bin`,
+  `/run/current-system/sw/bin`, `/mingw64/bin`, `/clangarm64/bin`), never
+  from `PATH`, where a planted `sha256sum` would vouch for a planted
+  engine (SR-9); the engine gets the user's `PATH` unchanged.
+  `MILLENNIUM_CODE_QC` must be the absolute path of an executable regular
+  file, never looked up.
 - **The Go caches are the user's.** Hooks run outside the sandbox with the
   user's caches; agents inside it have a read-only home, where the go
   command cannot write its default caches. Before the first Go tool of a run,
@@ -400,11 +640,13 @@ Additional rules:
   `O_EXCL` there or in its nearest existing ancestor (mode bits lie under
   Seatbelt and on drvfs); when that fails, no Go tool runs and the `go-cache`
   finding gives the export line that points the caches at the session's
-  `TMPDIR`. The engine never sets, overrides or appends a Go variable: a
-  redirect to a shared temporary directory would have needed seven security
-  requirements of its own (user decision U-5, 2026-12-05). `-mod=readonly`
-  goes on the command line, where it wins over `GOFLAGS`, rather than
-  replacing the user's `GOFLAGS`.
+  `TMPDIR`. The engine sets no cache variable for the Go tools it runs,
+  only the trusted tools' `PATH` (above) and the pinned toolchain's
+  `GOTOOLCHAIN=local` and `GOROOT` (below): a redirect to a shared temporary
+  directory would have needed seven security requirements of its own (user
+  decision U-5, 2026-12-05). `-mod=readonly` goes on the command line,
+  where it wins over `GOFLAGS`, rather than replacing the user's
+  `GOFLAGS`.
 - **Hook-owned state** (stop-attempt counters, gate results) lives in
   `${CLAUDE_PLUGIN_DATA}`, outside the sandboxed Bash tool's writable area;
   `MILLENNIUM_STATE_DIR` overrides it (pi sets it), and without either the
@@ -427,6 +669,74 @@ Additional rules:
   `-w`), against an allowlist in `domain` (vendoring, build tags,
   reproducible builds, `-count`, `-p`, `-a`, `-timeout`); anything else
   blocks with `goflags` (F1a-2).
+- **GOENV file settings that choose programs** (TM-P2). The GOENV file
+  (`go env -w`) outlives the session that wrote it, and its `GOROOT`, `CC`,
+  `CXX`, `AR`, `FC`, `GCCGO`, `PKG_CONFIG`, `GOCACHEPROG`, `GOAUTH`,
+  `CGO_*FLAGS` and `CGO_*FLAGS_ALLOW` make `go vet` and `go test` run a
+  program with the user's rights. Before them, the engine compares each,
+  read with `GOTOOLCHAIN=local` and the name unset in the environment,
+  with its default (`GOENV=off`), and blocks with `goenv-file` and one
+  `go env -u` line (prefixed with the default `GOROOT` when `GOROOT` is
+  among them, since go refuses to run while the file names a missing one).
+  Finding out starts no program but go (SR-8): the calls name a C compiler
+  that cannot exist, below the trusted go's own file, and `PKG_CONFIG` and
+  `CGO_*FLAGS`, which go env works out by running the compiler and opening
+  the build cache, are asked for only once the rest are clean and the
+  cache is writable. A value in the environment is the user's and passes;
+  `$GOROOT/go.env` is not read apart, and a setting newer Go adds is
+  unknown until the list grows (U-10).
+- **Pick, then pin Go's toolchain** (T-16, user decision U-7, 2026-12-16;
+  AC-16, SR-11a to SR-11f). A `go.mod`, `go.work` or `GOTOOLCHAIN` asking
+  for another Go makes the go command run a `go1.X` from `PATH` (a planted
+  `.venv/bin/go1.99.0` ran, E-8) or download one into the
+  module cache, where a GOENV file's `file://` `GOPROXY` with `GOSUMDB=off`
+  ran an unverified one, and a planted unpacked tree beside its genuine
+  `.ziphash` ran too. Always running with `GOTOOLCHAIN=local` was rejected,
+  since it breaks projects that rely on switching. So, once per run at the
+  first `go vet` or `go test` (never in the guard), the gates' Go
+  preflight, after its GOFLAGS, GOENV-file and cache checks, checks the
+  trusted go, run with `GOTOOLCHAIN=local`: it must be a release of go1.23
+  or newer; its `GOMODCACHE` must be absolute and pass SR-2, the finding
+  naming where it was set (environment, GOENV file, GOPATH from either, or
+  GOPATH's default) (SR-11b, T-17); and the GOENV file's `GOTOOLCHAIN`
+  must not pick an older release than the trusted go, with the fix line
+  `GOTOOLCHAIN=local go env -u GOTOOLCHAIN`, since a bare `go env -u` would
+  itself switch (U-8, T-21). These hold for the whole run, so they block
+  once per gate under `go-toolchain` (MR-1), not once per module; the
+  preflight's answer is a `domain.GoRun`, which `go vet` and `go test`
+  must hand to the pick, so no pick can run before the checks pass. A
+  Go version is compared as the go command reads a toolchain name: a
+  release with any suffix after `-`, a space or a tab (a vendor's or a
+  distribution's build, `X:` experiments) counts as that release (CR-1).
+  Then, per folder and once
+  per run, the trusted go picks: `go env -json GOROOT GOVERSION` in the
+  folder with the filtered `PATH`, the user's `GOTOOLCHAIN`, `GOSUMDB`
+  forced to sum.golang.org unless its first field already names it (by
+  name, the google.cn alias or its verifier key; another key would verify
+  checksums of its owner's choosing, T-16b), `GOPROXY` empty read as
+  `off` and a single `file://` entry given `,off`, which keeps the check
+  on (T-16a), and `GIT_HTTP_USER_AGENT` and the
+  `GOTOOLCHAIN_INTERNAL_SWITCH_*` variables removed (T-16c) (SR-11c). The
+  output is accepted only as exactly those two keys, bounded, an absolute
+  clean GOROOT, a release name, and `<GOROOT>/bin/go` (exactly
+  `bin\go.exe` on Windows, so `PATHEXT` adds nothing, T-25) passing SR-2
+  (SR-11d). `go vet` (filtered `PATH`) and `go test` (the user's) then
+  run that file by absolute path with `GOTOOLCHAIN=local` and its own
+  `GOROOT` (T-20, SR-11e); every other `go env` runs the trusted go with
+  `GOTOOLCHAIN=local`. A toolchain no verified copy of which can be had
+  blocks with the version, who asked (`go.mod`, `go.work`, `GOTOOLCHAIN`
+  in the environment or the GOENV file) and the fixes: go online once,
+  `go install golang.org/dl/go1.X@latest && go1.X download`, or a
+  sum.golang.org mirror in `GOSUMDB` (SR-11f, T-23); with `GOTOOLCHAIN` in
+  path mode, which never downloads, the install line only, and a copy on
+  the user's `PATH` that lies where agents can write is named with where
+  and why (QT-1). A per-folder finding is `tool-failed`. Cost: one go
+  process per Go folder and one per run, the trusted go's version and
+  checksum settings coming with the preflight's first `go env`, about
+  10 ms per Stop hook on one module. A module cache outside the
+  repository that sandboxed agents may write stays a documented limit,
+  with a follow-up (U-9), and an air-gapped `file://` mirror with
+  `GOSUMDB=off` no longer supplies toolchains.
 - **Config integrity.** The engine verifies that tool configs have not been
   weakened (required tsconfig strict flags present, lint thresholds unchanged)
   rather than trusting them.
@@ -630,16 +940,16 @@ additions, not rewrites:
   Generated code elsewhere, goyacc's `//line yaccpar:1` for one, blocks
   nothing. Go is analysed in
   the engine (`go/ast`); TypeScript and Python by two small helpers of ours (a
-  JS file using the project's own `typescript`, a stdlib Python script using
-  `ast`), run with the project's runtime, because a correct TS or Python parser
-  in Go would be a large source of bugs. The JS helper loads `typescript` by
-  absolute path from the first `node_modules/typescript` in the folders from
-  the file's project up to the repository root, judged by name so a linked
-  `node_modules` (pnpm) counts; it never requires a bare `typescript`, whose
-  resolution goes on above the repository, to `NODE_PATH` and Node's global
-  folders, where anyone could plant one that runs from the hooks (L-2,
-  AC-16 of `docs/specs/eval-scoring-and-hardening.md`). The repository's own
-  `node_modules` stays agent-writable (T34, a design backlog item). A new language is a new analyzer
+  JS file using the project's TypeScript compiler API, a stdlib Python script
+  using `ast`), run with a trusted `node` and Python (see the enforcement
+  model), because a correct TS or Python parser in Go would be a large
+  source of bugs. The compiler is found as the first `node_modules/typescript`
+  in the folders from the file's project up to the repository root, judged
+  by name so a linked `node_modules` (pnpm) counts, never above the
+  repository, on `NODE_PATH` or in Node's global folders (L-2, AC-16 of
+  `docs/specs/eval-scoring-and-hardening.md`); the helper then loads, by
+  absolute path, the engine's own copy of that package, a genuine listed
+  release (T34, see the enforcement model). A new language is a new analyzer
   producing the same facts.
 - **Convention packs** are rules over those facts, written as data, with a
   guide for the agents. A project adds its own without an engine release
@@ -654,8 +964,8 @@ Every change (hooks and the lead's runs):
 |---|---|
 | Config validation | Strict JSON: unknown fields, duplicate keys, trailing data, symlinks and oversized files are errors |
 | Change detection | git, NUL-separated output, special files skipped, the sandbox's placeholders left out (below), any other listed path that is gone or cannot be inspected blocking, git's calls hardened (fsmonitor disabled, locations pinned, filter drivers neutralised, nested repositories not entered, no fetch, no bare discovery; see the enforcement model's git rule); changed gitlinks (new-side mode 160000 in `git diff --raw`, a directory by `Lstat`) and untracked nested repositories (listed by `git ls-files --others` with a trailing `/`, a directory by `Lstat` whose `.git` is a directory or a regular file, neither followed nor opened) are left out and named on every report, while a nested repository a component's root overlaps, and any other entry listed with a trailing `/`, blocks (R2-QT-3, R2-QT-4, U-7: no gate is loosened for code the gates build) |
-| Toolchain | Required tools present; a missing one blocks |
-| Format and types | `gofmt`, `go vet`, `tsc --noEmit`, optional mypy, run with the project's own tools |
+| Toolchain | Required tools present, trusted ones from no folder agents can write; a missing one blocks, mypy only in the full tier |
+| Format and types | `gofmt`, `go vet` (trusted tools), `tsc --noEmit` from the engine's copy of a genuine release, optional mypy in the full tier only (a project tool) |
 | Config integrity | tsconfig (comments and `extends` chains included) and lint thresholds not weakened |
 | Architecture | Layer import rules from the active packs |
 | Complexity | Function length, nesting depth, cognitive complexity |
@@ -705,8 +1015,8 @@ The analysis tools per language:
 
 | | Go | TypeScript | Python |
 |---|---|---|---|
-| Parser | `go/ast` in the engine | TypeScript compiler API, via a small JS helper run with the project's own `typescript` | `ast`, via a stdlib-only helper run with the project's Python |
-| Format / vet / types | `gofmt`, `go vet` | `tsc --noEmit` with verified strict flags | optional mypy (`"typeCheck": "mypy" \| "off"`); when on, a missing mypy blocks |
+| Parser | `go/ast` in the engine | TypeScript compiler API, via a small JS helper run with a trusted `node` and the engine's copy of the project's genuine `typescript` | `ast`, via a stdlib-only helper run with a trusted Python (`-I -S`) |
+| Format / vet / types | `gofmt`, `go vet` | `tsc --noEmit` with verified strict flags, a private build-info file | optional mypy (`"typeCheck": "mypy" \| "off"`), full tier only; when on, a missing mypy blocks the full tier |
 | Coverage | `go test -cover` | Node's built-in test coverage | own `sys.monitoring` helper on 3.12+; coverage.py (vetted) below 3.12, blocking with an install hint when absent |
 
 Initial limits come from `server-scripts`: a function fits on one screen
@@ -751,7 +1061,9 @@ pointed at a shared deployment.
   SHA-256 of each platform's binary. A launcher script detects the OS and
   architecture itself (users never pick a build), downloads the matching
   release binary into `${CLAUDE_PLUGIN_DATA}` on first use, and refuses
-  anything whose hash does not match.
+  anything whose hash does not match. It takes its own tools only from
+  fixed system folders, never from `PATH`, and runs an override
+  (`MILLENNIUM_CODE_QC`) only by absolute path.
 - Hashes first, then the release: a reviewed PR records the new version and
   hashes; the tag is pushed; the release workflow rebuilds from the tag and
   fails if any binary's hash differs from the committed one, which also proves
@@ -1006,11 +1318,13 @@ millennium-hq/
     scripts/millennium-code-qc           launcher: verifies and runs the locked engine
     code-qc.lock                  engine version and per-platform SHA-256
   code-qc/                        Go source of the gate engine (stdlib only);
-                                 convention packs and the TS and Python helpers
+                                 convention packs, the TS and Python helpers
+                                 and the list of genuine TypeScript releases
                                  are embedded in it, so they cannot be edited
                                  on disk
   schema/                        JSON Schema of the project config
-  scripts/                       verify, file-mode check, launcher tests, reproducible release builds
+  scripts/                       verify, file-mode check, launcher tests, platform refusal test,
+                                 the list of TypeScript releases, reproducible release builds
   .github/workflows/             the engine release workflow, and the engine's Windows tests
   docs/
   AGENTS.md                      rules for developing this plugin
@@ -1065,6 +1379,21 @@ or sh shebang (such as `bin/*`).
   once it is stable, or letting a project point the helper at a TypeScript 6
   install.
 
+- **Trusted tools are trusted by where they lie** (`docs/specs/hook-runs-only-trusted-code.md`,
+  Non-goals). The engine refuses tools in the session's folder, the
+  repository and its worktrees only. It trusts version-manager shims
+  outside them that obey repository files (asdf's `.tool-versions` and
+  `path:` versions; U-6, a backlog follow-up), other folders a sandbox lets
+  agents write, and under pi every folder; it cannot reach what Claude Code
+  itself starts from `PATH`, and it does not confine project tools in the
+  full tier, which agents run in their sandbox. A session started in the
+  root of a file system protects only the repository around its working
+  directory. GOENV settings that choose programs and that Go adds after
+  1.26 are not checked until the list grows (U-10). A Go module cache
+  outside the repository that sandboxed agents may write is trusted (U-9,
+  a follow-up), and an air-gapped `file://` Go mirror with `GOSUMDB=off`
+  no longer supplies toolchains.
+
 - **Windows** is supported through Git Bash (the hooks run in shell form,
   starting the launcher with `/bin/sh`, and the launcher recognises Git Bash's
   `uname`), but has not been tried on a
@@ -1096,6 +1425,15 @@ or sh shebang (such as `bin/*`).
   never installs dev dependencies. The eval harness's dev dependency
   (`evals/package.json`, `evals/package-lock.json`) is the same version,
   for type checking only, linked the same way.
+- **`typescript@4.0.8`, a test-only fixture for the acceptance tests
+  (approved by the user, 2026-12-17, U-11 in
+  `docs/specs/hook-runs-only-trusted-code.decisions.md`).** The oldest
+  listed release, which the `trusted` acceptance tests run beside 6.0.3
+  (Microsoft, Apache-2.0, no dependencies, no install scripts, published
+  2021-06-16). It is installed by hand outside the repository with
+  `npm install --ignore-scripts --save-exact typescript@4.0.8` (see
+  `tests/acceptance/README.md`) and never shipped; the engine itself runs
+  it only when its bytes match the release on its list.
 
 ## Pending
 

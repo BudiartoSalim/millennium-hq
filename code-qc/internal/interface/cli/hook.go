@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
+	"os"
+	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"millennium-code-qc/internal/application/usecase"
@@ -34,84 +36,64 @@ type hookInput struct {
 // hook handles one hook event. It answers with JSON on stdout
 // and exit status 0; anything it cannot decide exits 2, which blocks the
 // tool call or keeps the agent working, so a failure never lets work pass.
+// It answers within the event's budget (SR-22a): the programs it runs stop
+// answerTime before it, and at the budget a watchdog answers if the hook
+// has not, so the hook answers once, whatever the engine is doing.
 func (a *App) hook(ctx context.Context) int {
 	in, err := readHookInput(a.stdin)
 	if err != nil {
 		fmt.Fprintf(a.stderr, "millennium-code-qc: %v\n", err)
 		return exitBlocked
 	}
-	err = a.withHookDeps(ctx, in.Cwd, func(deps Deps) error {
-		switch in.Event {
-		case "PreToolUse":
-			return a.preToolUse(ctx, deps, in)
-		case "Stop", "SubagentStop":
-			return a.stopHook(ctx, deps, in)
-		case "SessionStart", "SubagentStart":
-			return a.brief(ctx, deps, in.Event)
-		}
-		return nil
-	})
-	if errors.Is(err, ErrNoRepository) {
-		return exitPass
-	}
-	if err != nil {
-		fmt.Fprintf(a.stderr, "millennium-code-qc: %v\n", err)
-		return exitBlocked
-	}
-	return exitPass
+	run := newHookRun(in.Event, a.budgetOf(in.Event))
+	ctx, cancel := context.WithTimeout(ctx, run.budget-a.reserve)
+	defer cancel()
+	watchdog := a.watch(run)
+	defer watchdog.Stop()
+	return run.answer.give(a.stdout, a.stderr, a.answerEvent(ctx, run, in))
 }
 
-// maxVanishedLevels bounds the walk up from a hook event's cwd that no
-// longer exists. A removed worktree is one level; a session deep inside one
-// a few more.
-const maxVanishedLevels = 32
+// answerEvent handles the event and makes its answer, in memory. A hook
+// whose context reached its deadline gives the answer of one out of
+// budget, whatever its work ended with: a timeout is never an answer.
+func (a *App) answerEvent(ctx context.Context, run *hookRun, in hookInput) *hookOutput {
+	out := &hookOutput{}
+	w := a.writingTo(out)
+	err := w.handleEvent(ctx, run, in)
+	switch {
+	case budgetSpent(ctx):
+		out.stdout.Reset()
+		out.stderr.Reset()
+		out.code = w.overBudget(run, err)
+	case err != nil && !errors.Is(err, ErrNoRepository):
+		fmt.Fprintf(w.stderr, "millennium-code-qc: %v\n", err)
+		out.code = exitBlocked
+	}
+	return out
+}
 
-// withHookDeps is withDepsIn for the event's cwd.
-func (a *App) withHookDeps(ctx context.Context, cwd string, use func(Deps) error) error {
-	deps, err := a.hookDeps(ctx, cwd)
-	if deps.Close != nil {
-		defer deps.Close()
+// handleEvent does what the event asks, of every repository the session
+// checks (see Session).
+func (a *App) handleEvent(ctx context.Context, run *hookRun, in hookInput) error {
+	switch in.Event {
+	case "Stop", "SubagentStop":
+		return a.stopEvent(ctx, run, in)
+	case "PreToolUse", "SessionStart", "SubagentStart":
+	default:
+		return nil
+	}
+	session, err := a.session(ctx, in.Cwd)
+	if err == nil {
+		err = session.Problem
 	}
 	if err != nil {
 		return err
 	}
-	return use(deps)
-}
-
-// hookDeps builds the dependencies for the event's cwd. A cwd that no longer
-// exists, such as a worktree removed while the session was in it, is
-// evaluated in its nearest existing parent; otherwise every tool call, cd
-// included, would block. Each step is the lexical parent of an absolute,
-// clean path, so the walk reaches only directories the event names, and it
-// moves up only past a directory that does not exist: the first one that
-// does exist decides, and any other failure blocks.
-func (a *App) hookDeps(ctx context.Context, cwd string) (Deps, error) {
-	deps, err := a.deps(ctx, cwd)
-	if !errors.Is(err, ErrNoDirectory) {
-		return deps, err
+	check := a.checkSession(session, in)
+	if in.Event == "PreToolUse" {
+		return a.preToolUse(ctx, check)
 	}
-	release(deps)
-	if !filepath.IsAbs(cwd) || filepath.Clean(cwd) != cwd {
-		return Deps{}, fmt.Errorf("the hook's cwd %s does not exist, and the engine looks for an existing parent only of an absolute path in clean form "+
-			"(no . or .. parts, no trailing separator), so the hook blocks: change to a directory that exists, such as the repository root", cwd)
-	}
-	dir := cwd
-	for range maxVanishedLevels {
-		dir = filepath.Dir(dir)
-		deps, err := a.deps(ctx, dir)
-		if !errors.Is(err, ErrNoDirectory) {
-			return deps, err
-		}
-		release(deps)
-	}
-	return Deps{}, fmt.Errorf("the hook's cwd %s does not exist, nor do its %d nearest parents: change to a directory that exists", cwd, maxVanishedLevels)
-}
-
-// release frees what deps hold, if anything.
-func release(deps Deps) {
-	if deps.Close != nil {
-		deps.Close()
-	}
+	return a.brief(ctx, check, in.Event)
 }
 
 func readHookInput(r io.Reader) (hookInput, error) {
@@ -132,26 +114,33 @@ func readHookInput(r io.Reader) (hookInput, error) {
 	return in, nil
 }
 
-// preToolUse decides a tool call: it locates the paths the call names as
-// far as the guard needs, keeps every agent out of the local configs, and
-// hands the call to the guard.
-func (a *App) preToolUse(ctx context.Context, deps Deps, in hookInput) error {
+// preToolUse decides a tool call: the guard of every repository the
+// session checks decides it, so a call any of them denies is denied
+// (SR-24d).
+func (a *App) preToolUse(ctx context.Context, check *usecase.CheckSession) error {
+	decision, err := check.Guard(ctx)
+	if err != nil || !decision.Deny {
+		return err
+	}
+	return a.deny(decision.Reason)
+}
+
+// guardCall is the decision of the guard of the repository deps are for:
+// it locates the paths the call names as far as the guard needs, keeps
+// every agent out of the local configs, and hands the call to the guard.
+func guardCall(ctx context.Context, deps Deps, in hookInput) (domain.GuardDecision, error) {
 	call := domain.ToolCall{Tool: in.ToolName, Role: domain.RoleOf(in.AgentType), Command: stringField(in.ToolInput, "command")}
 	named, err := toolPaths(in, hostPaths)
 	if err != nil {
-		return err
+		return domain.GuardDecision{}, err
 	}
 	if call, err = locate(ctx, deps, call, named); err != nil {
-		return err
+		return domain.GuardDecision{}, err
 	}
 	if writesLocalConfig(deps, call) {
-		return a.deny("millennium-code-qc: local configs are protected: agents never change the rules they are checked against; the user changes them with `millennium-code-qc config apply --local`")
+		return domain.GuardDecision{Deny: true, Reason: "millennium-code-qc: local configs are protected: agents never change the rules they are checked against; the user changes them with `millennium-code-qc config apply --local`"}, nil
 	}
-	decision := deps.Guard.Execute(ctx, call)
-	if !decision.Deny {
-		return nil
-	}
-	return a.deny(decision.Reason)
+	return deps.Guard.Execute(ctx, call), nil
 }
 
 func (a *App) deny(reason string) error {
@@ -165,12 +154,89 @@ func stringField(fields map[string]any, name string) string {
 	return value
 }
 
-func (a *App) stopHook(ctx context.Context, deps Deps, in hookInput) error {
-	verdict, err := deps.Stop.Execute(ctx, in.SessionID+"/"+in.AgentID)
-	if err != nil {
-		return err
+// stopEvent decides a Stop: the gates of every repository the session
+// checks run, and dependencies that cannot be built are a problem like a
+// gate run that cannot decide: the agent is sent back, and let go with the
+// user told once usecase.MaxStopAttempts Stops in a row did not pass. A
+// SubagentStop is decided as a Stop is (SR-24c). A panic anywhere on the
+// way, from finding the session to answering, is an engine bug, answered
+// as a counted, blocked attempt (SR-22f5).
+func (a *App) stopEvent(ctx context.Context, run *hookRun, in hookInput) (err error) {
+	if a.attempts == nil {
+		return errors.New("this engine was built without a place to count Stop attempts (an engine bug), so the Stop is blocked")
 	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = a.answerEngineBug(run, in, recovered)
+		}
+	}()
+	return a.checkStop(ctx, run, in)
+}
+
+// checkStop runs and decides the Stop. It is counted once it has run
+// countAfter, from the hook's start, so a Stop the harness kills or that
+// runs out of budget still counts, or when it blocks; one that passes
+// sooner writes nothing, and one with no repository to check never touches
+// the counter (SR-22f). A Stop whose budget ran out meanwhile is left to
+// the hook, which answers it as out of budget (see overBudget): deciding
+// it here would reset the count of one whose gates passed late.
+func (a *App) checkStop(ctx context.Context, run *hookRun, in hookInput) error {
+	session, err := a.session(ctx, in.Cwd)
+	if err == nil {
+		err = session.Problem
+	}
+	var check *usecase.CheckSession
+	if err == nil {
+		if check = a.checkSession(session, in); check.Empty() {
+			return nil
+		}
+	}
+	count := a.attempts.Begin(stopKey(in))
+	run.counting(count)
+	timer := a.after(a.countAfter-time.Since(run.start), count.Count)
+	defer timer.Stop()
+	runs := []usecase.StopRun{{Problem: err}}
+	if err == nil {
+		runs = check.Stop(ctx)
+	}
+	run.ran(runs)
+	if budgetSpent(ctx) {
+		return nil
+	}
+	return a.answerStop(count.Decide(runs))
+}
+
+// stopKey is whose Stops a Stop event counts with: the session's agent.
+func stopKey(in hookInput) string { return in.SessionID + "/" + in.AgentID }
+
+// answerEngineBug answers a Stop whose own path panicked with recovered,
+// as a run that could not decide (SR-22f5): counted, blocked, and let go
+// after usecase.MaxStopAttempts like any other, with the runs it finished.
+// A Stop whose counting had not begun begins it now: a panic is a problem
+// run, even before the engine knew whether there was anything to check.
+// json.Encoder writes nothing until it has encoded the whole answer, so a
+// panic while answering left none to take back. One more panic here is
+// the error, which blocks the Stop uncounted.
+func (a *App) answerEngineBug(run *hookRun, in hookInput, recovered any) (err error) {
+	bug := fmt.Errorf("the engine failed while it checked this Stop (an engine bug; please report it): %v", recovered)
+	defer func() {
+		if again := recover(); again != nil {
+			err = fmt.Errorf("%w; and again while it answered: %v", bug, again)
+		}
+	}()
+	count, runs := run.stop()
+	if count == nil {
+		count = a.attempts.Begin(stopKey(in))
+		run.counting(count)
+	}
+	return a.answerStop(count.Decide(slices.Concat(runs, []usecase.StopRun{{Problem: bug}})))
+}
+
+// answerStop tells the harness the verdict: nothing for a pass.
+func (a *App) answerStop(verdict usecase.StopVerdict) error {
 	switch {
+	case verdict.Uncounted != nil:
+		return a.writeHookJSON(map[string]any{"decision": "block", "reason": uncountedMessage(verdict)})
 	case verdict.Block:
 		return a.writeHookJSON(map[string]any{"decision": "block", "reason": stopMessage(verdict, "fix them before stopping")})
 	case verdict.Escalate:
@@ -180,14 +246,75 @@ func (a *App) stopHook(ctx context.Context, deps Deps, in hookInput) error {
 	return nil
 }
 
-func stopMessage(v usecase.StopVerdict, ending string) string {
-	var body bytes.Buffer
-	if v.Problem != "" {
-		fmt.Fprintf(&body, "millennium-code-qc: BLOCKED: %s\n", v.Problem)
-	} else {
-		writeText(&body, v.Report, "changed files")
+// uncountedMessage is the answer of a Stop blocked without being counted,
+// which cannot escalate: its runs, why it could not be counted, and what
+// to do about that.
+func uncountedMessage(v usecase.StopVerdict) string {
+	return fmt.Sprintf("%smillennium-code-qc: this Stop could not be counted, so it is blocked and cannot be let go after %d attempts: %v. %s",
+		runsText(v.Runs), usecase.MaxStopAttempts, v.Uncounted, uncountedAdvice(v.Uncounted))
+}
+
+// uncountedAdvice is what to do about cause, why a Stop was not counted:
+// a Stop whose budget ran out before it was counted needs nothing but
+// another Stop (MR-9); a count still being written at the budget is a
+// write to the state folder that has run for minutes, so the file system
+// there is stuck, and stopping again would only loop (CR-2, round 5);
+// anything else is the counter's store, the state folder. Both of those
+// only the user can fix.
+func uncountedAdvice(cause error) string {
+	switch {
+	case errors.Is(cause, usecase.ErrNotCounted):
+		return "The Stop ran out of its budget before it could be counted; stopping again retries it."
+	case errors.Is(cause, usecase.ErrCountInFlight):
+		return "The Stop counter's write in the engine's state folder, " + stateFolderShown() + ", did not finish within the Stop's budget, so the file system there may be hung; " +
+			"check that folder and the disk it is on; " + domain.UserOnlyFix + "."
 	}
-	return fmt.Sprintf("%smillennium-code-qc gates (attempt %d): %s.", body.String(), v.Attempt, ending)
+	return "The Stop counter lives in the engine's state folder (MILLENNIUM_STATE_DIR, else the plugin's data directory), which must be writable by the user who runs the hooks and hold no counter file that is not a regular file; " +
+		domain.UserOnlyFix + "."
+}
+
+// maxStateFolderShown bounds the state folder in a message.
+const maxStateFolderShown = 200
+
+// stateFolderShown names the engine's state folder as the hook's
+// environment sets it, quoted and bounded: MILLENNIUM_STATE_DIR, else the
+// folder within the plugin's data directory, else where the engine looks
+// when neither is set.
+func stateFolderShown() string {
+	if dir := os.Getenv("MILLENNIUM_STATE_DIR"); dir != "" {
+		return domain.QuoteUntrusted(dir, maxStateFolderShown) + " (MILLENNIUM_STATE_DIR)"
+	}
+	if dir := os.Getenv("CLAUDE_PLUGIN_DATA"); dir != "" {
+		return "within the plugin's data directory " + domain.QuoteUntrusted(dir, maxStateFolderShown) + " (CLAUDE_PLUGIN_DATA)"
+	}
+	return "which neither MILLENNIUM_STATE_DIR nor the plugin's data directory (CLAUDE_PLUGIN_DATA) sets, so millennium's folder in your user cache directory"
+}
+
+// stopMessage is each run's report, or the problem that kept it from
+// running, and the attempt.
+func stopMessage(v usecase.StopVerdict, ending string) string {
+	return fmt.Sprintf("%smillennium-code-qc gates (attempt %d): %s.", runsText(v.Runs), v.Attempt, ending)
+}
+
+// runsText is each run's report, or the problem that kept it from
+// running, headed by the repository's name where it has one, and followed
+// by its note.
+func runsText(runs []usecase.StopRun) string {
+	var body bytes.Buffer
+	for _, run := range runs {
+		if run.Repository != "" {
+			fmt.Fprintf(&body, "millennium-code-qc: in %s:\n", run.Repository)
+		}
+		if run.Problem != nil {
+			fmt.Fprintf(&body, "millennium-code-qc: BLOCKED: %v\n", run.Problem)
+		} else {
+			writeText(&body, run.Report, "changed files")
+		}
+		if run.Note != "" {
+			fmt.Fprintln(&body, run.Note)
+		}
+	}
+	return body.String()
 }
 
 // sessionContext tells every session in an opted-in repository how the work
@@ -211,14 +338,19 @@ const maxBriefingRunes = 9500
 // repository uses, whole guides only, as many as fit; the rest are named
 // with the command that prints them.
 func briefing(engine string, cfg domain.Config) string {
+	if engine == "" {
+		engine = "millennium-code-qc"
+	}
 	var b strings.Builder
 	b.WriteString(sessionContext(engine))
+	if cfg.PythonTypeCheck == domain.PythonTypeCheckMypy {
+		// A passing Stop hook says nothing, so without this a session could
+		// take it for a type check (AC-11).
+		fmt.Fprintf(&b, " The hooks run the fast tier, which does not run mypy, since mypy runs the project's code (its plugins); `%s gate --tier full` runs it, so run that before calling Python changes type-checked.", engine)
+	}
 	guides := cfg.Guides()
 	if len(guides) == 0 {
 		return b.String()
-	}
-	if engine == "" {
-		engine = "millennium-code-qc"
 	}
 	b.WriteString("\n\nConventions, by component:")
 	for _, c := range cfg.Components {
@@ -244,14 +376,13 @@ func briefing(engine string, cfg domain.Config) string {
 
 // brief tells a new session or subagent in an opted-in repository how its
 // work is checked, with the guides of the repository's conventions.
-func (a *App) brief(ctx context.Context, deps Deps, event string) error {
-	cfg, enabled, err := deps.Config.Execute(ctx)
+func (a *App) brief(ctx context.Context, check *usecase.CheckSession, event string) error {
+	cfg, enabled, err := check.Briefing(ctx)
 	if err != nil || !enabled {
-		// A broken config is reported by the gates on the first stop.
-		return nil
+		return err
 	}
 	return a.writeHookJSON(map[string]any{"hookSpecificOutput": map[string]any{
-		"hookEventName": event, "additionalContext": briefing(deps.EngineCommand, cfg),
+		"hookEventName": event, "additionalContext": briefing(a.engineCommand, cfg),
 	}})
 }
 

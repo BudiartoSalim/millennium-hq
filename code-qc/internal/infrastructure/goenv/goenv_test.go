@@ -11,6 +11,7 @@ import (
 	"millennium-code-qc/internal/domain"
 	"millennium-code-qc/internal/infrastructure/boundedio"
 	"millennium-code-qc/internal/infrastructure/goenv/fakego"
+	"millennium-code-qc/internal/infrastructure/toolpath/toolpathtest"
 )
 
 // dirEntries lists dir, failing the test if it cannot.
@@ -46,7 +47,7 @@ func TestGoSettingsReadsTheGoEnvFile(t *testing.T) {
 	t.Setenv("GOCACHE", "")
 	t.Setenv("XDG_CACHE_HOME", "")
 	t.Setenv("HOME", home)
-	env := New(t.TempDir())
+	env := New(t.TempDir(), toolpathtest.Trusted())
 	settings, err := env.GoSettings(t.Context())
 	caches := settings.Caches
 	if err != nil {
@@ -67,7 +68,7 @@ func TestGoSettingsReadsTheGoEnvFile(t *testing.T) {
 func TestGoSettingsReadsTheEnvironment(t *testing.T) {
 	cache := filepath.Join(t.TempDir(), "set")
 	t.Setenv("GOCACHE", cache)
-	settings, err := New(t.TempDir()).GoSettings(t.Context())
+	settings, err := New(t.TempDir(), toolpathtest.Trusted()).GoSettings(t.Context())
 	if err != nil || settings.Caches.Build != cache {
 		t.Fatalf("GoSettings = %+v, %v; want GOCACHE %q", settings, err, cache)
 	}
@@ -82,7 +83,7 @@ func TestGoSettingsRefusesOutputWithoutANameItAskedFor(t *testing.T) {
 	t.Setenv("GOMODCACHE", "")
 	t.Setenv("GOPATH", "")
 	t.Setenv("GOFLAGS", "-changed")
-	settings, err := New(t.TempDir()).GoSettings(t.Context())
+	settings, err := New(t.TempDir(), toolpathtest.Trusted()).GoSettings(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "go env left GOMODCACHE out") || !strings.Contains(err.Error(), "-changed") {
 		t.Fatalf("GoSettings = %+v, %v; want an error naming GOMODCACHE and -changed", settings, err)
 	}
@@ -91,7 +92,7 @@ func TestGoSettingsRefusesOutputWithoutANameItAskedFor(t *testing.T) {
 // A go command that cannot run is an error, never a location.
 func TestGoSettingsFailsWithoutGo(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	if settings, err := New(t.TempDir()).GoSettings(t.Context()); err == nil || !strings.Contains(err.Error(), "go env could not run") {
+	if settings, err := New(t.TempDir(), toolpathtest.Trusted()).GoSettings(t.Context()); err == nil || !strings.Contains(err.Error(), "go env could not run") {
 		t.Fatalf("GoSettings = %+v, %v; want an error saying go env could not run", settings, err)
 	}
 }
@@ -110,7 +111,7 @@ func TestProbeWritableLeavesNothingBehind(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			base := t.TempDir()
-			if err := New("").ProbeWritable(tt.probe(base)); err != nil {
+			if err := New("", toolpathtest.Trusted()).ProbeWritable(tt.probe(base)); err != nil {
 				t.Fatalf("ProbeWritable: %v", err)
 			}
 			if left := dirEntries(t, base); len(left) != 0 {
@@ -137,7 +138,7 @@ func TestProbeWritableRefusesWhatCannotBeACache(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := New("").ProbeWritable(tt.dir); err == nil || !strings.Contains(err.Error(), tt.want) {
+			if err := New("", toolpathtest.Trusted()).ProbeWritable(tt.dir); err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("ProbeWritable(%q) = %v, want an error mentioning %q", tt.dir, err, tt.want)
 			}
 		})
@@ -148,31 +149,43 @@ func TestProbeWritableRefusesWhatCannotBeACache(t *testing.T) {
 // prints as go env's output: one of fakeOutputs.
 const fakeGoEnv = "MILLENNIUM_TEST_FAKE_GO_ENV_OUTPUT"
 
+// settingsHead is what GoSettings asks go env for, but the value of
+// GOFLAGS, which comes last.
+const settingsHead = `{"GOCACHE": "/c", "GOMODCACHE": "/m", "GOPATH": "/p", "GOVERSION": "go1.26.0", "GOSUMDB": "off", "GOPROXY": "direct", "GOFLAGS": "`
+
 // fakeOutputs are the go env outputs the fake plays.
 var fakeOutputs = map[string]string{
 	// A JSON object larger than the bound, holding every name asked for.
-	"huge": `{"GOCACHE": "/c", "GOMODCACHE": "/m", "GOPATH": "/p", "GOFLAGS": "` + strings.Repeat("-a ", maxOutput) + `"}`,
+	"huge": settingsHead + strings.Repeat("-a ", maxOutput) + `"}`,
 	// Every name, at exactly the bound.
-	"at-the-limit": func() string {
-		head := `{"GOCACHE": "/c", "GOMODCACHE": "/m", "GOPATH": "/p", "GOFLAGS": "`
-		return head + strings.Repeat("a", maxOutput-len(head)-2) + `"}`
-	}(),
+	"at-the-limit": settingsHead + strings.Repeat("a", maxOutput-len(settingsHead)-2) + `"}`,
 }
 
 // TestMain lets the test binary stand in for the go command (see fakego).
 func TestMain(m *testing.M) {
 	if fakego.Running() {
-		if code, ok := fakego.RecordEnvironment(); ok {
-			os.Exit(code)
-		}
-		out, ok := fakeOutputs[os.Getenv(fakeGoEnv)]
-		if !ok {
-			os.Exit(3)
-		}
-		_, _ = os.Stdout.WriteString(out)
-		os.Exit(0)
+		os.Exit(playGo())
 	}
 	os.Exit(m.Run())
+}
+
+// playGo is the fake go command: it records the environment it got when
+// asked to, then answers go env from fakeAnswers or plays one of
+// fakeOutputs, and returns its exit status.
+func playGo() int {
+	code, recorded := fakego.RecordEnvironment()
+	if answers := os.Getenv(fakeAnswers); answers != "" {
+		return answer(answers, os.Args[1:])
+	}
+	if recorded {
+		return code
+	}
+	out, ok := fakeOutputs[os.Getenv(fakeGoEnv)]
+	if !ok {
+		return 3
+	}
+	_, _ = os.Stdout.WriteString(out)
+	return 0
 }
 
 // go env's output is bounded: past the bound it is an error, never a parse
@@ -181,43 +194,59 @@ func TestReadRefusesOutputPastTheLimit(t *testing.T) {
 	fakego.Install(t)
 	t.Setenv("GOFLAGS", "")
 	t.Setenv(fakeGoEnv, "huge")
-	if env, err := Read(t.Context(), t.TempDir(), "GOCACHE"); err == nil || !errors.Is(err, boundedio.ErrLimit) || !strings.Contains(err.Error(), "go env printed more than") {
+	if env, err := Read(t.Context(), toolpathtest.Trusted(), t.TempDir(), "GOCACHE"); err == nil || !errors.Is(err, boundedio.ErrLimit) || !strings.Contains(err.Error(), "go env printed more than") {
 		t.Fatalf("Read = %q, %v; want the output limit", env, err)
 	}
-	if settings, err := New(t.TempDir()).GoSettings(t.Context()); err == nil || !errors.Is(err, boundedio.ErrLimit) {
+	if settings, err := New(t.TempDir(), toolpathtest.Trusted()).GoSettings(t.Context()); err == nil || !errors.Is(err, boundedio.ErrLimit) {
 		t.Fatalf("GoSettings = %+v, %v; want the output limit", settings, err)
 	}
 	t.Setenv(fakeGoEnv, "at-the-limit")
-	if settings, err := New(t.TempDir()).GoSettings(t.Context()); err != nil || settings.Caches.Build != "/c" || len(settings.Flags.File) != maxOutput-len(`{"GOCACHE": "/c", "GOMODCACHE": "/m", "GOPATH": "/p", "GOFLAGS": "`)-2 {
+	settings, err := New(t.TempDir(), toolpathtest.Trusted()).GoSettings(t.Context())
+	if err != nil || settings.Caches.Build != "/c" || len(settings.Flags.File) != maxOutput-len(settingsHead)-2 {
 		t.Fatalf("GoSettings = %.80v, %v; want the output at the limit read", settings, err)
 	}
-}
-
-// go env runs with the engine's environment, unchanged.
-func TestReadGetsTheEnginesEnvironmentUnchanged(t *testing.T) {
-	out := fakego.InstallRecording(t)
-	t.Setenv("GOFLAGS", "-tags=user")
-	t.Setenv("GOENV", filepath.Join(t.TempDir(), "goenv"))
-	_, _ = Read(t.Context(), t.TempDir(), "GOCACHE") // the fake prints nothing
-	if got, want := fakego.Recorded(t, out), fakego.WithoutPWD(os.Environ()); !slices.Equal(got, want) {
-		t.Fatalf("go env got the environment\n%q\nwant the engine's\n%q", got, want)
+	if want := (domain.GoTrusted{Version: "go1.26.0", SumDB: "off", Proxy: "direct"}); settings.Trusted != want {
+		t.Fatalf("GoSettings reported the trusted go %+v, want %+v", settings.Trusted, want)
 	}
 }
 
-// The GOENV file's GOFLAGS is read by a go env run with the engine's
-// environment but GOFLAGS, empty: the engine's own value is the last.
-func TestTheGOENVFilesGOFLAGSIsReadWithGOFLAGSUnset(t *testing.T) {
-	out := fakego.InstallRecording(t)
+// go env runs with the engine's environment, unchanged where agents write no
+// folder on PATH (see toolpath, and buildtools for one they do), but for
+// GOTOOLCHAIN=local, whatever the user set: go.mod's toolchain line starts
+// no other go and downloads none.
+func TestReadGetsTheEnginesEnvironmentWithGOTOOLCHAINLocal(t *testing.T) {
+	_, out := fakego.InstallRecording(t)
 	t.Setenv("GOFLAGS", "-tags=user")
 	t.Setenv("GOENV", filepath.Join(t.TempDir(), "goenv"))
-	_, _ = New(t.TempDir()).GoSettings(t.Context()) // the fake prints nothing
-	want := []string{"GOFLAGS="}
+	t.Setenv("GOTOOLCHAIN", "go1.99.0+auto")
+	_, _ = Read(t.Context(), toolpathtest.Trusted(), t.TempDir(), "GOCACHE") // the fake prints nothing
+	if got, want := fakego.Recorded(t, out), environWith("GOTOOLCHAIN=local"); !slices.Equal(got, want) {
+		t.Fatalf("go env got the environment\n%q\nwant the engine's with GOTOOLCHAIN=local\n%q", got, want)
+	}
+}
+
+// environWith is the engine's environment, sorted and without PWD, with
+// set in place of the variables they name.
+func environWith(set ...string) []string {
+	want := slices.Clone(set)
 	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "GOFLAGS=") {
+		name, _, _ := strings.Cut(kv, "=")
+		if !slices.ContainsFunc(set, func(s string) bool { return strings.HasPrefix(s, name+"=") }) {
 			want = append(want, kv)
 		}
 	}
-	if got, want := fakego.Recorded(t, out), fakego.WithoutPWD(want); !slices.Equal(got, want) {
+	return fakego.WithoutPWD(want)
+}
+
+// The GOENV file's GOFLAGS is read by a go env run with the engine's
+// environment but GOFLAGS, empty, and GOTOOLCHAIN=local: the engine's own
+// values are the last.
+func TestTheGOENVFilesGOFLAGSIsReadWithGOFLAGSUnset(t *testing.T) {
+	_, out := fakego.InstallRecording(t)
+	t.Setenv("GOFLAGS", "-tags=user")
+	t.Setenv("GOENV", filepath.Join(t.TempDir(), "goenv"))
+	_, _ = New(t.TempDir(), toolpathtest.Trusted()).GoSettings(t.Context()) // the fake prints nothing
+	if got, want := fakego.Recorded(t, out), environWith("GOFLAGS=", "GOTOOLCHAIN=local"); !slices.Equal(got, want) {
 		t.Fatalf("go env got the environment\n%q\nwant the engine's with GOFLAGS empty\n%q", got, want)
 	}
 }
@@ -243,7 +272,7 @@ func TestGoSettingsReadsGOFLAGSInEveryPlace(t *testing.T) {
 			}
 			t.Setenv("GOENV", envFile)
 			t.Setenv("GOFLAGS", tt.environment)
-			settings, err := New(t.TempDir()).GoSettings(t.Context())
+			settings, err := New(t.TempDir(), toolpathtest.Trusted()).GoSettings(t.Context())
 			if err != nil || settings.Flags != tt.want || settings.Caches.Build == "" {
 				t.Fatalf("GoSettings = %+v, %v; want flags %+v and the caches", settings, err, tt.want)
 			}
@@ -278,7 +307,7 @@ func TestGoEnvCannotWriteTheGOENVFile(t *testing.T) {
 			}
 			t.Setenv("GOENV", envFile)
 			t.Setenv("GOFLAGS", tt.environment)
-			settings, err := New(t.TempDir()).GoSettings(t.Context())
+			settings, err := New(t.TempDir(), toolpathtest.Trusted()).GoSettings(t.Context())
 			if err == nil || !strings.Contains(err.Error(), "cannot use -json with -") {
 				t.Fatalf("GoSettings = %+v, %v; want go env to refuse", settings, err)
 			}

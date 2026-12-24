@@ -43,6 +43,8 @@ func (*Tests) Rules() []port.Rule {
 		{Name: "tool-failed", Disableable: false},
 		goCacheRule,
 		goFlagsRule,
+		goEnvFileRule,
+		goToolchainRule,
 	}
 }
 

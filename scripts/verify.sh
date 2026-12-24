@@ -2,9 +2,19 @@
 # Full local check for this repository: the plugin scripts' file modes, gofmt, go vet for every release target
 # OS, the engine's test suite, the launcher's, the pi extension's and the eval
 # harness's tests, and the engine auditing its own source. Run it
-# before calling a change done.
+# before calling a change done, on Linux, macOS or WSL.
 # Written for the bash 3.2 that macOS ships.
 set -euo pipefail
+
+# Elsewhere, Git Bash included, links, file modes and some tools differ, and
+# the run would fail in confusing ways or prove less than it says.
+case "$(uname -s)" in
+Linux | Darwin) ;;
+*)
+	echo "verify: this script runs on Linux and macOS only; on Windows, run it in WSL." >&2
+	exit 1
+	;;
+esac
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root/code-qc"
@@ -12,6 +22,9 @@ cd "$root/code-qc"
 echo "== file modes"
 bash "$root/scripts/test-check-modes.sh"
 bash "$root/scripts/check-modes.sh"
+
+echo "== platform refusal"
+bash "$root/scripts/test-platform-refusal.sh"
 
 # The TypeScript analyzer's tests skip without their fixture, and a skip is
 # not a pass: refuse to start rather than report an incomplete run as done.
