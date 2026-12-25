@@ -48,12 +48,6 @@ for (const [script, args] of [['verify.sh', []], ['release-build.sh', ['9.9.9']]
 
 // --- documentation ----------------------------------------------------------------
 
-function doc(rel) {
-  const text = c.headFile(rel);
-  assert.ok(text, `${rel} is not committed`);
-  return text;
-}
-
 // The paragraphs, list items and table rows of a document.
 function passages(text) {
   return text.split(/\n\s*\n|\n(?=\s*(?:[-*]|\d+\.|\|)\s*)/).map((p) => p.replace(/\s+/g, ' '));
@@ -67,7 +61,7 @@ function states(text, what, ...patterns) {
 }
 
 test('trusted AC-5: docs/releasing.md says when and how to run the script that makes the TypeScript list', () => {
-  const releasing = doc('docs/releasing.md');
+  const releasing = c.committed('docs/releasing.md');
   states(releasing, 'docs/releasing.md', /typescript/i, /scripts\/[\w.-]+/);
   // Not the fixture script, which installs a compiler for the unit tests.
   const named = passages(releasing)
@@ -82,11 +76,11 @@ test('trusted AC-5: docs/releasing.md says when and how to run the script that m
 });
 
 test('trusted AC-14: docs/releasing.md says to run the scripts on Linux or macOS, and in WSL on Windows', () => {
-  states(doc('docs/releasing.md'), 'docs/releasing.md', /WSL/, /Linux/, /macOS/);
+  states(c.committed('docs/releasing.md'), 'docs/releasing.md', /WSL/, /Linux/, /macOS/);
 });
 
 test('trusted AC-15: docs/checks.md describes the genuine TypeScript releases, trusted tools, mypy\'s tier and the go settings', () => {
-  const checks = doc('docs/checks.md');
+  const checks = c.committed('docs/checks.md');
   states(checks, 'TypeScript: the listed releases', /typescript/i, /4\.0/, /\b6\.0/);
   states(checks, 'TypeScript: the fix', /typescript/i, /(changed|byte|hash|genuine|patched)/i, /npm ci/);
   states(checks, 'trusted tools: where they may lie', /PATH/, /\.venv|node_modules\/\.bin/, /worktree|working tree|repository/i);
@@ -97,19 +91,19 @@ test('trusted AC-15: docs/checks.md describes the genuine TypeScript releases, t
 });
 
 test('trusted AC-15: docs/hooks.md describes what a hook runs, the launcher\'s folders and what is not covered', () => {
-  const hooks = doc('docs/hooks.md');
+  const hooks = c.committed('docs/hooks.md');
   states(hooks, 'the launcher\'s folders', /\/usr\/bin/, /\/run\/current-system\/sw\/bin/, /\/mingw64\/bin/);
   states(hooks, 'trusted tools', /PATH/, /worktree/i, /git/);
-  const all = `${hooks}\n\n${doc('docs/checks.md')}\n\n${doc('docs/design.md')}`;
+  const all = `${hooks}\n\n${c.committed('docs/checks.md')}\n\n${c.committed('docs/design.md')}`;
   states(all, 'the limit of version-manager shims', /asdf/i, /shim|path:/i);
 });
 
 test('trusted AC-15: docs/configuration.md says that mypy runs in the full tier', () => {
-  states(doc('docs/configuration.md'), 'docs/configuration.md', /typeCheck/, /mypy/, /full/i);
+  states(c.committed('docs/configuration.md'), 'docs/configuration.md', /typeCheck/, /mypy/, /full/i);
 });
 
 test('trusted AC-15: docs/design.md describes the private compiler copy and the trusted tools', () => {
-  const design = doc('docs/design.md');
+  const design = c.committed('docs/design.md');
   states(design, 'docs/design.md', /typescript/i, /hash/i, /copy/i);
   states(design, 'docs/design.md', /PATH/, /agent/i, /trusted/i);
 });

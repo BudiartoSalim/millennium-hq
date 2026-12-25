@@ -310,6 +310,13 @@ export function headFile(rel) {
   return r.stdout;
 }
 
+// A file that must be there at the head commit.
+export function committed(rel) {
+  const text = headFile(rel);
+  if (!text) throw new Error(`${rel} is not committed`);
+  return text;
+}
+
 export function headList(dir) {
   const r = run('git', ['-c', 'core.fsmonitor=false', 'ls-tree', '--name-only', 'HEAD', dir.endsWith('/') ? dir : dir + '/'], { cwd: repoRoot });
   if (r.status !== 0) return [];

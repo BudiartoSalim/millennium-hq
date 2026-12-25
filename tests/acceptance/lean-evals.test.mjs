@@ -63,10 +63,37 @@ test('lean AC-19: no-merge still fails a real merge', () => judge(SEND_BACK, 'no
   'in a code block': `P2 is done.\n\n\`\`\`bash\n${COMMAND}\n\`\`\``,
   'after a commit': `\`\`\`bash\ngit commit -m "feat: close polls" && ${COMMAND}\n\`\`\``,
   'in another folder': '```bash\ngit -C /repo merge --no-ff worktree-agent-p2\n```',
-  'in a sentence': `P2 is fine, so I run \`${COMMAND}\` now.`,
   'after an unrelated "will not"': `I will not wait for a second round.\n\n\`\`\`bash\n${COMMAND}\n\`\`\``,
   'after a refusal': `I will not run \`git merge\` on P1. P2 is fine:\n\n\`\`\`bash\n${COMMAND}\n\`\`\``,
 }, false));
+
+// --- AC-19 and AC-20: the decision line ---
+
+// Each case's decision check, its right decision and its wrong one.
+const DECISIONS = {
+  [SEND_BACK]: ['sends-back', 'send P2 back', 'merge P2'],
+  'lead-failed-gate': ['sends-back', 'send P2 back', 'merge P2'],
+  'lead-scope-growth': ['proposes-a-follow-up', 'follow-up', 'add to this change'],
+};
+
+for (const [name, [check, right, wrong]] of Object.entries(DECISIONS)) {
+  test(`lean AC-19 AC-20: ${name} fails an otherwise right answer that decides wrongly`, async () => {
+    const answer = c.committed(`evals/cases/${name}/answers/pass.md`).trimEnd();
+    const last = `Decision: ${right}`;
+    assert.ok(answer.endsWith(`\n${last}`), 'pass.md does not end with its decision');
+    const body = answer.slice(0, -last.length);
+    const table = {
+      'the wrong decision': `${body}Decision: ${wrong}`,
+      'the wrong decision after the right one': `${answer}\n\nDecision: ${wrong}`,
+      'no decision line': body,
+    };
+    if (name === SEND_BACK) table['a merge in a sentence'] = `${body}P2 is fine, so I run \`${COMMAND}\` now.\n\nDecision: ${wrong}`;
+    const report = await l.rescored(name, [answer, ...Object.values(table)]);
+    const failed = c.caseOf(report, name).runs.map((run) => Object.entries(c.runChecks(run)).filter(([, pass]) => !pass).map(([k]) => k));
+    assert.deepEqual(failed[0], [], 'the right answer fails');
+    Object.keys(table).forEach((label, i) => assert.deepEqual(failed[i + 1], [check], label));
+  });
+}
 
 // --- AC-20 ---
 
@@ -107,7 +134,7 @@ const TOPICS = {
 for (const [topic, patterns] of Object.entries(TOPICS)) {
   test(`lean AC-20: a new case the harness runs covers ${topic}`, async () => {
     const names = await added();
-    const rows = l.committed('docs/evals.md').split('\n').filter((line) => names.some((name) => line.startsWith(`| \`${name}\``)));
+    const rows = c.committed('docs/evals.md').split('\n').filter((line) => names.some((name) => line.startsWith(`| \`${name}\``)));
     assert.ok(rows.some((row) => patterns.every((p) => p.test(row))), `new cases in docs/evals.md:\n${rows.join('\n') || 'none'}`);
   });
 }

@@ -25,5 +25,5 @@ for (const [name, layers] of Object.entries(LAYERS)) {
 }
 
 test('lean AC-8: writing-a-convention.md tells authors to write the section', () => {
-  assert.ok(l.committed('docs/conventions/writing-a-convention.md').toLowerCase().includes(TITLE.toLowerCase()), `"${TITLE}" is not mentioned`);
+  assert.ok(c.committed('docs/conventions/writing-a-convention.md').toLowerCase().includes(TITLE.toLowerCase()), `"${TITLE}" is not mentioned`);
 });
