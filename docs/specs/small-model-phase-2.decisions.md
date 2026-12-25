@@ -193,3 +193,23 @@ Added: a maintainability defect the change introduced is a reason to fix.
 
 | id | from | severity | finding | disposition | reason | test |
 |---|---|---|---|---|---|---|
+| CR-1 | correctness | high | the lead's commit rule leaves out deleted files | fix | wrong tree merged | reviewer's scratch-repository proof |
+| CR-2 | correctness | medium | the remote is fetched before its name is checked | fix | option injection | read by the lead |
+| CR-3, MR-1 | correctness, maintainability | medium | the pre-coding note is asked for after dispatch, and the engineer never hears of it | fix | AC-4 | read by the lead |
+| CR-4, MR-2, QT-1, QT-2, QT-7 | all three | medium | the no-merge pattern misreads refusals and real merges, and is copied | fix | AC-19; replaced by a decision line, not extended | the cases' saved answers |
+| QT-3 | qa-tester | medium | `not-just-added` depends on wording and apostrophes | fix | same way | the case's saved answers |
+| QT-4 | qa-tester | medium | a bulleted "Not yours" list counts as claimed | reject | none of 62 saved plans wrote one; documented as a limit | - |
+| CR-5 | correctness | low | the ignore check reads as one command, which fails | fix | wrong command | read by the lead |
+| CR-6 | correctness | low | pi users are held to a Claude Code setting | fix | lost condition | read by the lead |
+| CR-7 | correctness | low | no base without a remote | fix | lost condition | read by the lead |
+| CR-8 | correctness | low | no step measures the size | fix | AC-3 | read by the lead |
+| CR-9, MR-3 | correctness, maintainability | low | the skills no longer name SendMessage, which other pages explain | fix | name it once | read by the lead |
+| MR-4 | maintainability | low | the report step asks twice for the same list | fix | lean text | - |
+| MR-5 | maintainability | low | "allow a list" lost what it applies to | fix | unclear rule | - |
+| MR-6 | maintainability | low | the reuse rule is in the guides and the skill | reject | the tested wording had both (E-4); each reader needs it | - |
+| MR-7 | maintainability | low | the built-in guides miss the length target | fix | say 4,000; two guides still fit the briefing | - |
+| MR-8 | maintainability | low | "smoke check" is no longer in the lead's skill | fix | use the term there | - |
+| MR-9 | maintainability | low | a third copy of a test helper | fix | duplication | - |
+| QT-5 | qa-tester | low | more than 4 pi agents run in one call | reject | the test host skips pi's own check: a real pi refused 5 tasks and ran 4 | - |
+| QT-6 | qa-tester | low | an SQL `?` counts as a question | fix | regression against the base | the cases' saved answers |
+| L-1 | lead | low | no rule for a repository without a remote; rejected findings count towards the stop rule | fix | lost conditions | read by the lead |
