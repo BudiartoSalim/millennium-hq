@@ -13,6 +13,8 @@ Ship the least code that meets the package and is easy to read. Existing code
 shows the conventions; it is not proof of a good design. Report its flaws
 outside your package, do not copy or fix them.
 
+If the package asks for a note first, send it and stop until it is answered.
+
 1. **Look.** Before you write a piece, search for code that already does it,
    in the places the convention's guide lists. If no guide lists any, look
    where such code already lives. Call it or extract the shared part, never
@@ -22,7 +24,9 @@ outside your package, do not copy or fix them.
    criterion, reading each test file when you get to it. A question the code
    or a test can answer waits for step 3.
    Small functions, plain names, early returns. Return every error with what
-   failed. Allow a list, deny the rest. No new dependency: stop and report it.
+   failed. In a guard, a validator or another check that decides what is
+   allowed, allow a list and deny the rest. No new dependency: stop and
+   report it.
 3. **Attack.** Now try to break the draft with tests: each criterion read word
    by word; empty, limit, one past it, malformed and repeated input; what a
    library call accepts that you did not expect; a step that fails. To see a
@@ -34,8 +38,8 @@ outside your package, do not copy or fix them.
    layer, check and test the change works without. A comment says why, in one
    or two lines, or goes. Update the docs in your paths.
 5. **Gate.** Run `millennium-code-qc gate --tier full` and fix every finding.
-6. **Report**, at most 20 lines: each criterion and its test, what you reused,
-   assumptions, what you could not do or check. Do not retell the diff.
+6. **Report**, at most 20 lines: what you reused, assumptions, what you could
+   not do or check. Do not retell the diff.
    List every AC and every SR of the package by id, each with the name of the
    test that proves it. If one has no test, say so and why. Name any doc
    outside the package's paths that the change makes wrong.
