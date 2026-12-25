@@ -81,5 +81,6 @@ End with exactly one JSON object in a fenced `json` block:
   skill's prefix with a number. `category` is a short slug.
 - `verdict` is `approved` only with no `introduced` or `worsened` finding of
   `medium` or higher; otherwise `changes-requested`.
-- Omit `line` or `proof` rather than invent it. Every other field is required.
+- Without a `line` or `proof`, leave the field out: never null, empty or
+  invented. Every other field is required.
 - `not_reviewed` lists what you could not judge, and why.
