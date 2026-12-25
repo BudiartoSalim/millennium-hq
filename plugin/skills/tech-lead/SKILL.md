@@ -147,8 +147,8 @@ Show the user the plan.
 1. Commit the spec and contracts. Record `<start>` = `git rev-parse HEAD`
    and dispatch before any other commit. Every new worktree, a later fix's
    too, gets its own `<start>`.
-2. Start all engineers and the qa-tester in one message, in the background,
-   each with the spec path:
+2. Start the engineers that may run now (step 4.4) and the qa-tester in one
+   message, in the background, each with the spec path:
    - one `millennium:software-engineer` per independent package, with its whole
      block. Only when the package adds a security mechanism (guard, validator)
      or a new component, also ask its engineer to first send a short note (the

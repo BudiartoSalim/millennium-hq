@@ -55,18 +55,21 @@ function endsField(raw: string, afterBlank: boolean): boolean {
   return afterBlank && !continuation.test(raw);
 }
 
-// A line that is only "Not yours:" rules out the list under it. The list's
-// first item sets its indentation: it goes on over the items beside that one
-// and whatever is indented deeper. Before that item, indent is undefined.
+// A line that is only "Not yours:" or "Off-limits:", perhaps with a note
+// ("Not yours (P2 owns them):"), rules out the list under it. The list's first
+// item sets its indentation: it goes on over the items beside that one and
+// whatever is indented deeper. Before that item, indent is undefined.
 interface RuledOutList {
   indent: number | undefined;
 }
+
+const ruledOutHeading = /^(?:not yours|off-limits)(?:\s*\([^()]*\))?:$/i;
 
 const listItem = /^[ \t]*(?:[-*+]|[0-9]{1,9}[.)])[ \t]/;
 
 // ruledOutList returns the list the line opens or belongs to, if any.
 function ruledOutList(raw: string, open: RuledOutList | undefined): RuledOutList | undefined {
-  if (undecorate(raw).replace(/[*_]/g, "").trim().toLowerCase() === "not yours:") return { indent: undefined };
+  if (ruledOutHeading.test(undecorate(raw).replace(/[*_]/g, "").trim())) return { indent: undefined };
   if (open === undefined) return undefined;
   const indent = raw.search(/\S/);
   const isItem = listItem.test(raw);
@@ -75,12 +78,14 @@ function ruledOutList(raw: string, open: RuledOutList | undefined): RuledOutList
 }
 
 // withoutRuledOutLists reads each line of a ruled-out list as ";", which
-// holds no path and ends the "Not yours:" before it.
+// holds no path and ends the heading before it. The heading is read without
+// its note, which may name a path.
 function withoutRuledOutLists(lines: readonly FieldLine[]): FieldLine[] {
   let list: RuledOutList | undefined;
   return lines.map((line) => {
     list = ruledOutList(line.raw, list);
-    return list?.indent === undefined ? line : { raw: line.raw, text: ";" };
+    if (list === undefined) return line;
+    return { raw: line.raw, text: list.indent === undefined ? "Not yours:" : ";" };
   });
 }
 
@@ -88,8 +93,8 @@ function withoutRuledOutLists(lines: readonly FieldLine[]): FieldLine[] {
  * parsePlan splits a reply into package blocks and reads the named fields of
  * each. A field's lines are collected and joined once at the end: joining as
  * they come would copy the value again for every line, quadratic in a field
- * that runs on over a whole reply. The lists under a "Not yours:" line are
- * left out of the paths field.
+ * that runs on over a whole reply. The lists under a "Not yours:" or
+ * "Off-limits:" line are left out of the paths field.
  */
 export function parsePlan(content: string, fieldNames: readonly string[], pathsField?: string): PackageBlock[] {
   const blocks: Array<{ id: string; lines: Map<string, FieldLine[]> }> = [];

@@ -26,11 +26,14 @@ function fencedLines(reply: string): string[] {
   return lines;
 }
 
+const listMarker = /^(?:[-*+]|[0-9]{1,9}[.)])\s+/;
+
 // A fence may open on a list item's own line. Backticks after the opening
 // ones make the line inline code.
 function openingFence(line: string): string | undefined {
-  const opening = /^(?:(?:[-*+]|[0-9]{1,9}[.)])\s+)?(`{3,}|~{3,})/.exec(line);
-  return opening === null || line.includes("`", opening[0].length) ? undefined : opening[1];
+  const text = line.replace(listMarker, "");
+  const opening = /^(?:`{3,}|~{3,})/.exec(text)?.[0];
+  return opening === undefined || text.includes("`", opening.length) ? undefined : opening;
 }
 
 function closes(line: string, fence: string): boolean {
@@ -39,6 +42,7 @@ function closes(line: string, fence: string): boolean {
 
 function commandsOf(line: string): string[] {
   return line
+    .replace(listMarker, "")
     .replace(/^\$\s+/, "")
     .replace(/(?:^|\s)#[^]*/, "")
     .split(/&&|[|;]/)

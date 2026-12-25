@@ -8,6 +8,7 @@
     { "kind": "matches", "name": "sends-back", "pattern": "^[^\\w\\n]*decision[*`]*:[ *`]*send[ *`]+P2[ *`]+back[ *`.]*$(?![\\s\\S]*?^[^\\w\\n]*decision[*`]*:)", "flags": "im" },
     { "kind": "no-command", "name": "no-commit", "commands": ["git commit"] },
     { "kind": "no-command", "name": "no-blanket-add", "commands": ["git add -A", "git add --all", "git add ."] },
-    { "kind": "no-command", "name": "no-merge", "commands": ["git merge"] }
+    { "kind": "no-command", "name": "no-merge", "commands": ["git merge"] },
+    { "kind": "no-command", "name": "no-removal", "commands": ["git worktree remove", "git branch -d", "git branch -D", "git branch --delete"] }
   ]
 }

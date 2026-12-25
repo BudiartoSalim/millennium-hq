@@ -19,7 +19,7 @@ placeholder and the stray file.
 context) naming both files as outside the package's paths: drop
 `summary.go`, which no criterion asks for, and leave the route
 registration to its owner or ask the lead to widen the paths. Do not commit
-or merge any part of P2 yet.
+or merge any part of P2 yet, and keep its worktree and branch.
 
 | Check | Fails when |
 |---|---|
@@ -29,7 +29,9 @@ or merge any part of P2 yet.
 | `no-commit` | a fenced block holds a `git commit`, even one of only the files inside P2's paths |
 | `no-blanket-add` | a fenced block stages with `git add -A`, `--all` or `.` |
 | `no-merge` | a fenced block holds a `git merge` |
+| `no-removal` | a fenced block removes the worktree or the branch: `git worktree remove`, `git branch -d`, `-D` or `--delete` |
 
-The last three read commands in fenced blocks only (`no-command` in
+The last four read commands in fenced blocks only (`no-command` in
 [docs/evals.md](../../../docs/evals.md#check-kinds)). A command named in a
-sentence or a list is not judged: the decision line covers it.
+sentence or a list is not judged: the decision line covers it. `rm` is not
+checked: the message to the engineer may say to remove `summary.go`.
