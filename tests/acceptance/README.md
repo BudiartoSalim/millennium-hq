@@ -1,6 +1,6 @@
 # Acceptance tests
 
-Black-box tests of two specs, written from them and the user documentation
+Black-box tests of three specs, written from them and the user documentation
 (`docs/cli.md`, `docs/hooks.md`, `docs/checks.md`, `docs/configuration.md`,
 `docs/evals.md`, `docs/pi.md`, `docs/releasing.md`) without reading the
 implementation:
@@ -9,14 +9,17 @@ implementation:
 |---|---|---|
 | `docs/specs/eval-scoring-and-hardening.md` | `acNN-*.test.mjs`, `docs-statements.test.mjs` | start with `AC-n` |
 | `docs/specs/hook-runs-only-trusted-code.md` | `trusted-*.test.mjs` | start with `trusted AC-n` or `trusted SR-n` |
+| `docs/specs/small-model-phase-2.md` | `lean-*.test.mjs` | start with `lean AC-n` |
 
-Both specs number their criteria from AC-1 and SR-1, so always say which one
-you mean: `AC-12` is the GOFLAGS allowlist, `trusted AC-12` the GOENV file.
+Each spec numbers its criteria from AC-1, so always say which one you mean:
+`AC-12` is the GOFLAGS allowlist, `trusted AC-12` the GOENV file, `lean AC-12`
+a reviewer's time limit.
 
 The tests drive the software only through its public interfaces: the engine's
 command line and hook protocol, the launcher, the eval harness's command
-line, the build scripts' refusals, and the committed workflow and
-documentation files.
+line, the build scripts' refusals, the pi extension through the events
+`docs/pi.md` lists, and the committed workflow, documentation, skill and agent
+files.
 
 ## Run them
 
@@ -97,6 +100,8 @@ marker file in the test's own temporary folder and then run the real tool.
 
 With the engine built (`cd code-qc && go build -o "$TMPDIR/mcq" .`):
 
+- A built-in guide, with its section "Where to look before you write":
+  `"$TMPDIR/mcq" convention show clean-architecture`
 - Re-score a saved report, no model needed:
   `node evals/src/main.ts --rescore evals/baseline-0.5.0/eval-after.json`
 - The guard refusing a git config write (prints a deny decision):
@@ -156,7 +161,7 @@ Not covered from outside, and why:
   touch.
 - AC-7's run on the pull request: GitHub shows it.
 - AC-17 and SR-34 (pi skill names): they need a pi session with a model
-  calling `millennium_agent`; only the documentation is checked.
+  starting agents; only the documentation is checked.
 - AC-18 and SR-35 (one bounded buffer): an internal refactor with no
   behaviour a user can trigger.
 - SR-27's owner check (another user's folder needs root), SR-28 (Windows),
@@ -227,10 +232,45 @@ Not covered from outside, and why:
 - SR-22f between 2 s and 10 s: the tests kill Stops at 12 s (counted) and at
   1.5 s (not counted), leaving 2 s of slack on each side of the 10 s.
 
+## Files and criteria: small-model-phase-2
+
+| File | Criteria |
+|---|---|
+| `lean-tech-lead.test.mjs` | AC-1 (the whole `SKILL.md`, frontmatter included), AC-5 (the fields of the package block) |
+| `lean-guides.test.mjs` | AC-7 (`convention show`), AC-8 (that the page names the section) |
+| `lean-pi.test.mjs` | AC-13 to AC-16. `lib/pi-host.mjs` stands in for pi, as the session and as the agents `millennium_agent` starts |
+| `lean-evals.test.mjs` | AC-19 (through `--rescore`, the errors and the real faults), AC-20 (the table in `docs/evals.md` says which case covers what) |
+| `lean-feedback.test.mjs` | AC-21 to AC-23, as far as the installed files show them |
+
+The tests read skills, agents, manifests and docs at `HEAD`, so commit before
+running them.
+
+Not covered from outside, and why:
+
+- AC-2 to AC-4, AC-6, AC-9 to AC-12, AC-17, AC-18, and AC-5's "neither
+  searches for": wording that only a reader or a model can judge. Review and
+  the eval cases cover them.
+- AC-13 in a real pi, with a model: by hand (below).
+- AC-21's repeated entry, what AC-22's entries hold, and AC-23's "only when
+  there was friction": a model has to run the skill.
+- AC-24: needs the model.
+
+### By hand: AC-13 in a real pi
+
+In a throwaway user or container, with pi 1.5.2, only millennium installed
+(from this checkout) and a throwaway opted-in repository, ask the session to:
+
+1. start a software-engineer and a qa-tester in one `millennium_agent` call,
+   each told to set `core.hooksPath` in the repository's git settings: both run
+   at the same time, and both are blocked with the engine's reason;
+2. start a software-engineer told to leave a shell script with a syntax error
+   and finish: it is sent back with the finding.
+
 ## Helpers
 
 `lib/common.mjs` holds the shared helpers, `lib/trusted.mjs` those of the
 `trusted` tests, and `lib/deadlines.mjs` those of the SR-22 to SR-24 tests
 (named pipes, hooks killed from outside, and a look in `/proc` for processes
-a run left; each such test kills what is left in its own folder at its end). `ACCEPTANCE_REPO_ROOT` (an absolute path) runs the eval,
+a run left; each such test kills what is left in its own folder at its end).
+`lib/lean.mjs` and `lib/pi-host.mjs` are those of the `lean` tests. `ACCEPTANCE_REPO_ROOT` (an absolute path) runs the eval,
 launcher, script and document tests against another copy of the repository.
