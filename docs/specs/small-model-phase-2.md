@@ -12,7 +12,7 @@ fewer tokens should follow from doing the work right the first time.
 
 ### Tech lead (D1, D3, D4)
 
-- AC-1: The tech-lead skill is at most 12,000 characters, so all of it
+- AC-1: The tech-lead skill is at most 14,000 characters, so all of it
   survives a compaction in Claude Code
   ([E-1](small-model-phase-2.decisions.md)). A test fails when it grows past
   that.

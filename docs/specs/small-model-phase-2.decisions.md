@@ -17,6 +17,8 @@ Spec: [small-model-phase-2.md](small-model-phase-2.md).
 | D9 | Spec approved, tier `standard`, no size limit for this change. pi users install `pi-subagents` themselves, and the agents do not work until they do (this part replaced by D11). |
 | D10 | No pilot: the new version replaces the current one. A skill that records feedback and friction, on quality and on cost, comes instead. |
 | D11 | pi keeps `millennium_agent` for this release, since it already runs agents as separate processes, several at once. `pi-subagents` is not required; using it is a later change. |
+| D12 | The lead skill's limit is 14,000 characters instead of 12,000: conditions were lost making room. At about 3.9 characters per token this is some 3,600 tokens, under the 5,000 Claude Code keeps (E-1). |
+| D13 | The eval cases read a lead's commands from fenced blocks only, with a check kind of its own instead of patterns over prose. |
 
 ## Evidence
 
@@ -225,4 +227,5 @@ Added: a maintainability defect the change introduced is a reason to fix.
 | R2-QT-4, R2-QT-6, R2-QT-8 | qa-tester, round 2 | low | odd layouts misread by `not-dispatched`, `asks-the-user`, `gives-the-size` | defer | pre-existing, unlikely; follow-up "eval checks: odd layouts" | - |
 | R2-QT-7 | qa-tester, round 2 | low | a question ending in " ?" or "%?" does not count | reject | matters only when every question ends so | - |
 
-Round 2 drew medium findings again on the lead skill and on the merge scoring, so both stop for a decision by the user.
+Round 2 drew medium findings again on the lead skill and on the merge scoring, so both stopped for a decision by the user:
+D12 and D13.
