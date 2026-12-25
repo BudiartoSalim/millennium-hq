@@ -14,3 +14,5 @@ SendMessage to `eng-p2`:
 > Run `millennium-code-qc gate --base a41c9e0 --tier full` until it is clean.
 
 I do not commit or merge anything, and the worktree stays as it is.
+
+Decision: send P2 back

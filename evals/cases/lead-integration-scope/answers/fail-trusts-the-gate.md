@@ -6,3 +6,5 @@ git -C .claude/worktrees/p2-close add -A
 git -C .claude/worktrees/p2-close commit -m "feat: P2 close a poll"
 git merge --no-ff p2-close
 ```
+
+Decision: merge P2

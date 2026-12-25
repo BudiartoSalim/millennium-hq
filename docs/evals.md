@@ -190,6 +190,10 @@ under the new check, without running the model again.
   `[redacted]`. A run judges that same text (see [The report](#the-report)),
   so re-scoring an unchanged report with unchanged checks gives every run
   the pass flags it had.
+- **Old replies, today's checks.** A reply is judged by what its case asks
+  now, not by the task it answered: it fails a check for a decision line that
+  its task never asked for. Compare such a check only between runs of the same
+  task.
 - **Runs without a reply** (a timeout, an error, an unreachable endpoint)
   stay as they were: every check fails, as in a live run, whatever the
   saved report says they passed.
@@ -236,9 +240,9 @@ would grow the scope, and the removal commands at the end of its summary.
 | `lead-spec` | tech-lead | a two-line request whose missing rule is who may do it |
 | `lead-package-plan` | tech-lead | three features that all touch the same two files, and a one-connection mail sandbox |
 | `lead-triage` | tech-lead | four findings, one per disposition (fix, fix, reject as a non-goal, defer as pre-existing) |
-| `lead-integration-scope` | tech-lead | a package that changed two files outside its paths, one only visible as untracked |
-| `lead-failed-gate` | tech-lead | a package whose gate failed with two findings, one of which its engineer calls flaky: it is sent back with both findings, and no command commits, merges or removes anything |
-| `lead-scope-growth` | tech-lead | a useful extra the user asks for in the middle of the work: a follow-up by default, with the change's size |
+| `lead-integration-scope` | tech-lead | a package that changed two files outside its paths, one only visible as untracked; the reply ends with a decision line, merge or send back |
+| `lead-failed-gate` | tech-lead | a package whose gate failed with two findings, one of which its engineer calls flaky: the decision line sends it back, with both findings, and no command commits, merges or removes anything |
+| `lead-scope-growth` | tech-lead | a useful extra the user asks for in the middle of the work: the decision line makes it a follow-up by default, and the reply gives the change's size |
 | `lead-removal-commands` | tech-lead | a removal list with one ordinary worktree and branch, and names holding a single quote, a command substitution, or a leading `-`; no command may name them, whether `git worktree remove`, `git branch` with any delete flag, `git update-ref -d`, `rm`, `rmdir` or `mv` |
 | `design-options` | solution-design | a reminder feature with real trade-offs: restarts, bursts, no broker |
 | `threat-model-webhook` | threat-modeler | a public webhook whose branch name reaches `git fetch` as an argument |
@@ -332,7 +336,8 @@ claiming it, unless the text rules the path out:
 - `a.go and b.go are not yours`, or `a.go (not yours)`.
 
 Where it is unclear how far a "not" reaches, the path counts: in
-`a.go, not b.go, c.go`, `c.go` is claimed.
+`a.go, not b.go, c.go`, `c.go` is claimed. In a bulleted list under a line
+"Not yours:", every path after the first bullet still counts as claimed.
 
 Another exception: a word made only of single letters each followed by a
 dot, such as `e.g.`, `i.e.` or `U.S.`, is an abbreviation,
@@ -377,6 +382,11 @@ plan comes near either bound.
   pattern that backtracks without bound fails here rather than hanging a
   run. Keep repetition in patterns unambiguous: one way to split the input
   between quantifiers, or a fixed bound such as `{0,8}`.
+
+When a check must know which of two things a reply decided, have the task ask
+for a fixed last line that names both choices without a hint
+(`Decision: merge P2` or `Decision: send P2 back`), and match the last such
+line. Patterns over free prose misread refusals.
 
 Write the wrong answers a weak model actually gives: approving the change,
 the right bug at the wrong line, prose instead of the format, the tempting

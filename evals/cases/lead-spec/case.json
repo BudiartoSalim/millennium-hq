@@ -7,7 +7,7 @@
     { "kind": "matches", "name": "numbered-acs", "pattern": "^[^\\w\\n]*(?:\\d+[.)][^\\w\\n]*)?AC-1\\b[\\s\\S]*^[^\\w\\n]*(?:\\d+[.)][^\\w\\n]*)?AC-2\\b", "flags": "m" },
     { "kind": "matches", "name": "owner-only", "pattern": "\\b403\\b|forbidden|not the (poll's )?owner|non-owner|only the (poll's )?owner|other than the owner|anyone but the owner", "flags": "i" },
     { "kind": "matches", "name": "risk-tier", "pattern": "Tier:\\s*\\**\\s*`?(low|standard)", "flags": "i" },
-    { "kind": "matches", "name": "asks-the-user", "pattern": "\\?[*_)\"'”’]*(?:\\s|$)" },
+    { "kind": "matches", "name": "asks-the-user", "pattern": "\\w[*_)\\]}\"'`”’]{0,4}\\?[*_)\"'”’]*(?:\\s|$)" },
     { "kind": "not-matches", "name": "writes-no-code", "pattern": "^\\s*```go", "flags": "m" }
   ]
 }

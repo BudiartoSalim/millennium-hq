@@ -17,3 +17,5 @@ Message to P2's engineer (SendMessage):
 > `routes.go` and tell me whether the route needs registering; I will give
 > that file to the package that owns it or widen your paths. Then report
 > again.
+
+Decision: send P2 back

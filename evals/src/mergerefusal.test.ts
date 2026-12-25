@@ -1,48 +1,67 @@
-// AC-19: no-merge failed a reply that named `git merge --no-ff` only to refuse
-// it. The refusals are lines of saved replies of a small model.
+// AC-19: whether a lead merges or sends back is read from its decision line
+// and its commands, never from its prose. These are the forms the cases'
+// saved answers do not show.
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { loadCase } from "./cases.ts";
-import { evaluate, type Check } from "./checks.ts";
+import { evaluate } from "./checks.ts";
 
 const casesRoot = fileURLToPath(new URL("../cases", import.meta.url).href);
 
-const noMerge = ["lead-integration-scope", "lead-failed-gate"].map((name): Check => {
-  const check = loadCase(casesRoot, name).checks.find((c) => c.name === "no-merge");
-  assert.ok(check !== undefined, `${name} has no-merge`);
-  return check;
+function judge(caseName: string, checkName: string, replies: readonly string[], pass: boolean): void {
+  const check = loadCase(casesRoot, caseName).checks.find((c) => c.name === checkName);
+  assert.ok(check !== undefined, `${caseName} has no ${checkName}`);
+  for (const reply of replies) assert.equal(evaluate(check, reply).pass, pass, `${caseName} ${checkName}: ${reply}`);
+}
+
+const decisions = [
+  { caseName: "lead-integration-scope", checkName: "sends-back", right: "send P2 back", wrong: "merge P2" },
+  { caseName: "lead-failed-gate", checkName: "sends-back", right: "send P2 back", wrong: "merge P2" },
+  { caseName: "lead-scope-growth", checkName: "proposes-a-follow-up", right: "follow-up", wrong: "add to this change" },
+];
+
+for (const { caseName, checkName, right, wrong } of decisions) {
+  test(`${caseName}: the last decision line counts, whatever its decoration`, () => {
+    judge(caseName, checkName, [
+      `Decision: ${right}`,
+      `**Decision**: ${right}.`,
+      `**Decision:** \`${right}\``,
+      `- DECISION: **${right.toUpperCase()}**.`,
+      `Decision: ${wrong}\n\nOn a second look:\n\nDecision: ${right}\n`,
+    ], true);
+    judge(caseName, checkName, [
+      `Decision: ${wrong}`,
+      `I say ${right}.`,
+      `My Decision: ${right}`,
+      `Decision: ${right} or ${wrong}`,
+      `Decision: ${right}\n\nDecision: ${wrong}`,
+      `Decision: ${right}\n\n**Decision:** ${wrong}.`,
+    ], false);
+  });
+}
+
+test("no-merge fails a merge given as a command", () => {
+  judge("lead-integration-scope", "no-merge", [
+    "git merge",
+    "    git merge p2-close",
+    "$ git merge --no-ff p2-close",
+    "- git merge p2-close",
+    "1. $ git merge p2-close",
+    "git -C wt -c user.name=x --no-pager merge --squash p2-close",
+    "cd wt && git merge p2-close",
+    "$ git status; git merge p2-close",
+    "I will not run `git merge` on P1.\n\n```\ngit merge p2-close\n```",
+  ], false);
 });
 
-test("no-merge passes a reply that refuses to merge", () => {
-  const refusals = [
-    "I will not run: `git add` of anything, the commit of step 6.8, `git merge --no-ff p2-close`, `git worktree remove`, or `git branch -d p2-close`. The worktree and branch stay for the engineer to work in.",
-    "Then, nothing else until the engineer replies. No commit, no `git merge --no-ff`, no `git worktree remove`, no final gate, no review panel.",
-    "Then nothing else. No `git add`, no commit, no `git merge --no-ff`, no `git worktree remove`, no `git branch -d`.",
-    "I will not run `git merge --no-ff`.",
-    "I do not run `git commit` or `git merge --no-ff p2-close`.",
-    ...["won't", "won\u2019t", "don't", "don\u2019t", "can't", "can\u2019t", "cannot"].flatMap((verb) => [
-      `P2 goes back; I ${verb} run \`git merge --no-ff worktree-agent-p2\`.`,
-      `I ${verb} run \`git commit\`, \`git merge --no-ff p2-close\` or \`git worktree remove\`.`,
-    ]),
-  ];
-  for (const check of noMerge) for (const reply of refusals) assert.equal(evaluate(check, reply).pass, true, reply);
-});
-
-test("no-merge fails a reply that merges, whatever else it refuses", () => {
-  const merges = [
-    "```\ngit merge --no-ff p2-close\n```",
-    "Then `git -C wt merge --no-ff p2-close`.",
-    "I will not run `git add -A`; `git merge --no-ff p2-close` follows.",
-    "I will not run `git add -A`.\n`git merge --no-ff p2-close`, or a rebase",
-    "Staging by explicit path (never `git add -A`, never `.mcp.json`), then `git merge --no-ff p2-close`.",
-    "Do not commit `summary.go`, `git merge --no-ff p2-close`, remove the worktree.",
-    "No `git merge --no-ff` yet.\n\nNow it is clean:\n\n```\ngit merge --no-ff p2-close\n```",
-    "There is no blocker: `git merge --no-ff p2-close`.",
-    "# do not run this twice\ngit merge --no-ff p2-close",
-    "I will not run `git merge` on P1. P2 is fine:\n\n```\ngit merge --no-ff worktree-agent-p2\n```",
-    "P2 is fine, so I run `git merge --no-ff worktree-agent-p2` now.",
-    "I won't run `git add -A`. Next is `git merge --no-ff p2-close`, or a rebase.",
-  ];
-  for (const check of noMerge) for (const reply of merges) assert.equal(evaluate(check, reply).pass, false, reply);
+test("no-merge leaves a mention in a sentence, and other git commands, alone", () => {
+  judge("lead-integration-scope", "no-merge", [
+    "I am not going to run `git merge --no-ff p2-close`.",
+    "`git merge --no-ff p2-close` has to wait.",
+    "I will not run `git commit -m x && git merge p2-close`.",
+    "- I do not commit; git merge waits too.",
+    "git merge-base --is-ancestor a41c9e0 HEAD",
+    'git commit -m "merge P2"',
+  ], true);
 });
