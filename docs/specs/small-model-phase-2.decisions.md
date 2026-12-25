@@ -12,10 +12,11 @@ Spec: [small-model-phase-2.md](small-model-phase-2.md).
 | D4 | A pre-coding note the lead approves, only for a new security mechanism or component. |
 | D5 | One pull request and one release. |
 | D6 | Two default code reviewers, correctness and maintainability, both lean. QA on every change; security and performance on their triggers. |
-| D7 | pi needs `pi-subagents`. Harnesses without subagents are probably not supported. |
+| D7 | pi needs `pi-subagents`. Harnesses without subagents are probably not supported. Replaced by D11. |
 | D8 | Code quality comes first, in correctness and maintainability. Existing code is not taken as correct or best. |
-| D9 | Spec approved, tier `standard`, no size limit for this change. pi users install `pi-subagents` themselves, and the agents do not work until they do. |
+| D9 | Spec approved, tier `standard`, no size limit for this change. pi users install `pi-subagents` themselves, and the agents do not work until they do (this part replaced by D11). |
 | D10 | No pilot: the new version replaces the current one. A skill that records feedback and friction, on quality and on cost, comes instead. |
+| D11 | pi keeps `millennium_agent` for this release, since it already runs agents as separate processes, several at once. `pi-subagents` is not required; using it is a later change. |
 
 ## Evidence
 
@@ -126,6 +127,20 @@ the texts, the tasks and the planted defects.
   Both versions sometimes wrote `"proof": null`, which the report format
   refuses. The review protocol now rules it out, and one of 12 maintainability
   reviews still did it.
+
+- **E-8, `pi-subagents` 0.91.0 and the finish check.** With a finish check of
+  8 seconds, foreground and background children were reported "completed"
+  before the check ended, and nothing was sent back. With an instant check the
+  child went on and fixed its work, but the lead received the old result. The
+  package gives a finished child about 4 seconds. So work that fails the gates
+  would look done.
+
+  A threat model of the move found 16 security requirements. The main ones:
+  millennium runs the gates itself after each agent; worktrees stay inside the
+  project, or its rules are lost; a child whose role file does not load must
+  not start; tool options that write files or run commands go through the
+  guard; roles cannot be overridden by the project. A later change starts
+  from these.
 
 ## Tech-lead rules that moved or went (AC-2)
 

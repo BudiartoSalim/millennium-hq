@@ -55,15 +55,16 @@ fewer tokens should follow from doing the work right the first time.
 
 ### pi
 
-- AC-13: In pi, agents run through `pi-subagents`. `millennium_agent` and its
-  process code are gone.
-- AC-14: Without a supported `pi-subagents`, the extension says what to
-  install and at which version. The gates and the guard still work.
-- AC-15: Every child, in the foreground or background, resumed or nested, is
-  guarded with its own role's rules. When the guard cannot be put into a
-  child, the child does not start.
-- AC-16: Installing millennium still installs no third-party code: the user
-  installs `pi-subagents` themselves.
+- AC-13: In pi, agents still run through `millennium_agent`: each is a separate
+  pi process with fresh context and its role's rules, and several tasks in one
+  call run at the same time. No other package is needed (D11).
+- AC-14: The pi briefing tells the lead how to read the skills' agent terms:
+  how to start several agents, resume one, and find its worktree and branch.
+- AC-15: `docs/pi.md` says that nothing else has to be installed, and that
+  agents started by another package, such as `pi-subagents`, are not covered
+  by millennium's promise that an agent's work is checked before it counts as
+  finished.
+- AC-16: Installing millennium still installs no third-party code.
 
 ### Design and threat model
 
@@ -103,6 +104,8 @@ fewer tokens should follow from doing the work right the first time.
 - An engine gate for scope, size or copied code.
 - Support for a harness without subagents.
 - The engine's other deferred findings.
+- Running pi's agents through `pi-subagents`
+  ([E-8](small-model-phase-2.decisions.md)).
 - The pilot and its script: the user moves straight to the new release, and the
   feedback skill collects what real use shows.
 
@@ -112,23 +115,20 @@ fewer tokens should follow from doing the work right the first time.
   engine, so the release has a new engine lock.
 - Skill text gets shorter overall, never longer. A rule stays only if it
   prevents a failure we have seen or protects a gate.
-- No new dependency in the repository. `pi-subagents` is installed by users
-  and recorded in `docs/design.md`.
-- Docs describe every user-facing change, including what a pi user must do
-  when upgrading.
+- No new dependency.
+- Docs describe every user-facing change.
 
 ## Runtime
 
-Claude Code; pi 1.5.2 with `pi-subagents` 0.91.0; Node 22.19 or newer; Go for
+Claude Code; pi 1.5.2; Node 22.19 or newer; Go for
 the engine; Linux, macOS, and Windows with Git Bash. Model for the evals:
 `qwen4-q8`, 4 requests at once, replies cut at 4,096 tokens unless the request
 sets a limit.
 
 ## Risk
 
-Tier: `standard`. Permissions apply: the pi change replaces the code that
-puts the guard into agents. The threat modeler covers AC-13 to AC-16 before
-that package starts.
+Tier: `standard`. No trust boundary changes: the pi extension's code stays as
+it is.
 
 ## Size
 
@@ -145,9 +145,7 @@ traced inside the one pull request.
 2. **Tech lead** (AC-1 to AC-5).
 3. **Engineer and guides** (AC-6 to AC-9).
 4. **Reviewers, design and threat model** (AC-10 to AC-12, AC-17, AC-18).
-5. **pi** (AC-13 to AC-16). It starts with the cases not yet tried: a resumed
-   child, a nested child, and a guard file that fails to load. If one cannot
-   be guarded, the lead brings it to the user before building.
+5. **pi** (AC-13 to AC-16): docs and acceptance tests; no code change.
 6. **Feedback skill** (AC-21, AC-22, AC-23).
 7. **Release** (AC-24): compare, record, then the lock, the
    version and the changelog.
@@ -157,7 +155,7 @@ Packages 2 to 4 and 6 can run side by side after 1. Shared docs (`docs/agents.md
 
 ## Security requirements
 
-Added by the threat model.
+None: no trust boundary changes.
 
 ## Re-checks
 
