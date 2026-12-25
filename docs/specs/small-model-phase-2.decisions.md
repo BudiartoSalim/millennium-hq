@@ -56,15 +56,16 @@ the texts, the tasks and the planted defects.
   | Deliberate breaks the tests caught | 140/158 | 138/154 | 128/143 | 125/142 |
   | Runs with no repeated calls to key functions | 2/12 | 5/12 | 4/12 | 5/12 |
 
-  "Where to look" was chosen for D2. It costs less than 0.7.0 at the same
-  measured quality. The runs do not show that it reduces copying more than
+  "Where to look" was chosen for D2. On these tasks it costs less than 0.7.0
+  at the same measured quality. The runs do not show that it reduces copying more than
   the other two new wordings. What was still copied in the code read was
   small: about eight lines of request reading, or a cache lookup.
 
   On the harder task the wording was tuned on (6 runs each), 0.7.0 was fully
-  correct in 3, draft first in 6 and limited search in 5. "Where to look" was
-  not run on it. The miss was one overlooked rule that two of the three
-  wordings missed.
+  correct in 3, draft first in 6, limited search in 5 and "where to look" in
+  6. The miss was one overlooked rule. The tests of the "where to look" runs
+  caught 41 of 42 deliberate breaks. They cost more here: a median of 70,000
+  output tokens, against 52,000 in the 0.7.0 runs that finished.
 
   "Make your first edit within 10 tool calls" was not obeyed: in the 24
   runs that had it, the first edit came after 18 to 34 calls. It stays because it was part of the
