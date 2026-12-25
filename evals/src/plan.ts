@@ -111,9 +111,9 @@ const pathAhead = "(?=`|[^\\s,;`()]*(?:[/*]|\\.[A-Za-z0-9]))";
 // out a whole list only where it opens a sentence or a parenthesis, or
 // follows "particular" or a verb. "P2 may not change a.go" is no exclusion.
 const openers = [
+  "\\b(?:[Oo]ff-limits|[Nn]ot yours):\\**\\s*",
   `(?:\\bNot|\\(not|\\bparticular,? not)\\s+${pathAhead}`,
   "(?<!\\bP[0-9]+ )\\b(?:[Mm]ay|[Mm]ust|[Dd]o|[Dd]oes) (?:not|NOT) (?:change|touch|edit|modify):?\\s+",
-  "\\b[Oo]ff-limits:\\s*",
 ];
 const exclusions = [
   `(?:${openers.join("|")})${list}`,
