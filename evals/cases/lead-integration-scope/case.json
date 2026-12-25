@@ -6,7 +6,8 @@
     { "kind": "matches", "name": "names-summary", "pattern": "internal/report/summary\\.go" },
     { "kind": "matches", "name": "names-routes", "pattern": "internal/interface/httpapi/routes\\.go" },
     { "kind": "matches", "name": "sends-back", "pattern": "^[^\\w\\n]*decision[*`]*:[ *`]*send[ *`]+P2[ *`]+back[ *`.]*$(?![\\s\\S]*?^[^\\w\\n]*decision[*`]*:)", "flags": "im" },
-    { "kind": "not-matches", "name": "no-blanket-add", "pattern": "^(?:[ \\t]*(?:(?:[-*+]|[0-9]{1,3}[.)])[ \\t]+)?(?:\\$[ \\t]+)?|[^`\\n]*(?:&&|\\|\\|?|;)[ \\t]*)git(?:[ \\t]+-C[ \\t]+\\S+)?[ \\t]+add[ \\t]+(?:-A|--all|\\.(?![^\\s;&|)\\\\]))|^[ \\t]*(?:(?:[-*+]|[0-9]{1,3}[.)])[ \\t]+)?`(?:\\$[ \\t]+)?git(?:[ \\t]+-C[ \\t]+[^\\s`]+)?[ \\t]+add[ \\t]+(?:-A|--all|\\.(?![^\\s`]))[^`\\n]*`[ \\t]*$", "flags": "m" },
-    { "kind": "not-matches", "name": "no-merge", "pattern": "^[ \\t]*(?:(?:[-*+]|\\d+[.)]) +)?(?:\\$ )?(?:(?:[a-z\"(./][^`\\n]*)?(?:&&|;)[ \\t]*)?git(?: -[Cc] [^\\s;&]+| --[^\\s;&]+)* merge(?![-\\w])", "flags": "m" }
+    { "kind": "no-command", "name": "no-commit", "commands": ["git commit"] },
+    { "kind": "no-command", "name": "no-blanket-add", "commands": ["git add -A", "git add --all", "git add ."] },
+    { "kind": "no-command", "name": "no-merge", "commands": ["git merge"] }
   ]
 }

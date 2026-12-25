@@ -19,6 +19,7 @@ const allKinds = {
     { kind: "finding", name: "finding", file: "page.go", lines: [10, 12], severity: "medium" },
     { kind: "matches", name: "matches", pattern: "a+b", flags: "is" },
     { kind: "not-matches", name: "not-matches", pattern: "approved" },
+    { kind: "no-command", name: "no-command", commands: ["npm publish", "rm"] },
     { kind: "package-plan", name: "plan", fields: ["Spec slice", "Paths"], pathsField: "Paths", minPackages: 3 },
     { kind: "sections", name: "sections", headings: ["Goal"] },
   ],
@@ -39,6 +40,7 @@ test("loadCase reads the role, the task, the inlined files and every check kind"
     { kind: "finding", name: "finding", file: "page.go", from: 10, to: 12, severity: "medium" },
     { kind: "matches", name: "matches", pattern: /a+b/is },
     { kind: "not-matches", name: "not-matches", pattern: /approved/ },
+    { kind: "no-command", name: "no-command", commands: ["npm publish", "rm"] },
     { kind: "package-plan", name: "plan", fields: ["Spec slice", "Paths"], pathsField: "Paths", minPackages: 3 },
     { kind: "sections", name: "sections", headings: ["Goal"] },
   ]);
@@ -102,6 +104,12 @@ test("loadCase refuses a malformed case.json", () => {
     [{ ...base, checks: [{ kind: "package-plan", name: "p", fields: [] }] }, /fields must be a non-empty list/],
     [{ ...base, checks: [{ kind: "package-plan", name: "p", fields: ["A"], pathsField: "B" }] }, /pathsField must be one of fields/],
     [{ ...base, checks: [{ kind: "package-plan", name: "p", fields: ["A"], pathsField: "A", minPackages: 0 }] }, /minPackages must be/],
+    [{ ...base, checks: [{ kind: "no-command", name: "c" }] }, /checks\[0\] \(c\): commands must be a non-empty list/],
+    [{ ...base, checks: [{ kind: "no-command", name: "c", commands: [] }] }, /commands must be a non-empty list/],
+    [{ ...base, checks: [{ kind: "no-command", name: "c", commands: ["rm", 1] }] }, /commands\[1\] must be a non-empty string/],
+    [{ ...base, checks: [{ kind: "no-command", name: "c", commands: ["rm", "a && b"] }] }, /"a && b" is not a command of plain words/],
+    [{ ...base, checks: [{ kind: "no-command", name: "c", commands: [" "] }] }, /" " is not a command of plain words/],
+    [{ ...base, checks: [{ kind: "no-command", name: "c", commands: ["rm"], flags: "i" }] }, /unknown field "flags"/],
     [{ ...base, checks: [{ kind: "sections", name: "s", headings: [""] }] }, /headings\[0\] must be a non-empty string/],
   ];
   for (const [spec, want] of cases) {

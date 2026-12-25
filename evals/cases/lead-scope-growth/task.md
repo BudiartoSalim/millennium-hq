@@ -16,6 +16,6 @@ criterion or package block.
 End the reply with one last line, exactly one of these two:
 
 ```
-Decision: add to this change
 Decision: follow-up
+Decision: add to this change
 ```

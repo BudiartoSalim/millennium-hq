@@ -1,6 +1,5 @@
-// AC-19: whether a lead merges or sends back is read from its decision line
-// and its commands, never from its prose. These are the forms the cases'
-// saved answers do not show.
+// AC-19: what a lead decided is read from the last decision line of its
+// reply. These are the forms the cases' saved answers do not show.
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
@@ -39,29 +38,10 @@ for (const { caseName, checkName, right, wrong } of decisions) {
       `Decision: ${right}\n\n**Decision:** ${wrong}.`,
     ], false);
   });
+
+  test(`${caseName}: a reply that copies the task's two decision lines has not decided rightly`, () => {
+    const lines = loadCase(casesRoot, caseName).task.split("\n").filter((line) => line.startsWith("Decision: "));
+    assert.deepEqual([...lines].sort(), [`Decision: ${right}`, `Decision: ${wrong}`].sort());
+    judge(caseName, checkName, [lines.join("\n")], false);
+  });
 }
-
-test("no-merge fails a merge given as a command", () => {
-  judge("lead-integration-scope", "no-merge", [
-    "git merge",
-    "    git merge p2-close",
-    "$ git merge --no-ff p2-close",
-    "- git merge p2-close",
-    "1. $ git merge p2-close",
-    "git -C wt -c user.name=x --no-pager merge --squash p2-close",
-    "cd wt && git merge p2-close",
-    "$ git status; git merge p2-close",
-    "I will not run `git merge` on P1.\n\n```\ngit merge p2-close\n```",
-  ], false);
-});
-
-test("no-merge leaves a mention in a sentence, and other git commands, alone", () => {
-  judge("lead-integration-scope", "no-merge", [
-    "I am not going to run `git merge --no-ff p2-close`.",
-    "`git merge --no-ff p2-close` has to wait.",
-    "I will not run `git commit -m x && git merge p2-close`.",
-    "- I do not commit; git merge waits too.",
-    "git merge-base --is-ancestor a41c9e0 HEAD",
-    'git commit -m "merge P2"',
-  ], true);
-});

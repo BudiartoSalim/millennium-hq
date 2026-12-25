@@ -2,6 +2,7 @@
 // A check sees only the content: a reasoning field never reaches it. An
 // empty reply fails every check, `not-matches` included, so no check passes
 // a model that said nothing.
+import { listedCommand } from "./commands.ts";
 import { overlaps, parsePlan, pathPatterns, type PackageBlock } from "./plan.ts";
 import { matchesWanted, parseReport, prop, reportProblems, type Severity } from "./review.ts";
 
@@ -10,6 +11,7 @@ export type Check =
   | { kind: "review-json"; name: string; idPrefix: string | undefined }
   | { kind: "finding"; name: string; file: string; from: number; to: number; severity: Severity }
   | { kind: "matches" | "not-matches"; name: string; pattern: RegExp }
+  | { kind: "no-command"; name: string; commands: string[] }
   | { kind: "package-plan"; name: string; fields: string[]; pathsField: string; minPackages: number }
   | { kind: "sections"; name: string; headings: string[] };
 
@@ -44,11 +46,18 @@ function failureOf(check: Check, content: string): string | undefined {
       return check.pattern.test(content) ? undefined : `no match for ${String(check.pattern)}`;
     case "not-matches":
       return check.pattern.test(content) ? `matches ${String(check.pattern)}` : undefined;
+    case "no-command":
+      return commandFailure(content, check.commands);
     case "package-plan":
-      return planFailure(parsePlan(content, check.fields), check);
+      return planFailure(parsePlan(content, check.fields, check.pathsField), check);
     case "sections":
       return sectionsFailure(content, check.headings);
   }
+}
+
+function commandFailure(content: string, commands: readonly string[]): string | undefined {
+  const given = listedCommand(content, commands);
+  return given === undefined ? undefined : `gives the command ${given}`;
 }
 
 function reviewFailure(content: string, idPrefix: string | undefined): string | undefined {
