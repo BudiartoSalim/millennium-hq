@@ -114,10 +114,10 @@ test('trusted AC-15: docs/design.md describes the private compiler copy and the 
   states(design, 'docs/design.md', /PATH/, /agent/i, /trusted/i);
 });
 
-test('trusted AC-15: the changelog\'s newest section lists the breaking changes', () => {
-  const latest = doc('CHANGELOG.md').split(/^## /m)[1];
-  assert.match(latest, /^### Breaking/m);
-  const breaking = latest.split(/^### Breaking/m)[1].split(/^### /m)[0];
+test('trusted AC-15: the changelog\'s 0.7.0 section lists the breaking changes', () => {
+  const release = tr.releaseNotes();
+  assert.match(release, /^### Breaking/m);
+  const breaking = release.split(/^### Breaking/m)[1].split(/^### /m)[0];
   states(breaking, 'tools found only in .venv or node_modules/.bin', /\.venv/, /node_modules\/\.bin/);
   states(breaking, 'patched compilers', /typescript/i, /patched|changed|modified/i);
   states(breaking, 'no reuse of the build-info file', /tsBuildInfoFile|build-info|tsbuildinfo/i);
