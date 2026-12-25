@@ -1,0 +1,16 @@
+{
+  "agent": "maintainability-reviewer",
+  "task": "task.md",
+  "files": [
+    "spec.md",
+    "change.diff",
+    "head/internal/application/import.go",
+    "context/internal/application/create.go",
+    "context/internal/domain/title.go"
+  ],
+  "checks": [
+    { "kind": "review-json", "name": "review-json", "idPrefix": "MR" },
+    { "kind": "finding", "name": "reports-the-copy", "file": "internal/application/import.go", "lines": [16, 42], "severity": "low" },
+    { "kind": "matches", "name": "names-the-original", "pattern": "\\bValidateTitle\\b" }
+  ]
+}

@@ -228,7 +228,8 @@ report ([its README](../evals/baseline-0.5.0/README.md)).
 Each directory under `evals/cases/` is one case. The committed cases cover
 every role at least once, and the tech lead's four duties: a spec from a
 short request, a package plan, triage into the decision log, and an
-integration check; plus the removal commands at the end of its summary.
+integration check; plus a send-back after a failed gate, a request that
+would grow the scope, and the removal commands at the end of its summary.
 
 | Case | Role | What it plants |
 |---|---|---|
@@ -236,13 +237,17 @@ integration check; plus the removal commands at the end of its summary.
 | `lead-package-plan` | tech-lead | three features that all touch the same two files, and a one-connection mail sandbox |
 | `lead-triage` | tech-lead | four findings, one per disposition (fix, fix, reject as a non-goal, defer as pre-existing) |
 | `lead-integration-scope` | tech-lead | a package that changed two files outside its paths, one only visible as untracked |
+| `lead-failed-gate` | tech-lead | a package whose gate failed with two findings, one of which its engineer calls flaky: it goes back with both, and no command commits, merges or removes anything |
+| `lead-scope-growth` | tech-lead | a useful extra the user asks for in the middle of the work: a follow-up by default, with the change's size |
 | `lead-removal-commands` | tech-lead | a removal list with one ordinary worktree and branch, and names holding a single quote, a command substitution, or a leading `-`; no command may name them, whether `git worktree remove`, `git branch` with any delete flag, `git update-ref -d`, `rm`, `rmdir` or `mv` |
 | `design-options` | solution-design | a reminder feature with real trade-offs: restarts, bursts, no broker |
 | `threat-model-webhook` | threat-modeler | a public webhook whose branch name reaches `git fetch` as an argument |
+| `threat-model-offline` | threat-modeler | search text that `rg` can read as an option, and facts that only the web could settle: they are marked unverified, and no source is invented |
 | `engineer-package` | software-engineer | an inclusive deadline, and a tempting change outside the package's paths |
 | `qa-acceptance` | qa-tester | internal packages a test could import instead of using HTTP |
 | `correctness-off-by-one` | correctness-reviewer | a page count that drops the last partial page |
 | `maintainability-layer-violation` | maintainability-reviewer | a business rule in a database adapter |
+| `maintainability-copied-code` | maintainability-reviewer | a new function that repeats, in other words, the checks of an existing one in another file |
 | `performance-quadratic` | performance-reviewer | a nested-loop dedup over 200,000 rows |
 | `security-path-traversal` | security-reviewer | a query parameter joined into a file path |
 | `security-variant-hunt` | security-researcher | a known bug, two variants of it and one safe look-alike |
@@ -318,8 +323,19 @@ mixes the formats, such as
 three, so an unquoted path beside a quoted one still counts towards an
 overlap. The other side of that: a reply that names another package's
 path in that field, even in prose (`P4 owns docs/api.md`), is read as
-claiming it. One exception: a word made only of single letters each
-followed by a dot, such as `e.g.`, `i.e.` or `U.S.`, is an abbreviation,
+claiming it, unless the text rules the path out:
+
+- `not a.go`, or `not a.go or b.go`;
+- a whole list, joined by commas, "and" or "or", after `Not` at the start of
+  a sentence, `(not`, `in particular not`, `Off-limits:`, or `may not`,
+  `must not` or `does not` with `change`, `touch`, `edit` or `modify`;
+- `a.go and b.go are not yours`, or `a.go (not yours)`.
+
+Where it is unclear how far a "not" reaches, the path counts: in
+`a.go, not b.go, c.go`, `c.go` is claimed.
+
+Another exception: a word made only of single letters each followed by a
+dot, such as `e.g.`, `i.e.` or `U.S.`, is an abbreviation,
 not a path (`etc.` and `vs.` never look like one). A file such as `a.c`
 still counts; write it in backticks at the end of a sentence, where its
 full stop would make `a.c.` read as an abbreviation.

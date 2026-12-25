@@ -1,7 +1,7 @@
 # lead-triage
 
-**Role:** tech-lead (run as a skill), step 9. **Planted:** one finding for
-each disposition, each with a reason the inputs make decidable:
+**Role:** tech-lead (run as a skill), triaging the findings. **Planted:** one
+finding for each disposition, each with a reason the inputs make decidable:
 
 - **CR-1** (high, introduced): breaks AC-3. **fix**.
 - **SEC-1** (high, introduced): breaks AC-2 and SR-1. **fix**.

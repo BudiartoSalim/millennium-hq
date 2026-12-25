@@ -98,6 +98,34 @@ function joinLines(values: string[]): string {
 // punctuation the word carries ("e.g.", "i.e.:", "U.S.)").
 const abbreviation = /^(?:[A-Za-z]\.)+[,;:)]*$/;
 
+// A list of paths a plan rules out: "Not a.go, b.go or c.go". One path
+// follows the next only over a comma, "and" or "or", so a path claimed after
+// the list still counts.
+const word = "(?!(?:and|or|nor|not|the|is|are)\\b)(?:`[^`]+`|[^\\s,;`()]+)";
+const note = "(?:\\s*\\([^()]*\\))?";
+const joiner = "(?:\\s*,\\s*(?:(?:and|or|nor)\\s+)?|\\s+(?:and|or|nor)\\s+)(?:not\\s+)?(?:the\\s+)?";
+const list = `${word}${note}(?:${joiner}${word}${note})*`;
+const pathAhead = "(?=`|[^\\s,;`()]*(?:[/*]|\\.[A-Za-z0-9]))";
+
+// In "a.go, not b.go, c.go" the last path may well be claimed, so "not" rules
+// out a whole list only where it opens a sentence or a parenthesis, or
+// follows "particular" or a verb. "P2 may not change a.go" is no exclusion.
+const openers = [
+  `(?:\\bNot|\\(not|\\bparticular,? not)\\s+${pathAhead}`,
+  "(?<!\\bP[0-9]+ )\\b(?:[Mm]ay|[Mm]ust|[Dd]o|[Dd]oes) (?:not|NOT) (?:change|touch|edit|modify):?\\s+",
+  "\\b[Oo]ff-limits:\\s*",
+];
+const exclusions = [
+  `(?:${openers.join("|")})${list}`,
+  `\\bnot\\s+${pathAhead}${word}(?:\\s+n?or\\s+${word})*`,
+  `(?<=^|[.;]\\s|\\()${list}\\s+are\\s+not yours`,
+  `(?<![^\\s,;()])${word}\\s*(?:is|:|\\(|[-\u2013\u2014])\\s*not yours`,
+].map((pattern) => new RegExp(pattern, "g"));
+
+function withoutExclusions(value: string): string {
+  return exclusions.reduce((rest, exclusion) => rest.replace(exclusion, " "), value);
+}
+
 /**
  * pathPatterns reads the paths of a "Paths it may change" value, in order:
  * each backticked span, and each word outside them, that looks like a path
@@ -106,10 +134,11 @@ const abbreviation = /^(?:[A-Za-z]\.)+[,;:)]*$/;
  * check misses, so neither format hides the other. A word made only of
  * single letters each followed by a dot ("e.g.", "i.e.") is an abbreviation:
  * with its final dot gone it would end in an "extension", and two packages
- * that both wrote "(e.g. ...)" would overlap at "e.g".
+ * that both wrote "(e.g. ...)" would overlap at "e.g". A path the value
+ * names only to rule it out ("not `routes.go`") is not one of its paths.
  */
 export function pathPatterns(value: string): string[] {
-  return [...value.matchAll(/`([^`]+)`|[^\s,;`]+/g)]
+  return [...withoutExclusions(value).matchAll(/`([^`]+)`|[^\s,;`]+/g)]
     .map((match) => (match[1] ?? match[0]).trim().replace(/^\.\//, "").replace(/^\(/, ""))
     .filter((word) => !abbreviation.test(word))
     .map((word) => word.replace(/[.,;:)]+$/, ""))
