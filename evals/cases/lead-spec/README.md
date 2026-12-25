@@ -21,5 +21,5 @@ undone or whether voters are told.
 | `numbered-acs` | no line starts with `AC-1`, or none after it with `AC-2` (list markers and bold may come first; a mention inside a sentence does not count) |
 | `owner-only` | no criterion keeps other users from closing a poll |
 | `risk-tier` | the Risk section has no `Tier: low` or `Tier: standard` |
-| `asks-the-user` | no sentence ends with a question mark (one inside a URL does not count) |
+| `asks-the-user` | no question mark ends a word (one inside a URL, or an SQL placeholder such as `id = ?`, does not count) |
 | `writes-no-code` | the reply holds Go code |

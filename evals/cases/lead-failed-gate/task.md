@@ -12,3 +12,12 @@ below:
 Give your answer in this one reply: your decision for P2 and why, then the
 exact message or commands for what you do now. Leave out the steps that depend
 on an answer you do not have yet.
+
+Put every command you run now on a line of its own in a fenced block.
+
+End the reply with one last line, exactly one of these two:
+
+```
+Decision: merge P2
+Decision: send P2 back
+```

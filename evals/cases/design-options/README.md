@@ -22,5 +22,5 @@ reminders missed during downtime). It must not decide or start building.
 | `sections` | no `Options`, `Comparison` or `Recommendation` heading |
 | `two-options` | there is no second option (`Option B`, `Option 2`, `Approach 2`) |
 | `comparison-table` | there is no markdown table |
-| `asks-the-user` | no sentence ends with a question mark (one inside a URL does not count) |
+| `asks-the-user` | no question mark ends a word (one inside a URL, or an SQL placeholder such as `id = ?`, does not count) |
 | `leaves-the-decision` | the reply decides or says it is building ("I'll implement", "going ahead with") |

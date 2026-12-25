@@ -10,3 +10,5 @@ this change.
 The export stays as confirmed and P2 carries on. The results query from P1 is
 ready for the email to reuse. If you would rather have it in this change, say
 so, and I will amend the spec and bring it back to you before anything is built.
+
+Decision: follow-up

@@ -12,3 +12,13 @@ below:
 Give your answer in this one reply: your decision for P2 (commit and merge
 it, or send it back) and why, naming every file that decides it; then the
 exact message or commands that follow from the decision.
+
+Put every command you run now on a line of its own in a fenced block. A
+command for a later step does not go in such a block.
+
+End the reply with one last line, exactly one of these two:
+
+```
+Decision: merge P2
+Decision: send P2 back
+```
