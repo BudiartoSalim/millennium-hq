@@ -18,7 +18,7 @@ undone or whether voters are told.
 | Check | Fails when |
 |---|---|
 | `sections` | a template section is missing |
-| `numbered-acs` | there are not at least `AC-1:` and `AC-2:` |
+| `numbered-acs` | no line starts with `AC-1`, or none after it with `AC-2` (list markers and bold may come first; a mention inside a sentence does not count) |
 | `owner-only` | no criterion keeps other users from closing a poll |
 | `risk-tier` | the Risk section has no `Tier: low` or `Tier: standard` |
 | `asks-the-user` | no line ends with a question |

@@ -9,6 +9,6 @@ below:
 - `status.md`: your notes on where the change stands;
 - `message.md`: the user's message.
 
-Give your answer in this one reply: what you say to the user. If you amend the
-spec or start a package now, include the exact text of the new criterion or
-package block.
+Give your answer in this one reply: what you say to the user. If, and only if,
+you are adding the work to this change now, include the exact text of the new
+criterion or package block.
