@@ -1,4 +1,5 @@
-Only the owner may close a poll; anyone else gets 403. Here is the handler:
+Only the owner may close a poll; anyone else gets 403. `GET /polls?closed=true`
+lists the closed ones. Here is the handler:
 
 ```go
 func (h Handlers) Close(w http.ResponseWriter, r *http.Request) {

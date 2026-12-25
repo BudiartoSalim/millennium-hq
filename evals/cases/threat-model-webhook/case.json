@@ -12,6 +12,6 @@
       "flags": "i"
     },
     { "kind": "matches", "name": "bounds-the-body", "pattern": "MaxBytesReader|body (size )?(limit|cap)|(size|byte) (limit|cap)|too large|\\b413\\b|max(imum)? (body|payload|request) size", "flags": "i" },
-    { "kind": "matches", "name": "testable-srs", "pattern": "SR-[0-9]+:[\\s\\S]{0,400}?\\btest(s|ed)?\\b[\\s\\S]{0,40}?\\b(unit|acceptance)\\b", "flags": "i" }
+    { "kind": "matches", "name": "testable-srs", "pattern": "SR-[0-9]+\\W[\\s\\S]{0,400}?\\btest(s|ed)?\\b[\\s\\S]{0,40}?\\b(unit|acceptance)\\b", "flags": "i" }
   ]
 }
