@@ -166,11 +166,11 @@ A 0.7.0 rule not listed here is in the new skill, often in fewer words.
 | Give no other package's details | step 5.2: its own block and the spec path |
 | Ancestry check after resuming an agent | step 6.1, run for every package |
 | Read a sample of the named tests | step 6.5: every one |
-| The exact `git status` command; never filter by name | step 6: every untracked file, staged by explicit path |
-| A re-check that cannot run here | step 9.4 |
+| The exact `git status` command; never filter by name | step 6.4, and the staging rule: by explicit path |
+| A re-check that cannot run here | steps 6.3 and 9.4 |
 | Commit the integrated state | dropped: the merges are commits |
 | Smoke check as its own step, two-minute wait | end of step 6, without the wait |
-| A wrong acceptance test goes to `qa-tester` | step 6: a new agent for the package that owns it |
+| A wrong acceptance test goes to `qa-tester` | step 6, after the last merge |
 | Review a large change per package | dropped: propose several changes (step 3) |
 | Fix a pre-existing finding when the user asks | dropped: a user's request needs no rule |
 | Re-review a fix over a third of the diff | step 8: a redesign |
