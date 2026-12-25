@@ -20,7 +20,7 @@ function piSession(plan = {}) {
     MILLENNIUM_CODE_QC: c.engine(),
     ACCEPTANCE_PI_PLAN: JSON.stringify({ dir, ...plan }),
   });
-  const extension = JSON.parse(l.committed('package.json')).pi.extensions[0];
+  const extension = JSON.parse(c.committed('package.json')).pi.extensions[0];
   const r = c.run(process.execPath, [HOST, path.join(c.repoRoot, extension)], { cwd: repo, env, timeout: 120_000 });
   assert.equal(r.status, 0, `the session failed:\n${r.stderr}`);
   const read = (f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
@@ -70,7 +70,7 @@ test('lean AC-14: the briefing says how to start several agents, resume one and 
 });
 
 test('lean AC-15: docs/pi.md says nothing else is needed, and that agents of other packages are not covered', () => {
-  const passages = l.committed('docs/pi.md').split(/\n\s*\n|\n(?=\s*[-*|] ?)/).map((p) => p.replace(/\s+/g, ' '));
+  const passages = c.committed('docs/pi.md').split(/\n\s*\n|\n(?=\s*[-*|] ?)/).map((p) => p.replace(/\s+/g, ' '));
   const states = (...patterns) => passages.some((p) => patterns.every((re) => re.test(p)));
   assert.ok(states(/\b(nothing (else|more)|no (other|further|more|additional))\b/i, /install|package/i), 'it does not say that nothing else has to be installed');
   assert.ok(states(/pi-subagents/, /\bnot?\b|n't\b/i, /check|cover|gate|guarantee|promise/i), 'it does not say that agents of pi-subagents are not covered');
@@ -79,13 +79,13 @@ test('lean AC-15: docs/pi.md says nothing else is needed, and that agents of oth
 const NPM_INSTALLS = ['dependencies', 'optionalDependencies', 'peerDependencies', 'bundleDependencies', 'bundledDependencies'];
 
 test('lean AC-16: the package pi installs declares no dependency and no script', () => {
-  const manifest = JSON.parse(l.committed('package.json'));
+  const manifest = JSON.parse(c.committed('package.json'));
   for (const field of [...NPM_INSTALLS, 'devDependencies', 'scripts']) assert.ok(!(field in manifest), `package.json has ${field}`);
 });
 
 for (const file of ['pi/package.json', 'evals/package.json']) {
   test(`lean AC-16: ${file} declares nothing but the TypeScript compiler, for development`, () => {
-    const manifest = JSON.parse(l.committed(file));
+    const manifest = JSON.parse(c.committed(file));
     for (const field of NPM_INSTALLS) assert.ok(!(field in manifest), `${file} has ${field}`);
     assert.deepEqual(Object.keys(manifest.devDependencies ?? {}), ['typescript']);
   });

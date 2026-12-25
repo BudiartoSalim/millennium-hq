@@ -21,7 +21,7 @@ test('lean AC-21: the skill asks for the cost, the version and a suggestion', ()
 
 test('lean AC-21: the user documentation describes the skill', () => {
   const pages = c.headList('docs').filter((f) => f.endsWith('.md'));
-  assert.ok(pages.some((f) => l.committed(f).includes(FILE)), `no page of docs/ names ${FILE}`);
+  assert.ok(pages.some((f) => c.committed(f).includes(FILE)), `no page of docs/ names ${FILE}`);
 });
 
 test('lean AC-22: the skill holds no address and no command that sends', () => {
@@ -40,6 +40,6 @@ test('lean AC-23: the tech lead uses the skill, and no other agent preloads it',
   l.says(l.skill('tech-lead'), 'the tech-lead skill', /\bfeedback\b/);
   const others = c.headList('plugin/agents').filter((f) => f.endsWith('.md') && !f.endsWith('/tech-lead.md'));
   assert.ok(others.length > 0, 'fixture: no agents found');
-  const preload = others.filter((f) => /^\s*- (millennium:)?feedback$/m.test(l.frontmatter(l.committed(f))));
+  const preload = others.filter((f) => /^\s*- (millennium:)?feedback$/m.test(l.frontmatter(c.committed(f))));
   assert.deepEqual(preload, []);
 });

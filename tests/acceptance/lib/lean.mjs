@@ -4,14 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as c from './common.mjs';
 
-export function committed(rel) {
-  const text = c.headFile(rel);
-  assert.ok(text, `${rel} is not committed`);
-  return text;
-}
-
 export function skill(name) {
-  return committed(`plugin/skills/${name}/SKILL.md`);
+  return c.committed(`plugin/skills/${name}/SKILL.md`);
 }
 
 export function frontmatter(text) {
