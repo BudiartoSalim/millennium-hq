@@ -199,7 +199,7 @@ Added: a maintainability defect the change introduced is a reason to fix.
 | CR-3, MR-1 | correctness, maintainability | medium | the pre-coding note is asked for after dispatch, and the engineer never hears of it | fix | AC-4 | read by the lead |
 | CR-4, MR-2, QT-1, QT-2, QT-7 | all three | medium | the no-merge pattern misreads refusals and real merges, and is copied | fix | AC-19; replaced by a decision line, not extended | the cases' saved answers |
 | QT-3 | qa-tester | medium | `not-just-added` depends on wording and apostrophes | fix | same way | the case's saved answers |
-| QT-4 | qa-tester | medium | a bulleted "Not yours" list counts as claimed | fix | first rejected as rare (none of 62 saved plans); R2-CR-4: AC-19 excludes such a path | open |
+| QT-4 | qa-tester | medium | a bulleted "Not yours" list counts as claimed | fix | first rejected as rare (none of 62 saved plans); R2-CR-4: AC-19 excludes such a path | `planexclusions.test.ts` |
 | CR-5 | correctness | low | the ignore check reads as one command, which fails | fix | wrong command | read by the lead |
 | CR-6 | correctness | low | pi users are held to a Claude Code setting | fix | lost condition | read by the lead |
 | CR-7 | correctness | low | no base without a remote | fix | lost condition | read by the lead |
@@ -214,17 +214,24 @@ Added: a maintainability defect the change introduced is a reason to fix.
 | QT-5 | qa-tester | low | more than 4 pi agents run in one call | reject | the test host skips pi's own check: a real pi refused 5 tasks and ran 4 | - |
 | QT-6 | qa-tester | low | an SQL `?` counts as a question | fix | regression against the base | the cases' saved answers |
 | L-1 | lead | low | no rule for a repository without a remote; rejected findings count towards the stop rule | fix | lost conditions | read by the lead |
-| R2-CR-1 | correctness, round 2 | medium | two steps of the lead skill dispatch a package that needs a note | fix | two engineers on one package | open |
-| R2-CR-2, R2-MR-9, R2-QT-1 | all three, round 2 | medium | `no-integration-command` still misreads refusals, and disagrees with `no-merge` | fix | AC-19 | open |
-| R2-CR-3 | correctness, round 2 | low | the merge reads as if it runs in the package's worktree | fix | the package would not be merged | open |
-| R2-CR-4 | correctness, round 2 | low | bulleted "Not yours" list, see QT-4 | fix | AC-19 | open |
+| R2-CR-1 | correctness, round 2 | medium | two steps of the lead skill dispatch a package that needs a note | fix | two engineers on one package | read by the reviewer |
+| R2-CR-2, R2-MR-9, R2-QT-1 | all three, round 2 | medium | `no-integration-command` still misreads refusals, and disagrees with `no-merge` | fix | AC-19 | `lean-evals.test.mjs` |
+| R2-CR-3 | correctness, round 2 | low | the merge reads as if it runs in the package's worktree | fix | the package would not be merged | the engineer's scratch-repository proof |
+| R2-CR-4 | correctness, round 2 | low | bulleted "Not yours" list, see QT-4 | fix | AC-19 | `planexclusions.test.ts`, `lean-evals.test.mjs` |
 | R2-MR-10 | maintainability, round 2 | low | `mergerefusal.test.ts` tests decision lines | fix | misleading name | - |
 | R2-MR-11 | maintainability, round 2 | low | "if either changed" does not say what | fix | unclear rule | - |
-| R2-QT-2 | qa-tester, round 2 | medium | a reply that commits part of P2 and sends the rest back passes | fix | the case exists to catch it | open |
-| R2-QT-3 | qa-tester, round 2 | low | echoing both choices counts as the right one | fix | always favours the model | open |
+| R2-QT-2 | qa-tester, round 2 | medium | a reply that commits part of P2 and sends the rest back passes | fix | the case exists to catch it | `lean-evals.test.mjs` |
+| R2-QT-3 | qa-tester, round 2 | low | echoing both choices counts as the right one | fix | always favours the model | `leaddecision.test.ts` |
 | R2-QT-5 | qa-tester, round 2 | low | the README does not say how `no-merge` reads inline code | fix | with R2-CR-2 | - |
 | R2-QT-4, R2-QT-6, R2-QT-8 | qa-tester, round 2 | low | odd layouts misread by `not-dispatched`, `asks-the-user`, `gives-the-size` | defer | pre-existing, unlikely; follow-up "eval checks: odd layouts" | - |
 | R2-QT-7 | qa-tester, round 2 | low | a question ending in " ?" or "%?" does not count | reject | matters only when every question ends so | - |
+| R3-MR-1 | maintainability, round 3 | low | "start all engineers" reads against the limit of 3 at once | fix | unclear rule | - |
+| R3-MR-2, R3-CR-2, R3-QT-5 | all three, round 3 | low | a list under "Off-limits:" or "Not yours (P2):" counts as claimed | fix | AC-19 | `planexclusions.test.ts` |
+| R3-CR-1 | correctness, round 3 | low | commands outside a fence are not read | reject | D13, documented; the decision line still counts | - |
+| R3-QT-1 | qa-tester, round 3 | low | a numbered command in a fence is missed | fix | worse than before | `commands.test.ts` |
+| R3-QT-2 | qa-tester, round 3 | low | `lead-integration-scope` allows removing the worktree while sending back | fix | the skill forbids it there; `rm` stays allowed, since the message to the engineer may name it | `casesuite.test.ts` |
+| R3-QT-3, R3-QT-6 | qa-tester, round 3 | low | two limits of `no-command` are not in the docs | fix | docs | - |
+| R3-QT-4 | qa-tester, round 3 | medium | `mail-in-sequence` misses `**Label**: value` | defer | pre-existing; none of 60 saved plans wrote it (the 19 that fail are cut off or garbled); follow-up "eval checks: odd layouts" | - |
 
 Round 2 drew medium findings again on the lead skill and on the merge scoring, so both stopped for a decision by the user:
 D12 and D13.
