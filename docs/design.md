@@ -113,8 +113,9 @@ Notes:
   no Edit or Write tool (U-7); the lead never merges its branch.
 - **Every role may run on a smaller model**, the lead included (U-4), so the
   skills are short, with explicit steps and conditions. A test keeps the
-  tech-lead skill within 12,000 characters, so that Claude Code keeps all of
-  it after a compaction.
+  tech-lead skill within 14,000 characters (some 3,600 tokens at about 3.9
+  characters per token), so that Claude Code, which keeps the first 5,000
+  tokens, keeps all of it after a compaction.
 - **Engineers find reusable code, the lead does not list it** (D2,
   2026-12-25). A list from the lead does not scale and fills its context. The
   convention's guide says where to look, and the maintainability reviewer
