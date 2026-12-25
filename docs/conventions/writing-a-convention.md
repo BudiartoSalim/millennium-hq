@@ -50,7 +50,7 @@ change.
    repository uses in their session context, so keep it to what they need:
    what belongs in each layer, where to look before writing, how to write
    code there, and what a reviewer checks. At most 8,000 characters; under
-   3,500 is a good target, so two guides fit in one briefing.
+   4,000 is a good target, so two guides fit in one briefing.
 
    Write the section
    [Where to look before you write](#where-to-look-before-you-write):
