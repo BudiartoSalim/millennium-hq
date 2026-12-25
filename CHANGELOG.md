@@ -3,6 +3,48 @@
 User-facing changes to millennium and its engine, `millennium-code-qc`.
 Releases of the engine are tagged `code-qc/vX.Y.Z` (see docs/releasing.md).
 
+## 0.8.0
+
+Shorter skills, for less code to review and good results on small models. The
+spec is `docs/specs/small-model-phase-2.md`; its decisions and evidence are in
+`docs/specs/small-model-phase-2.decisions.md`.
+
+### Agents and skills
+
+- **New skill: `/millennium:feedback`** records friction with millennium
+  itself in `docs/millennium-feedback.md` in your project. It sends nothing.
+  The tech lead uses it at the end of a change that met some. See
+  docs/agents.md.
+- **The tech lead holds the scope.** The spec states an expected size, and the
+  lead comes back to you when the change passes it. Additions become
+  follow-ups unless you accept them.
+- **The tech lead's skill is short enough to survive a compaction whole**, and
+  the lead keeps a notes file outside the repository.
+- **Engineers look for existing code before writing more**, then draft, try to
+  break the draft with tests, and cut what is not needed. For a new security
+  mechanism or component, the lead first answers a short note on the approach.
+- **The maintainability reviewer shows its search** for existing code, for
+  each function, type, constant and check a change adds.
+- **Every criterion's test is checked** before a package is merged, not a
+  sample.
+- **Solution design, threat modelling and security research say what to do
+  without web access**, and mark what they could not verify.
+- **The threat model asks about option injection**: whether a program could
+  read a value it is given as an option.
+
+### Conventions
+
+- **Both built-in guides have a section "Where to look before you write".**
+  Add one to your own conventions; see
+  docs/conventions/writing-a-convention.md.
+
+### Evals
+
+- **Scoring fixes:** a path a package plan lists as not its own no longer
+  counts as shared, and refusing to merge no longer counts as merging.
+- **Four new cases:** copied code in a review, scope growth, sending failed
+  work back, and a threat model without web access.
+
 ## 0.7.0
 
 Hooks run only trusted code: no program, and no code loaded, from a place
