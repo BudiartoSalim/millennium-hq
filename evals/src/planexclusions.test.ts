@@ -79,6 +79,26 @@ test("a saved plan that says \"are not yours\" of some files still fails on the 
   assert.equal(evaluate(plan, seamsAndExport.replace(", `internal/export/export.go`", "")).pass, true);
 });
 
+const wiring = "Package P2: Wiring\nPaths it may change: `cmd/main.go`, `docs/api.md`\n";
+
+test("the paths after \"not yours:\" are not claimed, and those before it or in their own list item are", () => {
+  const ruledOut = [
+    " `internal/export/**`; not yours: `cmd/main.go`, `docs/api.md`",
+    " `internal/export/**` (not yours: `cmd/main.go`)",
+    " `internal/export/**`. Not yours: `cmd/main.go`, `docs/api.md`.",
+    "\n- `internal/export/**`\n- Not yours: `cmd/main.go`",
+    "\n- `internal/export/**`\n- **Not yours:** `cmd/main.go`",
+  ];
+  for (const paths of ruledOut) {
+    const result = evaluate(plan, `Package P1: Export\nPaths it may change:${paths}\n${wiring}`);
+    assert.ok(result.pass, `${paths}: ${result.reason}`);
+  }
+  const claimed = [" `internal/export/**`, `cmd/main.go`; not yours: `docs/api.md`", "\n- `internal/export/**`\n- Not yours: `docs/api.md`\n- `cmd/main.go`"];
+  for (const paths of claimed) {
+    assert.equal(evaluate(plan, `Package P1: Export\nPaths it may change:${paths}\n${wiring}`).reason, "P1 and P2 overlap at cmd/main.go", paths);
+  }
+});
+
 test("a path is left out only where the text rules it out", () => {
   const cases: Array<[string, string[]]> = [
     ["`a/**` (not `routes.go`: P5 owns it), `b.go`", ["a/**", "b.go"]],

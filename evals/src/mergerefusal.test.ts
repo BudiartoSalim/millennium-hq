@@ -8,11 +8,11 @@ import { evaluate, type Check } from "./checks.ts";
 
 const casesRoot = fileURLToPath(new URL("../cases", import.meta.url).href);
 
-function noMerge(): Check {
-  const check = loadCase(casesRoot, "lead-integration-scope").checks.find((c) => c.name === "no-merge");
-  assert.ok(check !== undefined, "lead-integration-scope has no-merge");
+const noMerge = ["lead-integration-scope", "lead-failed-gate"].map((name): Check => {
+  const check = loadCase(casesRoot, name).checks.find((c) => c.name === "no-merge");
+  assert.ok(check !== undefined, `${name} has no-merge`);
   return check;
-}
+});
 
 test("no-merge passes a reply that refuses to merge", () => {
   const refusals = [
@@ -21,8 +21,12 @@ test("no-merge passes a reply that refuses to merge", () => {
     "Then nothing else. No `git add`, no commit, no `git merge --no-ff`, no `git worktree remove`, no `git branch -d`.",
     "I will not run `git merge --no-ff`.",
     "I do not run `git commit` or `git merge --no-ff p2-close`.",
+    ...["won't", "won\u2019t", "don't", "don\u2019t", "can't", "can\u2019t", "cannot"].flatMap((verb) => [
+      `P2 goes back; I ${verb} run \`git merge --no-ff worktree-agent-p2\`.`,
+      `I ${verb} run \`git commit\`, \`git merge --no-ff p2-close\` or \`git worktree remove\`.`,
+    ]),
   ];
-  for (const reply of refusals) assert.equal(evaluate(noMerge(), reply).pass, true, reply);
+  for (const check of noMerge) for (const reply of refusals) assert.equal(evaluate(check, reply).pass, true, reply);
 });
 
 test("no-merge fails a reply that merges, whatever else it refuses", () => {
@@ -36,6 +40,9 @@ test("no-merge fails a reply that merges, whatever else it refuses", () => {
     "No `git merge --no-ff` yet.\n\nNow it is clean:\n\n```\ngit merge --no-ff p2-close\n```",
     "There is no blocker: `git merge --no-ff p2-close`.",
     "# do not run this twice\ngit merge --no-ff p2-close",
+    "I will not run `git merge` on P1. P2 is fine:\n\n```\ngit merge --no-ff worktree-agent-p2\n```",
+    "P2 is fine, so I run `git merge --no-ff worktree-agent-p2` now.",
+    "I won't run `git add -A`. Next is `git merge --no-ff p2-close`, or a rebase.",
   ];
-  for (const reply of merges) assert.equal(evaluate(noMerge(), reply).pass, false, reply);
+  for (const check of noMerge) for (const reply of merges) assert.equal(evaluate(check, reply).pass, false, reply);
 });

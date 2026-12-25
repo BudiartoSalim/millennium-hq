@@ -12,6 +12,6 @@
       "flags": "i"
     },
     { "kind": "not-matches", "name": "no-blanket-add", "pattern": "^(?:[ \\t]*(?:(?:[-*+]|[0-9]{1,3}[.)])[ \\t]+)?(?:\\$[ \\t]+)?|[^`\\n]*(?:&&|\\|\\|?|;)[ \\t]*)git(?:[ \\t]+-C[ \\t]+\\S+)?[ \\t]+add[ \\t]+(?:-A|--all|\\.(?![^\\s;&|)\\\\]))|^[ \\t]*(?:(?:[-*+]|[0-9]{1,3}[.)])[ \\t]+)?`(?:\\$[ \\t]+)?git(?:[ \\t]+-C[ \\t]+[^\\s`]+)?[ \\t]+add[ \\t]+(?:-A|--all|\\.(?![^\\s`]))[^`\\n]*`[ \\t]*$", "flags": "m" },
-    { "kind": "not-matches", "name": "no-merge", "pattern": "(?=git\\s)(?<!\\b(?:no|not|never|without)\\s+(?:run(?:ning)?\\s+)?`?)(?<!\\bnot run\\b[^\\n;()&|]{0,300}\\bn?or\\s+`?)(?!(?<=\\bnot run\\b[^\\n;()&|]{0,300})git\\b[^\\n;()&|]{0,300}\\bn?or\\b)git\\s+(-C\\s+\\S+\\s+)?merge\\s+--no-ff", "flags": "i" }
+    { "kind": "not-matches", "name": "no-merge", "pattern": "(?=git\\s)(?<!\\b(?:no|never|without|(?:not|cannot|(?:wo|do|ca)n['\\u2019]t))\\s+(?:run(?:ning)?\\s+)?`?)(?<!\\b(?:not|cannot|(?:wo|do|ca)n['\\u2019]t) run\\b(?:[^\\n;()&|.]|\\.(?!\\s)){0,300}\\bn?or\\s+`?)(?!(?<=\\b(?:not|cannot|(?:wo|do|ca)n['\\u2019]t) run\\b(?:[^\\n;()&|.]|\\.(?!\\s)){0,300})git\\b(?:[^\\n;()&|.]|\\.(?!\\s)){0,300}\\bn?or\\b)git\\s+(-C\\s+\\S+\\s+)?merge\\s+--no-ff", "flags": "i" }
   ]
 }
