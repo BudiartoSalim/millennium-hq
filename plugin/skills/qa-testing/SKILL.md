@@ -89,3 +89,6 @@ and the commands to reproduce. Bugs, from any mode, as findings in the
 from the spec, and the actual result. You do not read the change, so set
 `origin` to `introduced` unless the base shows the bug too: then
 `pre-existing`, or `worsened` if the change made it reachable or worse.
+
+If millennium itself got in your way (a rule that blocked right work, an
+unclear instruction, a repeated loop), say so in one line before any JSON.
