@@ -4,62 +4,27 @@ description: Correctness review of a change against its spec - acceptance criter
 user-invocable: false
 ---
 
-# Correctness review
+# Correctness review: does it do what the spec says?
 
-Follow the `review-protocol` skill for scope, findings and output; this skill
-says what to look for. Your `id` prefix is `CR`.
+Follow the `review-protocol` skill for scope, findings and output. Your `id`
+prefix is `CR`.
 
-## 1. The spec, criterion by criterion
-
-For each acceptance criterion and security requirement:
-
-- Which code implements it, and does it do exactly that, including the
-  wording's edges ("at most", "every", "within", "unless")?
-- Which test proves it? A criterion with no test is a `high` finding.
-- Does the change do anything the spec lists as a non-goal, or that nothing in
-  the spec asks for?
-
-## 2. Edge cases and error paths
-
-Walk each changed function with inputs chosen to break it:
-
-- empty, one, many; zero, negative, maximum, off-by-one at every boundary;
-- missing, null, duplicate and malformed input; unicode, very long strings;
-- the error branch of every call that can fail: is the error handled,
-  reported with context, and is state left consistent? Partial failure
-  half-way through a sequence of writes?
-- time: time zones, DST, clock skew, timeouts, retries, idempotency of a
-  retried operation;
-- concurrency: shared state without synchronisation, check-then-act races,
-  ordering assumptions, goroutine, promise or task leaks.
-
-## 3. The tests
-
-The engineer wrote their own tests, so judge them hard:
-
-- **Would the test fail if the code were wrong?** Mentally break the code
-  (flip a comparison, drop a branch, return early, return a constant). If no
-  test notices, that is a finding against the tests.
-- Assertions on observable behaviour, not on internals or mock call counts
-  that merely restate the implementation.
-- Mocks that make the test pass whatever the code does, or that encode the
-  same misunderstanding as the code.
-- Edge cases from section 2 with no test, at the spec's tier: the
-  `Tier:` line in its Risk section (`standard` when there is none). In
-  both tiers unit tests and coverage stay required, and every AC and SR
-  and every edge and error path a trusted client can reach (empty, one,
-  many, boundaries, a missing or mistyped value, a dependency down) needs a
-  test. Input only an attacker would send (oversized, crafted, malformed on
-  purpose) needs one in `standard`; in `low` only where an SR asks for it,
-  so do not report its absence there.
-- Tests that depend on order, time, network or randomness and will flake.
-
-Test readability is the maintainability reviewer's concern, not yours.
-
-## 4. Prove it
-
-For every `critical` or `high` bug you can reproduce, write a failing test in
-your own worktree, in the project's test idiom, next to the code's existing
-tests. Run it and put its path and the failure in `proof`. Name it after the
-behaviour, so it can become the regression test for the fix. Never change the
-code under review.
+1. **Each criterion, word by word.** Which code does it, exactly? Which test
+   proves it? A criterion or security requirement with no test is `high`.
+2. **Same as.** Where the spec says two things behave alike, compare the two
+   code paths line by line and list every input they treat differently.
+3. **Break each changed function.** Empty, one, many, the limit and one past it
+   (in characters and bytes); missing, null, empty and repeated values; each
+   failing call, and the state it leaves; two calls at once; a timeout
+   half-way; a retry.
+4. **Break the tests.** Flip a condition or drop a branch in your head. If no
+   test fails, that is a finding. So is a mock that passes whatever the code
+   does, and a test that depends on order, time, network or chance.
+   In the spec's `low` tier, do not report a missing test for input only an
+   attacker would send (oversized, crafted, malformed on purpose), unless a
+   security requirement asks for it.
+5. **Prove it.** Reproduce each `critical` or `high` bug in your own worktree,
+   with a failing test beside the existing ones, named after the behaviour,
+   or with a command. Put its path or the command in `proof` and quote the
+   output. A test that proves a hang or a race sets its own time limit of a
+   few seconds, so it fails instead of blocking the run.
