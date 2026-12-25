@@ -8,7 +8,8 @@ A convention, such as `clean-architecture` or `react-feature-based`, is a
   pack.json   the rules the gates enforce: languages, layers and what each may
               import, which layers need tests, default layer paths, function limits
   guide.md    what every agent is told about the convention: what belongs in
-              each layer, naming, what reviewers look for
+              each layer, where to look for existing code, naming, what
+              reviewers look for
 ```
 
 The engine knows no convention by name. It ships two packs and applies any
@@ -47,9 +48,13 @@ change.
 
 3. **Edit `guide.md`.** Agents get the guide of every convention the
    repository uses in their session context, so keep it to what they need:
-   what belongs in each layer, how to write code there, and what a reviewer
-   checks. At most 8,000 characters; under 3,000 is a good target, so
-   several guides fit in one briefing.
+   what belongs in each layer, where to look before writing, how to write
+   code there, and what a reviewer checks. At most 8,000 characters; under
+   3,500 is a good target, so two guides fit in one briefing.
+
+   Write the section
+   [Where to look before you write](#where-to-look-before-you-write):
+   engineers search the places it lists before they write each piece.
 
 4. **Propose it.** `convention new` prints a proposal that adds the pack.
    Add the convention to the config in the same proposal:
@@ -84,6 +89,37 @@ weakens.
 
 An agent can do steps 1 to 5 with you; only you can apply. The init-project
 and adopt-project skills offer it when no existing pack fits.
+
+## Where to look before you write
+
+Give every guide a section with this title. It maps what someone is about to
+write to where it would already exist, so that engineers reuse code instead of
+writing a second copy. For a `hexagonal` convention:
+
+```markdown
+## Where to look before you write
+
+Before you write each piece, search the place where it would live:
+
+| About to write | Look in |
+|---|---|
+| a business rule, check or value type | `core` |
+| a step of a flow | the `core` services that do a neighbouring job |
+| access to something outside | the ports, then the adapters behind them |
+| a fake or test setup | the tests beside the code |
+
+If it is there, call it. If it is inside another function, extract the shared
+part and have both call it. A copy with small changes is still a copy.
+```
+
+- Name kinds of code and layers, not functions or files: a list of functions
+  goes stale, and it costs every agent context.
+- Cover what a change in your layers usually needs, tests included.
+- If your convention has isolated units, say where code goes when two of them
+  need it. `react-feature-based` moves it to shared code.
+
+Without this section, engineers search where such code already lives, with no
+help from the convention.
 
 ## The pack format
 
