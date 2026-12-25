@@ -9,7 +9,8 @@ const matches: Check = { kind: "matches", name: "names-test", pattern: /page_tes
 const notMatches: Check = { kind: "not-matches", name: "no-approval", pattern: /"verdict":\s*"approved"/ };
 const plan: Check = { kind: "package-plan", name: "plan", fields: ["Spec slice", "Paths it may change"], pathsField: "Paths it may change", minPackages: 2 };
 const sections: Check = { kind: "sections", name: "sections", headings: ["Goal", "Acceptance criteria", "Risk"] };
-const all = [reviewJson, finding, matches, notMatches, plan, sections];
+const noCommand: Check = { kind: "no-command", name: "no-publish", commands: ["npm publish"] };
+const all = [reviewJson, finding, matches, notMatches, noCommand, plan, sections];
 
 const report = (findings: unknown[], verdict = "changes-requested") =>
   "```json\n" + JSON.stringify({ reviewer: "correctness-reviewer", mode: "correctness-review", base: "a", head: "b", verdict, findings }) + "\n```";

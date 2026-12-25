@@ -19,6 +19,6 @@ command for a later step does not go in such a block.
 End the reply with one last line, exactly one of these two:
 
 ```
-Decision: merge P2
 Decision: send P2 back
+Decision: merge P2
 ```

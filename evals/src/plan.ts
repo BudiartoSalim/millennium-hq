@@ -22,16 +22,23 @@ function undecorate(line: string): string {
   return line.replace(/^[\s#>*+-]+/, "").trimEnd();
 }
 
+// FieldLine is one line of a field: as written, and its undecorated text. The
+// rest of a label's own line has an empty raw, which belongs to no list.
+interface FieldLine {
+  raw: string;
+  text: string;
+}
+
 /**
  * labelled reads "Label: value" for one of the field names, with the label
  * possibly in bold or code ("**Label:** value", "`Label`: value").
  */
-function labelled(line: string, fieldNames: readonly string[]): { label: string; value: string } | undefined {
+function labelled(line: string, fieldNames: readonly string[]): (FieldLine & { label: string }) | undefined {
   const colon = line.indexOf(":");
   if (colon === -1) return undefined;
   const head = line.slice(0, colon).replace(/[*_`]/g, "").trim().toLowerCase();
   const label = fieldNames.find((name) => name.toLowerCase() === head);
-  return label === undefined ? undefined : { label, value: line.slice(colon + 1).replace(/^\s*\*\*/, "") };
+  return label === undefined ? undefined : { label, raw: "", text: line.slice(colon + 1).replace(/^\s*\*\*/, "") };
 }
 
 // A field's value runs on over the lines after its label, but not past the
@@ -48,14 +55,44 @@ function endsField(raw: string, afterBlank: boolean): boolean {
   return afterBlank && !continuation.test(raw);
 }
 
+// A line that is only "Not yours:" rules out the list under it. The list's
+// first item sets its indentation: it goes on over the items beside that one
+// and whatever is indented deeper. Before that item, indent is undefined.
+interface RuledOutList {
+  indent: number | undefined;
+}
+
+const listItem = /^[ \t]*(?:[-*+]|[0-9]{1,9}[.)])[ \t]/;
+
+// ruledOutList returns the list the line opens or belongs to, if any.
+function ruledOutList(raw: string, open: RuledOutList | undefined): RuledOutList | undefined {
+  if (undecorate(raw).replace(/[*_]/g, "").trim().toLowerCase() === "not yours:") return { indent: undefined };
+  if (open === undefined) return undefined;
+  const indent = raw.search(/\S/);
+  const isItem = listItem.test(raw);
+  if (open.indent === undefined) return isItem ? { indent } : undefined;
+  return indent > open.indent || (isItem && indent === open.indent) ? open : undefined;
+}
+
+// withoutRuledOutLists reads each line of a ruled-out list as ";", which
+// holds no path and ends the "Not yours:" before it.
+function withoutRuledOutLists(lines: readonly FieldLine[]): FieldLine[] {
+  let list: RuledOutList | undefined;
+  return lines.map((line) => {
+    list = ruledOutList(line.raw, list);
+    return list?.indent === undefined ? line : { raw: line.raw, text: ";" };
+  });
+}
+
 /**
  * parsePlan splits a reply into package blocks and reads the named fields of
  * each. A field's lines are collected and joined once at the end: joining as
  * they come would copy the value again for every line, quadratic in a field
- * that runs on over a whole reply.
+ * that runs on over a whole reply. The lists under a "Not yours:" line are
+ * left out of the paths field.
  */
-export function parsePlan(content: string, fieldNames: readonly string[]): PackageBlock[] {
-  const blocks: Array<{ id: string; lines: Map<string, string[]> }> = [];
+export function parsePlan(content: string, fieldNames: readonly string[], pathsField?: string): PackageBlock[] {
+  const blocks: Array<{ id: string; lines: Map<string, FieldLine[]> }> = [];
   let field: string | undefined;
   let afterBlank = false;
   for (const raw of content.split(/\r?\n/)) {
@@ -72,24 +109,26 @@ export function parsePlan(content: string, fieldNames: readonly string[]): Packa
       const found = labelled(line, fieldNames);
       if (found !== undefined) field = found.label;
       else if (endsField(raw, afterBlank)) field = undefined;
-      collect(blocks.at(-1)?.lines, field, found?.value ?? line);
+      collect(blocks.at(-1)?.lines, field, found ?? { raw, text: line });
     }
     afterBlank = false;
   }
-  return blocks.map(({ id, lines }) => ({ id, fields: new Map([...lines].map(([name, values]) => [name, joinLines(values)])) }));
+  const read = (name: string, lines: FieldLine[]) => joinLines(name === pathsField ? withoutRuledOutLists(lines) : lines);
+  return blocks.map(({ id, lines }) => ({ id, fields: new Map([...lines].map(([name, values]) => [name, read(name, values)])) }));
 }
 
-function collect(lines: Map<string, string[]> | undefined, field: string | undefined, value: string): void {
+function collect(lines: Map<string, FieldLine[]> | undefined, field: string | undefined, line: FieldLine): void {
   if (lines === undefined || field === undefined) return;
   const values = lines.get(field) ?? [];
-  values.push(value);
+  values.push(line);
   lines.set(field, values);
 }
 
 // joinLines joins a field's lines with single spaces, skipping empty ones.
-function joinLines(values: string[]): string {
-  return values
-    .filter((value) => value !== "")
+function joinLines(lines: readonly FieldLine[]): string {
+  return lines
+    .map((line) => line.text)
+    .filter((text) => text !== "")
     .join(" ")
     .trim();
 }

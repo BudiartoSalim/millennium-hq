@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { evaluate, type Check } from "./checks.ts";
-import { pathPatterns } from "./plan.ts";
+import { parsePlan, pathPatterns } from "./plan.ts";
 
 const plan: Check = { kind: "package-plan", name: "package-plan", fields: ["Paths it may change"], pathsField: "Paths it may change", minPackages: 2 };
 
@@ -96,6 +96,47 @@ test("the paths after \"not yours:\" are not claimed, and those before it or in 
   const claimed = [" `internal/export/**`, `cmd/main.go`; not yours: `docs/api.md`", "\n- `internal/export/**`\n- Not yours: `docs/api.md`\n- `cmd/main.go`"];
   for (const paths of claimed) {
     assert.equal(evaluate(plan, `Package P1: Export\nPaths it may change:${paths}\n${wiring}`).reason, "P1 and P2 overlap at cmd/main.go", paths);
+  }
+});
+
+test("a list under a line \"Not yours:\" is ruled out up to the first line that is not part of it", () => {
+  const ruledOut = [
+    "\n- `a/**`\n\nNot yours:\n- `x.go`\n- `cmd/main.go`",
+    "\n- `a/**`\n- **Not yours:**\n- `x.go`\n- `cmd/main.go`",
+    "\n- `a/**`\n- **NOT YOURS**:\n\n  1. `x.go`\n\n  2. `cmd/main.go`",
+    " `a/**`\nNot yours:\n- `x.go`, which\n  P2 owns with `cmd/main.go`\n- `docs/api.md`",
+    "\nNot yours:\n- `cmd/main.go`\n`a/**`",
+    " `a/**`\nNot yours:\n`x.go`, `cmd/main.go`",
+  ];
+  for (const paths of ruledOut) {
+    const result = evaluate(plan, `Package P1: Export\nPaths it may change:${paths}\n${wiring}`);
+    assert.ok(result.pass, `${paths}: ${result.reason}`);
+  }
+  const claimed = [
+    "\nNot yours:\n- `x.go`\n- `y.go`\n`cmd/main.go`",
+    "\n- Not yours:\n  - `x.go`\n  - `y.go`\n- `cmd/main.go`",
+    "\nNot yours:\n`x.go`\n- `cmd/main.go`",
+    "\nNot yours:\n- `x.go`\nPaths it may change:\n- `cmd/main.go`",
+    "\n- `cmd/main.go`\nNot yours:\n- `x.go`",
+  ];
+  for (const paths of claimed) {
+    assert.equal(evaluate(plan, `Package P1: Export\nPaths it may change:${paths}\n${wiring}`).reason, "P1 and P2 overlap at cmd/main.go", paths);
+  }
+});
+
+test("a list under \"Not yours:\" stays in the fields that hold no paths, and ends with its package", () => {
+  const reply = "Package P1: a\nDocs:\nNot yours:\n- docs/api.md\nPaths: a.go\nNot yours:\n- b.go\nPackage P2: b\nPaths:\n- c.go";
+  const blocks = parsePlan(reply, ["Docs", "Paths"], "Paths");
+  assert.equal(blocks[0]?.fields.get("Docs"), "Not yours: docs/api.md");
+  assert.deepEqual(blocks.map((block) => pathPatterns(block.fields.get("Paths") ?? "")), [["a.go"], ["c.go"]]);
+});
+
+test("a plan at the size cap made of list items or \"Not yours:\" lines is read quickly", () => {
+  for (const unit of ["- a.go\n", "- not yours:\n", "Not yours:\n- a.go\n", " ", "*", "\n"]) {
+    const reply = "Package P1: x\nPaths it may change: b.go\nNot yours:\n" + unit.repeat(Math.floor((1 << 20) / unit.length)) + "x";
+    const start = Date.now();
+    evaluate({ ...plan, minPackages: 1 }, reply);
+    assert.ok(Date.now() - start < 1000, `${JSON.stringify(unit)} took ${String(Date.now() - start)} ms`);
   }
 });
 
