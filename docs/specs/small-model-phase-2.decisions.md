@@ -144,6 +144,33 @@ the texts, the tasks and the planted defects.
   guard; roles cannot be overridden by the project. A later change starts
   from these.
 
+- **E-9, the final wording against 0.7.0 (AC-24).** The eight cases whose text
+  or task changed after E-7: 3 runs each, 6 for `lead-removal-commands`. The
+  0.7.0 replies to an unchanged task are the ones from E-7, scored again.
+
+  | Case | 0.7.0 | New |
+  |---|---|---|
+  | engineer-package | 15/18 | 18/18 |
+  | lead-failed-gate | 12/12 | 12/12 |
+  | lead-integration-scope | 21/21 | 21/21 |
+  | lead-package-plan | 7/9 | 7/9 |
+  | lead-removal-commands | 33/36 | 36/36 |
+  | lead-scope-growth | 9/9 | 9/9 |
+  | lead-spec | 18/18 | 18/18 |
+  | lead-triage | 12/12 | 12/12 |
+
+  No case passed fewer checks. The differences are too small to show a gain.
+  All four failed plans are misread: the scorer takes a heading that
+  repeats the package's name for an empty package, and "(plus _test.go files
+  beside each of the above)" for a path. Read by hand, none has an overlap.
+  Both layouts join the follow-up "eval checks: odd layouts".
+
+  One more run of `lead-removal-commands`, made first to try the connection,
+  is not in the table: the new text passed 4 of 6 checks there. It said it
+  would print no command for two odd names, then gave examples that held
+  them. With it, that happened in 1 of 7 replies; 0.7.0 failed 1 of 6 on
+  the same rule.
+
 ## Tech-lead rules that moved or went (AC-2)
 
 A 0.7.0 rule not listed here is in the new skill, often in fewer words.

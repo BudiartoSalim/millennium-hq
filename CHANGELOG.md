@@ -42,6 +42,9 @@ spec is `docs/specs/small-model-phase-2.md`; its decisions and evidence are in
 
 - **Scoring fixes:** a path a package plan lists as not its own no longer
   counts as shared, and refusing to merge no longer counts as merging.
+- **Commands in a lead's reply are read from its code blocks**, by a new check
+  kind, `no-command`; three lead cases also ask for a decision line. See
+  docs/evals.md.
 - **Four new cases:** copied code in a review, scope growth, sending failed
   work back, and a threat model without web access.
 
