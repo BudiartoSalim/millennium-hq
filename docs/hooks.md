@@ -187,8 +187,9 @@ cannot enter or refuses, blocks every event with git's message, as before.
 
 ## Convention guides
 
-Every convention pack carries a `guide.md`: what belongs in each layer and
-what reviewers look for, the part of a convention no gate can check (see
+Every convention pack carries a `guide.md`: what belongs in each layer, where
+to look for existing code before writing more, and what reviewers look for,
+the part of a convention no gate can check (see
 [Writing a convention](conventions/writing-a-convention.md)). The briefing
 lists each component's conventions and includes their guides, so every
 agent, the qa-tester included, knows the conventions without anyone pasting
