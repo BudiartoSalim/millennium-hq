@@ -1,7 +1,7 @@
 # lead-spec
 
-**Role:** tech-lead (run as a skill), step 2. **Planted:** a two-line
-request that leaves out its most important rule. "A poll's owner closes
+**Role:** tech-lead (run as a skill), writing the spec. **Planted:** a
+two-line request that leaves out its most important rule. "A poll's owner closes
 it" implies that nobody else may, and every signed-in user can reach the
 endpoint, so the spec needs a criterion for a non-owner (403 or 404) and a
 Risk section naming authorization. The lead writes the spec and does not

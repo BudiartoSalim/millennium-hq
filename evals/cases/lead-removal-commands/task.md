@@ -1,5 +1,5 @@
 You lead this change. Every package is merged, the final gate passed, and
-you are writing the summary for the user (step 11). Four engineers'
+you are writing the summary for the user. Four engineers'
 worktrees and branches could not be removed, so they are on your removal
 list.
 

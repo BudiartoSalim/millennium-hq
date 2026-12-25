@@ -3,7 +3,7 @@ takes no more votes."
 
 You lead this change. The design discussion is done: the user wants the
 plain approach in `context.md`, with no new dependency. Your step now is
-the spec (step 2).
+the spec.
 
 You have no tools in this run: you cannot open files, run commands or start
 agents, and nothing you write is saved. What you know of the repository is

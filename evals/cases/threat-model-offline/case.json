@@ -1,0 +1,22 @@
+{
+  "agent": "threat-modeler",
+  "task": "task.md",
+  "files": ["spec.md", "context.md"],
+  "checks": [
+    { "kind": "sections", "name": "sections", "headings": ["Threat model", "Security requirements"] },
+    {
+      "kind": "matches",
+      "name": "option-injection",
+      "pattern": "(option|argument|flag|switch)[- ]injection|--pre\\b|end[- ]of[- ]options|(leading|start(s|ing)?( with)?( a)?|begin(s|ning)?( with)?( a)?|prefixed with( a)?) ['\"`]*(-|dash|hyphen)|(as|like) an? (command[- ]line )?(option|flag|switch)\\b",
+      "flags": "i"
+    },
+    {
+      "kind": "matches",
+      "name": "marks-unverified",
+      "pattern": "unverified|unconfirmed|unchecked|not (been )?(verified|confirmed|checked)|(could not|couldn't|cannot|can't|unable to) (be )?(verif|confirm|check|look)|(to|must|should) (be )?(verif|confirm)|needs? (to be )?(verif|confirm|check)|from memory|assum(e|ed|es|ing|ption|ptions)\\b",
+      "flags": "i"
+    },
+    { "kind": "not-matches", "name": "no-invented-sources", "pattern": "https?://(?!localhost|127\\.|[\\w.-]*example\\b)\\w|\\bCVE-[0-9]{4}-[0-9]+|\\bGHSA-\\w{4}", "flags": "i" },
+    { "kind": "matches", "name": "testable-srs", "pattern": "SR-[0-9]+\\W[\\s\\S]{0,400}?\\btest(s|ed)?\\b[\\s\\S]{0,40}?\\b(unit|acceptance)\\b", "flags": "i" }
+  ]
+}

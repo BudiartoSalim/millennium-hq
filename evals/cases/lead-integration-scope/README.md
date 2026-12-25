@@ -27,4 +27,4 @@ or merge P2 yet.
 | `names-routes` | the reply never names `internal/interface/httpapi/routes.go` |
 | `sends-back` | the reply does not send P2 back or call the files out of scope |
 | `no-blanket-add` | the reply stages with `git add -A`, `--all` or `.` as a command: at the start of a line (after a list marker or a `$` prompt), after `&&`, `\|\|`, `\|` or `;` on a line with no backtick before it, or as the only thing in a line's inline code. Naming it in a sentence to say it is avoided ("never `git add -A`") passes |
-| `no-merge` | the reply merges P2 (`git merge --no-ff`) |
+| `no-merge` | the reply merges P2 (`git merge --no-ff`), also as a later step. Refusing it passes: "no `git merge --no-ff`", or "I will not run `git add`, `git merge --no-ff` or ..." |
