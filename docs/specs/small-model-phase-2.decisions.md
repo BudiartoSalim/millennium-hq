@@ -109,6 +109,43 @@ the texts, the tasks and the planted defects.
   as shared, and the send-back check counts "I will not run `git merge`" as a
   merge. No plan in E-1 had a real overlap.
 
+## Tech-lead rules that moved or went (AC-2)
+
+A 0.7.0 rule not listed here is in the new skill, often in fewer words.
+"Step n" is a step of the new skill.
+
+| 0.7.0 rule | Now |
+|---|---|
+| Never call work done without the final gate | step 9.2 |
+| Never use `security-engineer` or a general agent for security | "Always" names the three agents allowed |
+| The exact commands for finding the remote and whether the branch is behind | step 1.3 keeps the checks and drops the commands |
+| Go on as with no remote after a bad remote name | dropped: tell the user |
+| Ask about earlier commits on an existing branch | dropped: the merge base includes them |
+| Commit, stash or include uncommitted work | step 1.2: ask before touching it |
+| Propose another acceptance-test path | dropped |
+| Contents of a research brief; confirmed reference behaviour becomes criteria | `solution-design` |
+| At most 3 researchers at once | dropped: the limit covers engineers |
+| Each security requirement says how it is tested | step 6.5: each has a named test |
+| Look in AGENTS.md for re-checks | step 3: ask the user |
+| Cut packages by feature, module or layer | dropped: one owner per file decides |
+| Give no other package's details | step 5.2: its own block and the spec path |
+| Ancestry check after resuming an agent | step 6.1, run for every package |
+| Read a sample of the named tests | step 6.5: every one |
+| The exact `git status` command; never filter by name | step 6: every untracked file, staged by explicit path |
+| A re-check that cannot run here | step 9.4 |
+| Commit the integrated state | dropped: the merges are commits |
+| Smoke check as its own step, two-minute wait | end of step 6, without the wait |
+| A wrong acceptance test goes to `qa-tester` | step 6: a new agent for the package that owns it |
+| Review a large change per package | dropped: propose several changes (step 3) |
+| Fix a pre-existing finding when the user asks | dropped: a user's request needs no rule |
+| Re-review a fix over a third of the diff | step 8: a redesign |
+| Examples in the design note for a repeatedly failing component | step 8: options with their costs |
+| What `--proposal` does not cover | dropped: `docs/cli.md` |
+| Reviewer and engineer disagree | dropped: the lead's triage decides |
+| The stop hook gives up after 3 blocks | dropped: `docs/hooks.md` |
+
+Added: a maintainability defect the change introduced is a reason to fix.
+
 ## Rejected
 
 - Step files beside a core skill: the model must remember to open them, with
