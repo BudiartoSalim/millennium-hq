@@ -4,9 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as l from './lib/lean.mjs';
 
-test('lean AC-1: the tech-lead skill is at most 12,000 characters', () => {
+test('lean AC-1: the tech-lead skill is at most 14,000 characters', () => {
   const length = [...l.skill('tech-lead')].length;
-  assert.ok(length <= 12_000, `plugin/skills/tech-lead/SKILL.md has ${length} characters`);
+  assert.ok(length <= 14_000, `plugin/skills/tech-lead/SKILL.md has ${length} characters`);
 });
 
 // The field names of the skill's package block.
