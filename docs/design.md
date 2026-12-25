@@ -1116,6 +1116,10 @@ points millennium needs, but no subagents and no sandbox.
   its role in its environment for the guard, and a worktree under
   `.pi/worktrees/` when the agent is isolated in Claude Code. Agents load the
   extension explicitly and get no agent tool themselves.
+  Moving to `pi-subagents` is a possible later change (D11, 2026-12-25): in
+  0.91.0 it reported agents as completed before their finish check had ended,
+  so work that fails the gates could look done. See E-8 in the
+  [decisions](specs/small-model-phase-2.decisions.md).
 - **No sandbox: accepted and documented.** Shell writes to protected paths are
   caught by pattern matching only; the docs recommend a container for hard
   guarantees. Tamper detection after the fact was considered and rejected: it
