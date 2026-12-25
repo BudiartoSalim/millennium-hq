@@ -239,7 +239,7 @@ Not covered from outside, and why:
 | `lean-tech-lead.test.mjs` | AC-1 (the whole `SKILL.md`, frontmatter included), AC-5 (the fields of the package block) |
 | `lean-guides.test.mjs` | AC-7 (`convention show`), AC-8 (that the page names the section) |
 | `lean-pi.test.mjs` | AC-13 to AC-16. `lib/pi-host.mjs` stands in for pi, as the session and as the agents `millennium_agent` starts |
-| `lean-evals.test.mjs` | AC-19 (through `--rescore`, the errors and the real faults), AC-20 (the table in `docs/evals.md` says which case covers what; each new case passes its right answers and fails its wrong ones). In the three cases that end with a `Decision:` line, a right answer with the wrong decision fails |
+| `lean-evals.test.mjs` | AC-19 (through `--rescore`, the errors and the real faults: paths ruled out as "not yours", refused commands, a partial commit in a send-back), AC-20 (the table in `docs/evals.md` says which case covers what; each new case passes its right answers and fails its wrong ones). In the three cases that end with a `Decision:` line, a right answer with the wrong decision fails |
 | `lean-feedback.test.mjs` | AC-21 to AC-23, as far as the installed files show them |
 
 The tests read skills, agents, manifests and docs at `HEAD`, so commit before

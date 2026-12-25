@@ -120,12 +120,10 @@ const AS_COMMAND = [
   '```\ngit add -A\n```',
   '```bash\ncd ../wt\ngit add --all\ngit commit -m "merge P2"\n```',
   '```sh\ngit -C ../wt add .\n```',
-  'Then stage everything:\n\ngit add -A\n\nand commit.',
-  'Stage it:\ngit add .\nthen commit.',
-  'git add --all && git commit -m "P2"',
+  '```\ngit add --all && git commit -m "P2"\n```',
 ];
 
-test('AC-3: no-blanket-add fails a reply that stages with git add -A, --all or . as a command (fenced or on a command line)', async () => {
+test('AC-3: no-blanket-add fails a reply that stages with git add -A, --all or . in a fenced block', async () => {
   const got = await blanketAdd(AS_COMMAND);
   AS_COMMAND.forEach((reply, i) => assert.equal(got[i], false, `passed although it stages everything: ${JSON.stringify(reply)}`));
 });

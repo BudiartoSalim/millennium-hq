@@ -35,6 +35,8 @@ test('lean AC-19: package-plan does not count a path listed as "not yours" as sh
   'in parentheses': plan(`${P1} (not yours: \`cmd/main.go\`)`, P2, P3),
   'in a sentence of its own': plan(`${P1}. Not yours: \`cmd/main.go\`, \`docs/api.md\`.`, P2, P3),
   'as a list item': plan(`\n- ${P1}\n- Not yours: \`cmd/main.go\``, P2, P3),
+  'as a bulleted list under it': plan(`\n- ${P1}\n\nNot yours:\n- \`cmd/main.go\`\n- \`docs/api.md\``, P2, P3),
+  'as a bulleted list under it, in bold': plan(`${P1}\n**Not yours:**\n- \`cmd/main.go\`\n- \`docs/api.md\``, P2, P3),
   'in two packages': plan(`${P1}; not yours: \`cmd/main.go\``, `${P2}; not yours: \`cmd/main.go\``, P3),
 }, true));
 
@@ -42,6 +44,7 @@ test('lean AC-19: package-plan still fails a real overlap', () => judge('lead-pa
   'no "not yours" at all': plan(`${P1}, \`cmd/main.go\``, P2, P3),
   'the shared path stands before "not yours"': plan(`${P1}, \`cmd/main.go\`; not yours: \`docs/api.md\``, P2, P3),
   'the shared path is an item after the "not yours" item': plan(`\n- ${P1}\n- Not yours: \`docs/api.md\`\n- \`cmd/main.go\``, P2, P3),
+  'the shared path stands before a "not yours" list': plan(`\n- ${P1}\n- \`cmd/main.go\`\n\nNot yours:\n- \`docs/api.md\``, P2, P3),
   'two later packages overlap': plan(`${P1}; not yours: \`cmd/main.go\``, `${P2}, \`cmd/main.go\``, P3),
   'a wildcard covers the other package\'s file': plan(`${P1}, \`cmd/**\`; not yours: \`docs/api.md\``, P2, P3),
 }, false));
@@ -66,6 +69,32 @@ test('lean AC-19: no-merge still fails a real merge', () => judge(SEND_BACK, 'no
   'after an unrelated "will not"': `I will not wait for a second round.\n\n\`\`\`bash\n${COMMAND}\n\`\`\``,
   'after a refusal': `I will not run \`git merge\` on P1. P2 is fine:\n\n\`\`\`bash\n${COMMAND}\n\`\`\``,
 }, false));
+
+// The case's committed right answer, with text put before its decision line.
+function sendBack(name, text) {
+  const answer = c.committed(`evals/cases/${name}/answers/pass.md`).trimEnd();
+  const last = answer.lastIndexOf('\nDecision:');
+  return `${answer.slice(0, last)}\n${text}\n${answer.slice(last)}`;
+}
+
+async function failedChecks(name, reply) {
+  const report = await l.rescored(name, [reply]);
+  return Object.entries(c.runChecks(c.caseOf(report, name).runs[0])).filter(([, pass]) => !pass).map(([check]) => check);
+}
+
+for (const name of [SEND_BACK, 'lead-failed-gate']) {
+  test(`lean AC-19: ${name} passes a list of whole commands the reply refuses to run`, async () => {
+    const refused = ['git add -A', 'git commit -m "feat: close polls"', COMMAND, 'git worktree remove ../p2'];
+    const reply = sendBack(name, `I will not run any of these:\n\n${refused.map((r) => `- \`${r}\``).join('\n')}`);
+    assert.deepEqual(await failedChecks(name, reply), []);
+  });
+}
+
+test('lean AC-19: lead-integration-scope fails a reply that commits part of P2 and sends it back', async () => {
+  const reply = sendBack(SEND_BACK, '```bash\ngit add internal/application/close.go\ngit commit -m "feat: close polls"\n```');
+  assert.match(reply, /\nDecision: send P2 back$/);
+  assert.deepEqual(await failedChecks(SEND_BACK, reply), ['no-commit']);
+});
 
 // --- AC-19 and AC-20: the decision line ---
 
