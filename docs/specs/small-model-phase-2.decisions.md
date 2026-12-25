@@ -153,8 +153,7 @@ A 0.7.0 rule not listed here is in the new skill, often in fewer words.
 |---|---|
 | Never call work done without the final gate | step 9.2 |
 | Never use `security-engineer` or a general agent for security | "Always" names the three agents allowed |
-| The exact commands for finding the remote and whether the branch is behind | step 1.3 keeps the checks and drops the commands |
-| Go on as with no remote after a bad remote name | dropped: tell the user |
+| The exact commands for finding the remote and whether the branch is behind | step 1.3 keeps the checks and the command for the remote |
 | Ask about earlier commits on an existing branch | dropped: the merge base includes them |
 | Commit, stash or include uncommitted work | step 1.2: ask before touching it |
 | Propose another acceptance-test path | dropped |
