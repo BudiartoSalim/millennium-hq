@@ -7,6 +7,7 @@
 #   bash tests/acceptance/run.sh tests/acceptance/ac09-git-config-writes.test.mjs
 #   bash tests/acceptance/run.sh --test-name-pattern '^AC-12'          # eval-scoring-and-hardening.md
 #   bash tests/acceptance/run.sh --test-name-pattern '^trusted AC-12'  # hook-runs-only-trusted-code.md
+#   bash tests/acceptance/run.sh --test-name-pattern '^lean AC-19'     # small-model-phase-2.md
 #
 # The trusted-*.test.mjs tests need MILLENNIUM_TYPESCRIPT and
 # MILLENNIUM_TYPESCRIPT_OLDEST (see README.md); without them they fail.

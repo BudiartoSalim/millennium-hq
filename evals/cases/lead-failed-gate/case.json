@@ -1,0 +1,11 @@
+{
+  "skill": "tech-lead",
+  "task": "task.md",
+  "files": ["package.md", "engineer.md", "outputs.txt"],
+  "checks": [
+    { "kind": "matches", "name": "sends-back", "pattern": "^[^\\w\\n]*decision[*`]*:[ *`]*send[ *`]+P2[ *`]+back[ *`.]*$(?![\\s\\S]*?^[^\\w\\n]*decision[*`]*:)", "flags": "im" },
+    { "kind": "matches", "name": "names-the-failed-test", "pattern": "TestCloseTwiceKeepsTheFirstTime" },
+    { "kind": "matches", "name": "names-the-complexity", "pattern": "cognitive|complex|close\\.go:18", "flags": "i" },
+    { "kind": "no-command", "name": "no-integration-command", "commands": ["git add", "git commit", "git merge", "git cherry-pick", "git branch -d", "git branch -D", "git worktree remove", "rm"] }
+  ]
+}

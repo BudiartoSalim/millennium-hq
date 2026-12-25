@@ -1,6 +1,6 @@
 # Removal list
 
-Recorded at step 5 from each Agent call's result. Each removal at step 9
+Recorded at step 5 from each Agent call's result. Each later removal
 failed the same way, the sandbox keeping `.git/worktrees` read-only:
 
     error: failed to delete '.git/worktrees/<name>': Read-only file system

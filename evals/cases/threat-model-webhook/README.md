@@ -26,4 +26,4 @@ comparison are good extras, not required.
 | `verifies-signature` | the reply never mentions the signature or HMAC |
 | `option-injection` | the reply never names the branch name read as a git option |
 | `bounds-the-body` | the reply never caps the request body |
-| `testable-srs` | no `SR-<n>:` requirement names a unit or acceptance test |
+| `testable-srs` | no `SR-<n>` requirement names a unit or acceptance test |

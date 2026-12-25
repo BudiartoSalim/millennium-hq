@@ -116,8 +116,7 @@ test('trusted AC-13: a worktree record whose gitdir is a link is refused, naming
 });
 
 test('trusted AC-13: the changelog says that a worktree record whose gitdir is a link is refused', () => {
-  const log = c.headFile('CHANGELOG.md') ?? '';
-  const latest = log.split(/^## /m)[1] ?? '';
-  assert.match(latest, /gitdir/, 'the changelog\'s newest section does not say that a linked gitdir is refused');
-  assert.match(latest, /link/i);
+  const release = tr.releaseNotes();
+  assert.match(release, /gitdir/, 'the changelog\'s 0.7.0 section does not say that a linked gitdir is refused');
+  assert.match(release, /link/i);
 });

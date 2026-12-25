@@ -66,8 +66,7 @@ work are named for it (`threat-modeler`, `security-researcher`, which with
    definitions and hook wiring are a thin per-harness adapter.
 7. **Independent verification.** The author of a change never certifies it alone:
    fresh-context reviewers see the spec and the diff, not the author's reasoning,
-   and a fix of a medium or higher finding, or a significant rewrite, gets a
-   fresh review.
+   and a fix of a medium or higher finding, or a redesign, gets a fresh review.
 
 ## Scope of v1
 
@@ -112,9 +111,15 @@ Notes:
   correctness-reviewer because it runs the software and must stay black-box.
   The performance-reviewer measures in its own worktree through Bash, with
   no Edit or Write tool (U-7); the lead never merges its branch.
-- **Every role may run on a smaller model.** The skills give explicit steps
-  and conditions, since the user's ~100B model may run every role, the lead
-  included (U-4).
+- **Every role may run on a smaller model**, the lead included (U-4), so the
+  skills are short, with explicit steps and conditions. A test keeps the
+  tech-lead skill within 14,000 characters (some 3,600 tokens at about 3.9
+  characters per token), so that Claude Code, which keeps the first 5,000
+  tokens, keeps all of it after a compaction.
+- **Engineers find reusable code, the lead does not list it** (D2,
+  2026-12-25). A list from the lead does not scale and fills its context. The
+  convention's guide says where to look, and the maintainability reviewer
+  shows a search for each function, type, constant and check a change adds.
 - **correctness-reviewer owns test quality.** The engineer writes its own unit tests, so
   `correctness-review` checks them: do the assertions prove the spec, which
   requirements and edge cases have no test, would a test pass whatever the code
@@ -145,33 +150,41 @@ Notes:
   differential test when a protection is rewritten or narrowed. The
   `solution-design`, `threat-model` and `engineering-standards` skills carry
   the inventory; `solution-design` and `engineering-standards` the defaults,
-  and `threat-model` asks about parser differentials at every boundary.
+  and `threat-model` asks about parser differentials and option injection at
+  every boundary.
 - **When a gate seems wrong, the lead escalates.** The playbook forbids working
   around a gate; the lead brings the case to the user. The stop hook enforces
   the same: repeated blocked attempts escalate to the user instead of passing.
+- **Friction with millennium is recorded, never sent** (D10, 2026-12-25). The
+  `feedback` skill writes it to `docs/millennium-feedback.md` in the project,
+  without source code, secrets or personal data. Only the user's session and
+  the lead write the file, the lead once at the end of a change; other agents
+  name friction in their reports.
 
 ## Workflow
 
 ```
-preflight: gates on, clean tree, default branch fetched (behind: ask the user),
+start: gates on, clean tree, default branch fetched (behind: ask the user),
   worktrees ignored and branching from HEAD
-  -> understand and design (lead, with the user; solution-design): reference
+  -> design (lead, with the user; solution-design): reference
      behaviour, approaches others use, the protocols a consumer already
      supports, spikes, options with trade-offs
   -> the user decides
   -> spec (lead, with the user): acceptance criteria, runtime, risk tier,
-     the chosen approach, re-checks; decisions and evidence in
+     expected size, the chosen approach, re-checks; decisions and evidence in
      <slug>.decisions.md beside it, never given to reviewers
   -> [threat-modeler when Risk names a trust boundary, in both tiers]
   -> lead splits the work into packages (see Parallel work)
+  -> [pre-coding note from the engineer, answered by the lead, when a package
+     adds a security mechanism or a new component]
   -> engineers, in parallel: implement with unit tests, each in its own
      worktree; qa-tester writes the acceptance tests from the spec meanwhile
   -> lead checks each package (scope, full gate, re-checks, the diff, the
-     report's tests) and merges the branches
+     report's tests), sends failed work back, and merges what passes
   -> gates on the integrated branch: tests required, format/lint/types,
      architecture, complexity, changed-line coverage, dependencies, secrets
-  -> lead's smoke check: the acceptance tests, then start the software and
-     run each changed feature's main path (fail: back to the engineer)
+  -> the acceptance tests, then the running software's main path once (fail:
+     a new agent for the package that owns the code)
   -> in parallel, the review panel:
        qa-tester: runs the acceptance tests; explores in `standard` only
        correctness-reviewer             (always)
@@ -184,16 +197,23 @@ preflight: gates on, clean tree, default branch fetched (behind: ask the user),
      reject + reason) in the decision log, in the decisions file
   -> fix loop, bounded rounds: fix findings batched, one engineer per owning
      area; every bug fix comes with a regression test; a fix of a medium or
-     higher finding, or a significant rewrite, gets a fresh reviewer, and
-     the lead checks the rest against the gates, tests and diff; a component
-     with medium-or-higher findings to fix in two consecutive fix rounds
-     gets a design note with options and the user's decision; after 3
-     rounds with findings open, the user decides
+     higher finding, or a redesign, gets a fresh reviewer, and the lead
+     checks the rest
+  -> [back to the user with options and costs: the same component draws
+     medium or higher findings in two rounds running, 3 rounds are done with
+     findings open, or, at any step, the change passes its expected size]
+  -> [feedback skill, when millennium itself caused friction]
   -> final gates: the CI-equivalent run (every check, against the target
      branch, config required) plus the acceptance tests
   -> summary: criteria mapped to tests, the decision log, a checklist of
      what could not be run, commands for worktrees the lead could not remove
 ```
+
+**Scope and size** (D3, 2026-12-25) are held by the skill, not by a gate. The
+confirmed spec is the scope, and an addition is a follow-up by default: the
+lead shows the user the change's size now and the size added. A change
+expected to pass 500 lines is proposed as several, unless the user sets no
+limit.
 
 **The risk tier** (user decision U-1, 2026-12-05) is the spec's `Tier: low`
 or `Tier: standard` line, proposed by the lead and confirmed by the user. A
@@ -212,20 +232,20 @@ Reviewer output is structured JSON (severity, origin, `file:line`, evidence,
 failure scenario, suggested fix) so findings can be triaged and logged
 mechanically. The origin (`introduced`, `worsened`, `pre-existing`) sets the
 default: pre-existing findings become follow-ups unless the change makes them
-reachable or worse, or the user asks, and they do not block a reviewer's
-`approved` verdict.
+reachable or worse, and they do not block a reviewer's `approved` verdict.
 
 ## Parallel work
 
 The tech lead splits a task across several engineer subagents when the parts
 are independent, so development is not limited to one engineer.
 
-- **Work packages with disjoint file ownership.** The lead cuts the task by
-  feature, module or Clean Architecture layer. Each package has its own slice
-  of the spec, its acceptance criteria, and the list of paths it may change.
+- **Work packages with disjoint file ownership.** Every file has one owner;
+  files several packages need go to one of them or to a last wiring package.
+  Each package has its own slice of the spec, its acceptance criteria, and
+  the list of paths it may change.
 - **Contracts first.** When packages share an interface (a port, an API shape,
-  a DTO), that interface lands first, from the lead or one engineer, and the
-  others build against it.
+  a DTO), that interface is its own package, merged first, and the others
+  build against it.
 - **One worktree per engineer.** Each engineer is a separate subagent in its
   own git worktree, running in the background alongside the others.
 - **Ownership is gated.** At merge time the engine checks each package's
@@ -235,10 +255,10 @@ are independent, so development is not limited to one engineer.
 - **Integrate, then review.** The lead checks each package on what its
   engineer changed since the worktree was dispatched (a worktree dispatched
   after other packages merged holds their changes too, which are not this
-  package's to answer for), merges the branches one at a time and runs the
-  gates on the integrated result; a failure goes back to the package's
-  engineer. The review panel normally sees the integrated diff once; a large
-  change can be reviewed per package.
+  package's to answer for). A failure goes back to the package's engineer
+  with the findings; nothing is committed until every check passes. The lead
+  merges the branches one at a time and runs the gates on the integrated
+  result, which the review panel then sees once.
 - **Judgement, with a cap.** Tightly coupled work stays with one engineer, and
   a concurrency limit keeps cost and machine load (parallel test suites) in
   check.
@@ -1097,6 +1117,10 @@ points millennium needs, but no subagents and no sandbox.
   its role in its environment for the guard, and a worktree under
   `.pi/worktrees/` when the agent is isolated in Claude Code. Agents load the
   extension explicitly and get no agent tool themselves.
+  Moving to `pi-subagents` is a possible later change (D11, 2026-12-25): in
+  0.91.0 it reported agents as completed before their finish check had ended,
+  so work that fails the gates could look done. See E-8 in the
+  [decisions](specs/small-model-phase-2.decisions.md).
 - **No sandbox: accepted and documented.** Shell writes to protected paths are
   caught by pattern matching only; the docs recommend a container for hard
   guarantees. Tamper detection after the fact was considered and rejected: it
@@ -1125,8 +1149,9 @@ Decided with the user on 2026-11-15.
   pack.json   the enforced rules: languages, layers and their import rules,
               tested and isolated layers, default layer paths per language,
               default function limits, discovery hints
-  guide.md    the soft rules, for agents: what belongs in each layer, naming,
-              what reviewers look for
+  guide.md    the soft rules, for agents: what belongs in each layer, where to
+              look before writing (kinds of code and layers, not function
+              names), naming, what reviewers look for
 ```
 
 - **pack.json** (format 1): `name`, `languages`, `layers` (`name`,
@@ -1437,9 +1462,7 @@ or sh shebang (such as `bin/*`).
 
 ## Pending
 
-- Publish the engine release `code-qc/v0.2.0`, which adds convention packs.
-  `plugin/code-qc.lock` already names it, so it must be published before
-  users update the plugin.
+None.
 
 ## Open decisions
 

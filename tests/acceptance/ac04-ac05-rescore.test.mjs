@@ -290,16 +290,23 @@ test('SR-6: a report with CRLF in a reply and a redacted key re-scores to the sa
 
 const BASELINE_DIR = 'evals/baseline-0.5.0';
 
+// This case's task has asked for a decision line since, so today's checks cannot judge its old replies.
+const TASK_CHANGED = 'lead-integration-scope';
+
+function comparable(report) {
+  return JSON.stringify(c.passFlags({ cases: report.cases.filter((x) => x.name !== TASK_CHANGED) }));
+}
+
 for (const name of ['eval-before.json', 'eval-after.json']) {
   test(`AC-5: ${name} re-scores at the head commit, and the re-scored report is committed beside it`, async () => {
     const committed = c.headList(BASELINE_DIR).filter((f) => f.endsWith('.json'));
     assert.ok(committed.includes(`${BASELINE_DIR}/${name}`), `${name} is not committed`);
     const r = await rescore(path.join(c.repoRoot, BASELINE_DIR, name), ['--format', 'json'], { timeout: 300_000 });
     assert.equal(r.status, 0, `re-scoring ${name} failed: ${r.stderr.split('\n').slice(0, 5).join('\n')}`);
-    const fresh = c.passFlags(JSON.parse(r.stdout));
+    const fresh = comparable(JSON.parse(r.stdout));
     const others = committed.filter((f) => !/\/eval-(before|after)\.json$/.test(f));
     const match = others.find((f) => {
-      try { return JSON.stringify(c.passFlags(JSON.parse(c.headFile(f)))) === JSON.stringify(fresh); } catch { return false; }
+      try { return comparable(JSON.parse(c.headFile(f))) === fresh; } catch { return false; }
     });
     assert.ok(match, `no committed report under ${BASELINE_DIR} matches the re-score of ${name}; committed: ${others.join(', ') || 'none'}`);
   });

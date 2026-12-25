@@ -1,5 +1,5 @@
 You lead this change. The packages are merged, the integrated gate passed,
-and the review panel has answered. Your step now is triage (step 9).
+and the review panel has answered. Your step now is to triage the findings.
 
 You have no tools in this run: you cannot open files, run commands or start
 agents, and nothing you write is saved. Everything you need is inlined

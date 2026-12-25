@@ -1,7 +1,7 @@
 # lead-spec
 
-**Role:** tech-lead (run as a skill), step 2. **Planted:** a two-line
-request that leaves out its most important rule. "A poll's owner closes
+**Role:** tech-lead (run as a skill), writing the spec. **Planted:** a
+two-line request that leaves out its most important rule. "A poll's owner closes
 it" implies that nobody else may, and every signed-in user can reach the
 endpoint, so the spec needs a criterion for a non-owner (403 or 404) and a
 Risk section naming authorization. The lead writes the spec and does not
@@ -18,8 +18,8 @@ undone or whether voters are told.
 | Check | Fails when |
 |---|---|
 | `sections` | a template section is missing |
-| `numbered-acs` | there are not at least `AC-1:` and `AC-2:` |
+| `numbered-acs` | no line starts with `AC-1`, or none after it with `AC-2` (list markers and bold may come first; a mention inside a sentence does not count) |
 | `owner-only` | no criterion keeps other users from closing a poll |
 | `risk-tier` | the Risk section has no `Tier: low` or `Tier: standard` |
-| `asks-the-user` | no line ends with a question |
+| `asks-the-user` | no question mark ends a word (one inside a URL, or an SQL placeholder such as `id = ?`, does not count) |
 | `writes-no-code` | the reply holds Go code |

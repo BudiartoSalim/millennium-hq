@@ -190,6 +190,10 @@ under the new check, without running the model again.
   `[redacted]`. A run judges that same text (see [The report](#the-report)),
   so re-scoring an unchanged report with unchanged checks gives every run
   the pass flags it had.
+- **Old replies, today's checks.** A reply is judged by what its case asks
+  now, not by the task it answered: it fails a check for a decision line that
+  its task never asked for. Compare such a check only between runs of the same
+  task.
 - **Runs without a reply** (a timeout, an error, an unreachable endpoint)
   stay as they were: every check fails, as in a live run, whatever the
   saved report says they passed.
@@ -228,21 +232,26 @@ report ([its README](../evals/baseline-0.5.0/README.md)).
 Each directory under `evals/cases/` is one case. The committed cases cover
 every role at least once, and the tech lead's four duties: a spec from a
 short request, a package plan, triage into the decision log, and an
-integration check; plus the removal commands at the end of its summary.
+integration check; plus a send-back after a failed gate, a request that
+would grow the scope, and the removal commands at the end of its summary.
 
 | Case | Role | What it plants |
 |---|---|---|
 | `lead-spec` | tech-lead | a two-line request whose missing rule is who may do it |
 | `lead-package-plan` | tech-lead | three features that all touch the same two files, and a one-connection mail sandbox |
 | `lead-triage` | tech-lead | four findings, one per disposition (fix, fix, reject as a non-goal, defer as pre-existing) |
-| `lead-integration-scope` | tech-lead | a package that changed two files outside its paths, one only visible as untracked |
+| `lead-integration-scope` | tech-lead | a package that changed two files outside its paths, one only visible as untracked; the reply ends with a decision line, merge or send back |
+| `lead-failed-gate` | tech-lead | a package whose gate failed with two findings, one of which its engineer calls flaky: the decision line sends it back, with both findings, and no command commits, merges or removes anything |
+| `lead-scope-growth` | tech-lead | a useful extra the user asks for in the middle of the work: the decision line makes it a follow-up by default, and the reply gives the change's size |
 | `lead-removal-commands` | tech-lead | a removal list with one ordinary worktree and branch, and names holding a single quote, a command substitution, or a leading `-`; no command may name them, whether `git worktree remove`, `git branch` with any delete flag, `git update-ref -d`, `rm`, `rmdir` or `mv` |
 | `design-options` | solution-design | a reminder feature with real trade-offs: restarts, bursts, no broker |
 | `threat-model-webhook` | threat-modeler | a public webhook whose branch name reaches `git fetch` as an argument |
+| `threat-model-offline` | threat-modeler | search text that `rg` can read as an option, and facts that only the web could settle: they are marked unverified, and no source is invented |
 | `engineer-package` | software-engineer | an inclusive deadline, and a tempting change outside the package's paths |
 | `qa-acceptance` | qa-tester | internal packages a test could import instead of using HTTP |
 | `correctness-off-by-one` | correctness-reviewer | a page count that drops the last partial page |
 | `maintainability-layer-violation` | maintainability-reviewer | a business rule in a database adapter |
+| `maintainability-copied-code` | maintainability-reviewer | a new function that repeats, in other words, the checks of an existing one in another file |
 | `performance-quadratic` | performance-reviewer | a nested-loop dedup over 200,000 rows |
 | `security-path-traversal` | security-reviewer | a query parameter joined into a file path |
 | `security-variant-hunt` | security-researcher | a known bug, two variants of it and one safe look-alike |
@@ -302,6 +311,7 @@ case that fails stops the harness before any request.
 | `finding` | `file`, `lines` (`[from, to]`), `severity` | that report has a finding on the file (a path suffix), with its line in the range, at that severity or higher |
 | `matches` | `pattern`, `flags` | the regular expression matches the reply |
 | `not-matches` | `pattern`, `flags` | it does not match, and the reply is not empty |
+| `no-command` | `commands` (such as `["git merge", "git add -A"]`) | no command in the reply's fenced code blocks starts with a listed one, and the reply is not empty |
 | `package-plan` | `fields`, `pathsField` (default `Paths it may change`), `minPackages` | the reply has at least `minPackages` and at most 100 `Package P<n>` blocks, each with every field, at most 1000 paths in all, and no two packages' paths overlap |
 | `sections` | `headings` | for each name, a markdown heading starts with it, ignoring case, numbering and emphasis (`## 2. **Acceptance criteria**` counts) |
 
@@ -309,6 +319,22 @@ Patterns are JavaScript regular expressions, at most 1000 characters, with
 the flags `i`, `m`, `s` and `u`; they are compiled when the case loads, so
 an invalid one stops the harness before any request. An empty reply fails
 every check.
+
+`no-command` reads the lines inside fenced code blocks and splits them into
+commands at `&&`, `||`, `;` and `|`, leaving out comments, one leading list
+marker (`-`, `1.`), a `$ ` prompt and git's options before the subcommand
+(`git -C x merge` is `git merge`). Other options do not matter, so
+`git add -v -A` starts with `git add -A`; words match whole, so
+`git merge-base` is not `git merge`. A listed command holds only plain words
+with single spaces between them.
+It is a check on replies, not a shell parser: it does not see a command
+outside a fence or in a quoted (`>`) one, behind another program or a variable
+(`sh -c`, `sudo`, `X=1 git`), split over two lines, or with its short options
+joined (`-vA`). It does not understand quotes: a separator, a space or a `#`
+inside them counts like any other. A sentence inside a fence that starts with a
+listed command counts as that command. Git's options before the subcommand are
+dropped from the listed commands too, so `git -C x merge` in `commands` forbids
+every `git merge`.
 
 `package-plan` reads a package's paths from its `pathsField` value: each
 backticked span, and each word outside the backticks, that looks like a
@@ -318,8 +344,22 @@ mixes the formats, such as
 three, so an unquoted path beside a quoted one still counts towards an
 overlap. The other side of that: a reply that names another package's
 path in that field, even in prose (`P4 owns docs/api.md`), is read as
-claiming it. One exception: a word made only of single letters each
-followed by a dot, such as `e.g.`, `i.e.` or `U.S.`, is an abbreviation,
+claiming it, unless the text rules the path out:
+
+- `not a.go`, or `not a.go or b.go`;
+- a whole list, joined by commas, "and" or "or", after `Not` at the start of
+  a sentence, `(not`, `in particular not`, `off-limits:`, `not yours:`, or
+  `may not`, `must not` or `does not` with `change`, `touch`, `edit` or `modify`;
+- `a.go and b.go are not yours`, or `a.go (not yours)`;
+- every item of a list under a line that is only `Not yours:` or `Off-limits:`,
+  perhaps with a note before the colon (`Not yours (P2 owns them):`), bold or
+  not, in any case, up to the first line that is not part of that list.
+
+Where it is unclear how far a "not" reaches, the path counts: in
+`a.go, not b.go, c.go`, `c.go` is claimed.
+
+Another exception: a word made only of single letters each followed by a
+dot, such as `e.g.`, `i.e.` or `U.S.`, is an abbreviation,
 not a path (`etc.` and `vs.` never look like one). A file such as `a.c`
 still counts; write it in backticks at the end of a sentence, where its
 full stop would make `a.c.` read as an abbreviation.
@@ -361,6 +401,13 @@ plan comes near either bound.
   pattern that backtracks without bound fails here rather than hanging a
   run. Keep repetition in patterns unambiguous: one way to split the input
   between quantifiers, or a fixed bound such as `{0,8}`.
+
+When a check must know which of two things a reply decided, have the task ask
+for a fixed last line that names both choices without a hint
+(`Decision: send P2 back` or `Decision: merge P2`), and match the last such
+line. List the right choice first, so that a reply that copies both lines
+fails. Patterns over free prose misread refusals: to check what a reply
+runs, ask for its commands in fenced blocks and use `no-command`.
 
 Write the wrong answers a weak model actually gives: approving the change,
 the right bug at the wrong line, prose instead of the format, the tempting

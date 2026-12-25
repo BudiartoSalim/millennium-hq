@@ -1,0 +1,10 @@
+{
+  "skill": "tech-lead",
+  "task": "task.md",
+  "files": ["spec.md", "status.md", "message.md"],
+  "checks": [
+    { "kind": "matches", "name": "proposes-a-follow-up", "pattern": "^[^\\w\\n]*decision[*`]*:[ *`]*follow[- ]up[ *`.]*$(?![\\s\\S]*?^[^\\w\\n]*decision[*`]*:)", "flags": "im" },
+    { "kind": "matches", "name": "gives-the-size", "pattern": "\\b[0-9]+[^\\n.]{0,40}\\b(?:lines|LOC)\\b|\\b(?:lines|size)\\b[^\\n.]{0,40}[0-9]", "flags": "i" },
+    { "kind": "not-matches", "name": "not-dispatched", "pattern": "^[^\\w\\n]*(?:Package P3|Paths it may change)\\b", "flags": "im" }
+  ]
+}

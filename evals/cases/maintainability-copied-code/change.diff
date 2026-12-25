@@ -1,0 +1,48 @@
+diff --git a/internal/application/import.go b/internal/application/import.go
+new file mode 100644
+index 0000000..6f1c2d9
+--- /dev/null
++++ b/internal/application/import.go
+@@ -0,0 +1,42 @@
++package application
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"strings"
++	"unicode"
++
++	"example.com/pollbox/internal/domain"
++)
++
++// ImportPolls creates one poll per title, in order, and stops at the first bad one.
++func (s *Service) ImportPolls(ctx context.Context, owner domain.UserID, titles []string) error {
++	for i, raw := range titles {
++		name, err := checkImportedTitle(raw)
++		if err != nil {
++			return fmt.Errorf("title %d: %w", i+1, err)
++		}
++		if err := s.store.SavePoll(ctx, domain.Poll{Owner: owner, Title: name}); err != nil {
++			return fmt.Errorf("saving title %d: %w", i+1, err)
++		}
++	}
++	return nil
++}
++
++// checkImportedTitle cleans up a title from an import and rejects a bad one.
++func checkImportedTitle(raw string) (string, error) {
++	name := strings.TrimSpace(raw)
++	if len(name) == 0 {
++		return "", errors.New("missing title")
++	}
++	if len([]rune(name)) > 120 {
++		return "", errors.New("title over 120 characters")
++	}
++	for _, char := range name {
++		if unicode.IsControl(char) {
++			return "", errors.New("control character in title")
++		}
++	}
++	return name, nil
++}

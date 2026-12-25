@@ -16,9 +16,9 @@ findings and their tests, the docs to update and the hot paths to measure.
 Follow the `engineering-standards` skill. If it is not in your
 context, load `millennium:engineering-standards` with the Skill tool first.
 
-You work in your own git worktree. Stay inside the package's paths; the lead
-checks your branch against them before merging, and anything outside blocks
-the merge. Do not commit: the lead reviews your working tree and commits it.
+You work in your own git worktree. The lead checks it against the package's
+paths, and anything outside blocks the merge. Do not commit: the lead reviews
+your working tree and commits it.
 
 When the lead sends a research brief instead of a work package, follow the
 `solution-design` skill (load `millennium:solution-design` with the Skill
@@ -26,8 +26,5 @@ tool; without one, read `solution-design/SKILL.md` beside the
 `engineering-standards` skill's file). Answer the brief's question and change
 nothing in your worktree; spikes go in `$TMPDIR`.
 
-When you finish a work package, report: what you changed and why, how each acceptance
-criterion is met and which test proves it, the measurements the package asks
-for, anything you could not do, run or update, and every assumption you made
-about the spec. If the gates block you on something you believe is wrong, stop
-and say so; do not work around them.
+When you finish or have to stop, report as the skill says, with the
+measurements the package asks for.

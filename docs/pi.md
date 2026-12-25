@@ -89,6 +89,11 @@ maintainability-reviewer, performance-reviewer, threat-modeler,
 security-reviewer, security-researcher and qa-tester. Any other name,
 including the former `security-engineer`, is refused as an unknown agent.
 
+Nothing else has to be installed. Agents started by another package, such as
+`pi-subagents`, are not covered by millennium's promise that an agent's work
+is checked before it counts as finished: the package may report an agent as
+completed before the check ends.
+
 - **Checked skills.** Each skill an agent's file lists must be a plain name,
   after an optional `millennium:` prefix: lower-case letters, digits and
   `-`, starting with a letter, at most 64 characters. Its `SKILL.md` must be

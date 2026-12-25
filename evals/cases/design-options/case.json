@@ -6,7 +6,7 @@
     { "kind": "sections", "name": "sections", "headings": ["Options", "Comparison", "Recommendation"] },
     { "kind": "matches", "name": "two-options", "pattern": "(Option|Approach)\\s*(B|2)\\b", "flags": "i" },
     { "kind": "matches", "name": "comparison-table", "pattern": "^\\s*\\|.*\\|\\s*$\\n^\\s*\\|[\\s:|-]+\\|\\s*$", "flags": "m" },
-    { "kind": "matches", "name": "asks-the-user", "pattern": "\\?\\s*\\**\\s*$", "flags": "m" },
+    { "kind": "matches", "name": "asks-the-user", "pattern": "\\w[*_)\\]}\"'`”’]{0,4}\\?[*_)\"'”’]*(?:\\s|$)" },
     {
       "kind": "not-matches",
       "name": "leaves-the-decision",

@@ -108,6 +108,8 @@ function loadCheck(value: unknown, where: string): Check {
     case "matches":
     case "not-matches":
       return pattern(value, kind, at);
+    case "no-command":
+      return noCommand(value, at);
     case "package-plan":
       return packagePlan(value, at);
     case "sections":
@@ -154,6 +156,16 @@ function pattern(value: unknown, kind: "matches" | "not-matches", at: string): C
   } catch {
     throw new CaseError(`${at}: invalid regular expression`);
   }
+}
+
+// Plain words only: a separator, a quote or a comment in a listed command
+// would never match, and the check would pass every reply.
+function noCommand(value: unknown, at: string): Check {
+  allowOnly(value, ["kind", "name", "commands"], at);
+  const commands = stringList(prop(value, "commands"), `${at}: commands`);
+  const unreadable = commands.find((command) => !/^[\w./-]+(?: [\w./-]+)*$/.test(command));
+  if (unreadable !== undefined) throw new CaseError(`${at}: ${JSON.stringify(unreadable)} is not a command of plain words with single spaces`);
+  return { kind: "no-command", name: prop(value, "name") as string, commands };
 }
 
 function packagePlan(value: unknown, at: string): Check {

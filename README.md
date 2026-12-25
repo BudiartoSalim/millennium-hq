@@ -93,15 +93,16 @@ opted-in repository, whether or not you use the workflow:
    reference system really behaves, surveys how others build it, tests
    uncertain claims with throwaway spikes, and brings two or three options
    with trade-offs and a recommendation. You decide.
-2. A **spec** with acceptance criteria, the chosen approach and a **risk
-   tier** you confirm (`low` for a change only trusted users reach, holding
-   no one else's data or money; `standard` otherwise). If the change
+2. A **spec** with acceptance criteria, the chosen approach, the expected
+   size and a **risk tier** you confirm (`low` for a change only trusted
+   users reach, holding no one else's data or money; `standard` otherwise).
+   Later additions become follow-ups unless you accept them. If the change
    crosses a trust boundary, the threat modeler adds a **threat model**.
 3. **Work packages** with disjoint paths, implemented by up to three
    **engineers** in parallel, each in its own git worktree. Meanwhile, the
    QA tester writes acceptance tests from the spec.
 4. **Integration**, with each branch checked against the paths it was
-   given, then a smoke check by the lead.
+   given, then the acceptance tests and the software's main path run once.
 5. A **review panel**, each reviewer seeing only the spec and the diff:
    - correctness and maintainability on every change;
    - security and performance when the change carries those risks;
@@ -135,6 +136,7 @@ You see every decision and can overrule any of them.
 | `/millennium:tech-lead <task>` | Leads a change through the workflow above. |
 | `/millennium:solution-design <problem>` | A design discussion on its own: research, options with trade-offs, and a recommendation, without building anything. Works in any repository. |
 | `/millennium:vet-dependency <ecosystem> <name>@<version>` | Vets a package (need, age, maintainers, advisories, install scripts, transitive packages) and drafts its approval for you to apply. |
+| `/millennium:feedback [what happened]` | Records friction with millennium itself in `docs/millennium-feedback.md` in your project. It sends nothing; you decide what to share. |
 
 Nine more skills hold the agents' playbooks: engineering standards, the
 review protocol and each review type, threat modelling, security research,
