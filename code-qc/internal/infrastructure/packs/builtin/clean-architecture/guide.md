@@ -15,6 +15,23 @@ the import rules; this guide is what they cannot check.
 changed line must run in a test. Use fakes for ports: plain structs or
 objects implementing the interface, no mocking framework needed.
 
+## Where to look before you write
+
+Most of what a change needs exists already. Before you write each piece,
+search the place where it would live:
+
+| About to write | Look in |
+|---|---|
+| a rule, limit, check, parser or value type | `domain` |
+| a step of a flow (load, check, charge, cache) | the use cases that do a neighbouring job |
+| access to something outside | the ports, then their adapters |
+| request reading, an error answer, a route | the interface layer's handlers and helpers |
+| a setting | the config adapter |
+| a fake or test setup | the tests beside the code |
+
+If it is there, call it. If it is inside another function, extract the shared
+part and have both call it. A copy with small changes is still a copy.
+
 ## Writing code
 
 - **Business rules live in `domain`**, not in handlers, SQL or adapters. If

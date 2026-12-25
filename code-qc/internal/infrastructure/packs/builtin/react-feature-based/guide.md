@@ -14,6 +14,27 @@ Both `shared` and `features` need unit tests for every change, components
 included: a component change needs a render test, and every changed line
 must run in a test.
 
+## Where to look before you write
+
+Most of what a change needs exists already. Before you write each piece,
+search the place where it would live, your own feature first, then shared
+code, then the other features:
+
+| About to write | Look in |
+|---|---|
+| a component | the feature's components, then the shared ones |
+| a hook, or logic for one | the feature's hooks and modules, then shared hooks and utilities |
+| an API call or its error handling | the feature's API layer, then the shared client |
+| a type | the feature's types, then the shared ones |
+| state | the feature's state and query cache, then the shared stores |
+| a route, provider or layout | the app |
+| a fake, fixture or render setup | the tests beside the code, then shared test code |
+
+If it is there, use it. If it is inside another function or component, extract
+the shared part and have both use it. If another feature has it, move it to
+shared code and have both import it from there: never import it from that
+feature or copy it. A copy with small changes is still a copy.
+
 ## Writing code
 
 - **A feature owns its components, hooks, API calls, types and state.**
