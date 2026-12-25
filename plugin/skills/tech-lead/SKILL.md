@@ -20,23 +20,24 @@ The user sees and can overrule every decision. `millennium-code-qc` means
   change in `millennium.proposal.json`, try it with
   `millennium-code-qc gate --base <base> --proposal millennium.proposal.json`
   and take it to the user with the evidence. Only the user applies it.
-  Meanwhile, do what it does not affect.
+  Meanwhile, go on with the packages that gate does not block.
 - **The confirmed spec is the scope.** Anything else, however useful, is a
-  follow-up by default. To propose an addition, show the user the size now,
-  the size added, and "follow-up" as the default.
+  follow-up by default. To propose an addition, show the user the change's
+  size now, the size added, and "follow-up" as the default.
 - **Reports are claims.** Check them against the diff, tests and gates.
 - **Every finding gets a row** in the decision log: fix, defer or reject,
   with a reason.
 - **Reviewers get the spec and the diff only**: never the decisions file, the
-  authors' reasons or your opinion. Never merge or copy from their worktrees.
+  authors' reasons or your opinion. Never merge or copy from a reviewer's
+  branch or worktree.
 - **Use the agent each step names.** Security work goes only to
   `millennium:threat-modeler`, `millennium:security-reviewer` and
   `millennium:security-researcher`. If one is missing, stop and tell the user.
 - **Keep a notes file** outside the repository: step, `<base>`, packages with
   agent id, worktree, branch and `<start>`, open items. Update it after every
   step; reread it before every step and after a compaction.
-- **Keep your context clean.** Send wide searches to a subagent. Look up
-  yourself what one known file or two searches settle.
+- **Keep your context clean.** Send wide searches to a subagent. Do a lookup
+  yourself when you know the file or two searches settle it.
 - **One agent at a time**, reviewers too, when the session's own model takes
   one request at a time.
 
@@ -49,19 +50,21 @@ The user sees and can overrule every decision. `millennium-code-qc` means
    touch it.
 3. Find the default branch's remote:
    `git rev-parse --abbrev-ref <default-branch>@{upstream}` (`origin/main`:
-   `origin`), else one from `git remote`. If its name starts with `-`
-   or has a character outside `[A-Za-z0-9._/-]`, do not use it and tell the
-   user: git can read it as an option that runs a program. Without a usable
-   remote, skip the fetch. Otherwise `git fetch <remote>`; if that fails or
-   the local default branch is behind, ask before branching.
-4. Create a feature branch. Record `<base>` = `git rev-parse HEAD`; on an
-   existing branch, its merge base with the remote's default branch, or with
-   the local one without a usable remote.
+   `origin`). Without an upstream, take one from `git remote`. If the
+   remote's name starts with `-` or has a character outside
+   `[A-Za-z0-9._/-]`, never use that remote, and tell the user: git can read
+   the name as an option that runs a program. Without a usable remote, skip
+   the fetch. Otherwise `git fetch <remote>`; if that fails or the local
+   default branch is behind, ask before branching.
+4. On the default branch, create a feature branch; `<base>` is
+   `git rev-parse HEAD`. On an existing feature branch, `<base>` is its merge
+   base with the remote's default branch, or with the local one without a
+   usable remote. Record `<base>`.
 5. `git check-ignore -q .claude/worktrees/` and
    `git check-ignore -q .pi/worktrees/` each succeed. Under Claude Code
-   only, its settings have `worktree.baseRef: "head"`. If not, write
-   `millennium-code-qc config export` to `millennium.proposal.json` and wait
-   for the user to apply it.
+   only, its settings have `worktree.baseRef: "head"`. If any of these fails,
+   write `millennium-code-qc config export` to `millennium.proposal.json` and
+   wait for the user to apply it.
 
 Commit what any apply wrote: `git add <paths>` as its own command, then
 `git commit` with a message that names neither `.millennium` nor the apply
@@ -72,7 +75,8 @@ command.
 Follow the `solution-design` skill, scaled to the problem. Ask the questions
 that change the direction, present options with a recommendation, and wait:
 the user chooses before you write the spec. Independent questions can go to
-`millennium:software-engineer` agents as research briefs; check their sources.
+`millennium:software-engineer` agents as research briefs; check the sources
+they cite.
 
 ## 3. Spec
 
@@ -104,10 +108,10 @@ U-n, evidence E-n, rejected options, the decision log). Commit both.
 - A criterion that rests on a measurement quotes it word for word and links
   its evidence: `[E-3](<slug>.decisions.md)`.
 - When Risk names a trust boundary, run `millennium:threat-modeler` with the
-  spec path before any code, and again for any new guard, validator or
-  permission check it did not cover. Add its SR-n and runtime additions to
-  the spec; the user confirms them. Its threat table goes in the decisions
-  file.
+  spec path before any code. Run it again before you dispatch a package or fix
+  with a new guard, validator or permission check it did not cover. Add its
+  SR-n and runtime additions to the spec; the user confirms them. Its threat
+  table goes in the decisions file.
 
 ## 4. Packages
 
@@ -143,59 +147,70 @@ Show the user the plan.
 1. Commit the spec and contracts. Record `<start>` = `git rev-parse HEAD`
    and dispatch before any other commit. Every new worktree, a later fix's
    too, gets its own `<start>`.
-2. Only a package that adds a security mechanism (guard, validator) or a new
-   component starts with a note: send its block with a request to write a
-   short note (the approach, what it allows and refuses, how it is tested)
-   and stop. Answer it; only then does that engineer code.
-3. In one message, in the background, each with the spec path: one
-   `millennium:software-engineer` per independent package, with its whole
-   block and any note request, and one `millennium:qa-tester` in acceptance
-   mode.
+2. Start all engineers and the qa-tester in one message, in the background,
+   each with the spec path:
+   - one `millennium:software-engineer` per independent package, with its whole
+     block. Only when the package adds a security mechanism (guard, validator)
+     or a new component, also ask its engineer to first send a short note (the
+     approach, what it allows and refuses, how it is tested) and stop;
+   - one `millennium:qa-tester` in acceptance mode.
+3. When an engineer sends its note, answer it by resuming that same
+   engineer (SendMessage to its id). The engineer codes only after your answer.
 4. Note each agent's id, worktree and branch, reviewers' too.
 5. A new dependency pauses its package: `vet-dependency`, then the user.
-6. Resume an agent that stopped early by its id, never replace it. If that
-   fails, tell the user.
+6. When an agent stops before its report (a usage limit, an error), resume it
+   by its id, never replace it. If resuming fails, tell the user.
 
 ## 6. Integrate each package
 
-In its worktree, in this order, from `<start>`: `<base>` would count other
-packages' changes.
+Check each finished package in its worktree, in this order, from its
+`<start>`, not from `<base>`, which would count other packages' changes.
 
 1. `git -C <worktree> merge-base --is-ancestor <start> HEAD`; if it fails,
    stop and tell the user.
-2. `millennium-code-qc scope --base <start> --allow <pattern> ...`
-3. `millennium-code-qc gate --base <start> --tier full`, and its re-checks.
-4. Read the diff from `<start>` and every untracked file. It does what the
-   package asks, and only that.
+2. `millennium-code-qc scope --base <start> --allow <pattern> ...`, with the
+   paths the package may change.
+3. `millennium-code-qc gate --base <start> --tier full`, then the package's
+   re-checks. One this session cannot run goes on step 9's checklist.
+4. Read `git -C <worktree> diff <start>` and every untracked file that
+   `git -C <worktree> status --porcelain --untracked-files=all` lists. The
+   change does what the package asks, and only that.
 5. Every AC and SR in the report names a test that exists and asserts it,
    its expected values not taken from the code under test. Measurements
    meet the Constraints.
 
-Then one of these:
+Then do exactly one of these:
 
 - **Something failed: send it back.** Message the same engineer (SendMessage
   to its id) with each finding and file. Give no commit, merge or removal
   command; nothing is committed until every check above passes.
-- **All passed: take it.** In the worktree, stage by explicit path, never
-  `git add -A`, every change not yet staged: changed and new files, deletions,
-  and both halves of renames. Skip only character devices and untracked
-  entries whose path does not exist. Commit, `git merge --no-ff <branch>`,
-  then remove the worktree and branch; a failed removal goes on the removal
-  list. Docs it could not update go to their owner or a follow-up. After each
-  merge, compare `git diff --shortstat <base>` with the spec's Size and note
-  it.
+- **All passed: take it.** In this order:
+  1. In the package's worktree, stage every change not yet staged: changed
+     and new files, deletions, and both halves of renames. Stage by explicit
+     path, never with `git add -A`. Skip only character devices and untracked
+     entries whose path does not exist.
+  2. In the package's worktree, commit.
+  3. In your own checkout, on the feature branch, run
+     `git merge --no-ff <branch>` with the package's branch.
+  4. Remove the package's worktree, then its branch. A failed removal goes on
+     the removal list.
+  5. In your own checkout, compare `git diff --shortstat <base>` with the
+     spec's Size and note it.
+  6. Give docs the package could not update to their owner or a follow-up.
 
 After the last merge, qa-tester's included, run
 `millennium-code-qc gate --base <base> --tier full` and the smoke check:
-the acceptance tests, and the running software's main path once, started and
-stopped in one command (see `tests/acceptance/README.md`). A failure goes to a
-new agent for the package that owns the code, and counts as a fix round. No
-review until they pass.
+the acceptance tests, and the main path of each changed feature once in the
+running software, started and stopped in one command (see
+`tests/acceptance/README.md`). A failure goes to a new agent for the package
+that owns the code, or to a new `millennium:qa-tester` when the acceptance test
+is wrong, and counts as a fix round. No review until both pass.
 
 ## 7. Review
 
-Record `<head>` and `git status --porcelain`. Start in one message, each with
-the spec path, `<base>` and `<head>` only:
+Record `<head>` = `git rev-parse HEAD` and the output of
+`git status --porcelain`. Start the reviewers in one message, each with the
+spec path, `<base>` and `<head>` only:
 
 - always: `millennium:correctness-reviewer`,
   `millennium:maintainability-reviewer`, `millennium:qa-tester` (acceptance;
@@ -205,7 +220,9 @@ the spec path, `<base>` and `<head>` only:
 - a performance budget or named hot path, data access, a loop over outside
   data, or concurrency: `millennium:performance-reviewer`.
 
-If either changed afterwards, stop and tell the user.
+When all reviewers have reported, compare `git rev-parse HEAD` with `<head>`
+and `git status --porcelain` with the recorded output. If either differs,
+stop: find what changed and tell the user before any triage.
 
 ## 8. Triage
 
@@ -234,11 +251,12 @@ its Size.
    `millennium:feedback` once and commit its file.
 2. `millennium-code-qc gate --base <base> --tier full --require-config` and
    the acceptance tests pass. Otherwise the work is not done.
-3. Remove the reviewers' worktrees and branches.
+3. Remove the reviewers' worktrees (with `--force`) and branches (with `-D`). A
+   failed removal goes on the removal list.
 4. Tell the user: what changed; each AC and SR with its test; the decision
-   log; anything waived; proposals waiting, with the exact apply command;
-   residual risks and follow-ups; a checklist of what could not be run, with
-   the command, what it needs and what depends on it.
+   log; anything disabled, waived or suppressed; proposals waiting, with the
+   exact apply command; residual risks and follow-ups; a checklist of what
+   could not be run, with the command, what it needs and what depends on it.
 5. For each entry on the removal list whose names have only characters in
    `[A-Za-z0-9._/-]` and do not start with `-`: `git worktree remove '<path>'`
    and `git branch -d '<branch>'` (`--force` and `-D` for a reviewer's). For
