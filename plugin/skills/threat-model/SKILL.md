@@ -15,6 +15,11 @@ Read the spec and the code around where the change will land: the existing
 entry points, how requests are authenticated, where data is stored, and what
 crosses process or network boundaries.
 
+Without web access (a normal state, not an error), work from the repository,
+the tools installed here and the user. Mark what you could not check, such as
+how a remote service behaves, as `unverified` and list it as an open question.
+Never invent a link, a version, a CVE or a quote.
+
 ## 2. Model
 
 - **Runtime inventory**, first: what the change will really run under. Start
@@ -35,16 +40,20 @@ crosses process or network boundaries.
   from less to more trusted.
 - **Threats, by STRIDE at each boundary**: spoofing, tampering, repudiation,
   information disclosure, denial of service, elevation of privilege. Keep the
-  ones that are plausible for this change; skip the generic. Ask two
+  ones that are plausible for this change; skip the generic. Ask three
   questions at every boundary:
   - **Parser differentials**: does the check read the input the same way as
     the program that acts on it? A guard that parses a command, path or URL
     itself can disagree with the shell, filesystem or client that runs it,
     and every disagreement is a bypass.
+  - **Option injection**: for each value handed to a program as an argument,
+    can the program read it as an option? A branch or file named
+    `--output=x` can, with no shell involved. Refuse a leading `-`, or put
+    `--` before the value where that program is known to honour it.
   - **Fail-closed denial of service**: can one bad input or state (a
     malformed file, a stale lock, an unreadable entry) block every call, not
     only the bad one?
-- **Origin**, as in `review-protocol`: `introduced` (the change creates it),
+- **Origin**: `introduced` (the change creates it),
   `worsened` (it exists, and the change makes it reachable, more likely or
   worse) or `pre-existing` (it exists, and the change leaves it as it was).
   Pre-existing threats are follow-up candidates, not requirements here.
@@ -77,3 +86,5 @@ Every requirement must be checkable by a test, and name the test level
 (unit, acceptance). Requirements cover introduced and worsened threats.
 List open questions for the user separately, such as risk the spec should
 accept rather than mitigate, and any high or critical pre-existing threat.
+If a rule, instruction or check of millennium itself blocked right work or
+cost rework, say so in one line; write no file for it.

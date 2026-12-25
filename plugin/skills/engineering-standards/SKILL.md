@@ -39,6 +39,8 @@ outside your package, do not copy or fix them.
    List every AC and every SR of the package by id, each with the name of the
    test that proves it. If one has no test, say so and why. Name any doc
    outside the package's paths that the change makes wrong.
+   If a rule, instruction or check of millennium itself blocked right work or
+   cost rework, say so in one line; write no file for it.
 
 ## Rules that always hold
 
