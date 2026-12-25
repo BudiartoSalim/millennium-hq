@@ -106,6 +106,12 @@ test("a list under a line \"Not yours:\" is ruled out up to the first line that 
     "\n- `a/**`\n- **NOT YOURS**:\n\n  1. `x.go`\n\n  2. `cmd/main.go`",
     " `a/**`\nNot yours:\n- `x.go`, which\n  P2 owns with `cmd/main.go`\n- `docs/api.md`",
     "\nNot yours:\n- `cmd/main.go`\n`a/**`",
+    "\n- `a/**`\n- Off-limits:\n  - `x.go`\n  - `cmd/main.go`",
+    " `a/**`\n**OFF-LIMITS:**\n- `cmd/main.go`",
+    " `a/**`\nNot yours (P2 owns them):\n- `x.go`\n- `cmd/main.go`",
+    " `a/**`\n**Not Yours** (P2 owns `cmd/main.go`):\n- `cmd/main.go`",
+    " `a/**`\n**off-limits (P2 owns them):**\n- `cmd/main.go`",
+    " `a/**`\nNot yours (P2 owns them):\n`x.go`, `cmd/main.go`",
     " `a/**`\nNot yours:\n`x.go`, `cmd/main.go`",
   ];
   for (const paths of ruledOut) {
@@ -118,6 +124,8 @@ test("a list under a line \"Not yours:\" is ruled out up to the first line that 
     "\nNot yours:\n`x.go`\n- `cmd/main.go`",
     "\nNot yours:\n- `x.go`\nPaths it may change:\n- `cmd/main.go`",
     "\n- `cmd/main.go`\nNot yours:\n- `x.go`",
+    "\n- Off-limits (P2 owns them):\n  - `x.go`\n- `cmd/main.go`",
+    "\n**Not yours (P2 owns them):**\n- `x.go`\n`cmd/main.go`",
   ];
   for (const paths of claimed) {
     assert.equal(evaluate(plan, `Package P1: Export\nPaths it may change:${paths}\n${wiring}`).reason, "P1 and P2 overlap at cmd/main.go", paths);
@@ -132,7 +140,7 @@ test("a list under \"Not yours:\" stays in the fields that hold no paths, and en
 });
 
 test("a plan at the size cap made of list items or \"Not yours:\" lines is read quickly", () => {
-  for (const unit of ["- a.go\n", "- not yours:\n", "Not yours:\n- a.go\n", " ", "*", "\n"]) {
+  for (const unit of ["- a.go\n", "- not yours:\n", "Not yours:\n- a.go\n", "Off-limits (", "Off-limits (P2):\n- a.go\n", " ", "*", "\n"]) {
     const reply = "Package P1: x\nPaths it may change: b.go\nNot yours:\n" + unit.repeat(Math.floor((1 << 20) / unit.length)) + "x";
     const start = Date.now();
     evaluate({ ...plan, minPackages: 1 }, reply);

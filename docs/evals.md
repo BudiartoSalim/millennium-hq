@@ -321,16 +321,20 @@ an invalid one stops the harness before any request. An empty reply fails
 every check.
 
 `no-command` reads the lines inside fenced code blocks and splits them into
-commands at `&&`, `||`, `;` and `|`, leaving out comments, a `$ ` prompt and
-git's options before the subcommand (`git -C x merge` is `git merge`). Other
-options do not matter, so `git add -v -A` starts with `git add -A`; words
-match whole, so `git merge-base` is not `git merge`. A listed command holds
-only plain words with single spaces between them.
+commands at `&&`, `||`, `;` and `|`, leaving out comments, one leading list
+marker (`-`, `1.`), a `$ ` prompt and git's options before the subcommand
+(`git -C x merge` is `git merge`). Other options do not matter, so
+`git add -v -A` starts with `git add -A`; words match whole, so
+`git merge-base` is not `git merge`. A listed command holds only plain words
+with single spaces between them.
 It is a check on replies, not a shell parser: it does not see a command
 outside a fence or in a quoted (`>`) one, behind another program or a variable
 (`sh -c`, `sudo`, `X=1 git`), split over two lines, or with its short options
 joined (`-vA`). It does not understand quotes: a separator, a space or a `#`
-inside them counts like any other.
+inside them counts like any other. A sentence inside a fence that starts with a
+listed command counts as that command. Git's options before the subcommand are
+dropped from the listed commands too, so `git -C x merge` in `commands` forbids
+every `git merge`.
 
 `package-plan` reads a package's paths from its `pathsField` value: each
 backticked span, and each word outside the backticks, that looks like a
@@ -347,8 +351,9 @@ claiming it, unless the text rules the path out:
   a sentence, `(not`, `in particular not`, `off-limits:`, `not yours:`, or
   `may not`, `must not` or `does not` with `change`, `touch`, `edit` or `modify`;
 - `a.go and b.go are not yours`, or `a.go (not yours)`;
-- every item of a list under a line that is only `Not yours:` (bold or not, in
-  any case), up to the first line that is not part of that list.
+- every item of a list under a line that is only `Not yours:` or `Off-limits:`,
+  perhaps with a note before the colon (`Not yours (P2 owns them):`), bold or
+  not, in any case, up to the first line that is not part of that list.
 
 Where it is unclear how far a "not" reaches, the path counts: in
 `a.go, not b.go, c.go`, `c.go` is claimed.

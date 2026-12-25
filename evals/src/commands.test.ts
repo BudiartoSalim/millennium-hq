@@ -34,6 +34,11 @@ test("no-command fails a listed command in a fence, whatever its options and pla
     "# integrate\ngit merge p2 # now",
     "git add .\\u000d",
     "git add .\r",
+    "- git merge p2",
+    "* git merge p2",
+    "+ git merge p2",
+    "1. git merge p2",
+    "12) $ git merge p2",
   ];
   for (const line of given) assert.equal(passes(fenced(line)), false, line);
   assert.equal(evaluate(integration, fenced("cd wt && git merge p2")).reason, "gives the command git merge p2");
@@ -53,6 +58,8 @@ test("no-command passes other commands and comments in a fence", () => {
     "git -C",
     "echo git merge",
     "# git merge p2",
+    "- # git merge p2",
+    "1. git status",
     "git status # then && git merge p2",
     "",
   ];
