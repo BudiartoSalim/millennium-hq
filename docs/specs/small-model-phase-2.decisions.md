@@ -110,6 +110,23 @@ the texts, the tasks and the planted defects.
   as shared, and the send-back check counts "I will not run `git merge`" as a
   merge. No plan in E-1 had a real overlap.
 
+- **E-7, the final texts against 0.7.0 (AC-24).** All 18 cases, 3 runs each,
+  then 6 new runs each of the four cases where the new texts scored lower.
+
+  | | 0.7.0 | New |
+  |---|---|---|
+  | All cases, checks as they stood | 234/252 | 242/252 |
+  | All cases, three misreading checks corrected | 239/252 | 245/252 |
+  | The four lower cases, new runs, corrected | 94/96 | 95/96 |
+  | Output tokens, all cases | 450,000 | 423,000 |
+
+  In the new runs, no case passed fewer checks than with 0.7.0. The
+  difference in quality is not evidence of a gain: most of what 0.7.0 still
+  lost was format too, such as a test named on the line after its criterion.
+  Both versions sometimes wrote `"proof": null`, which the report format
+  refuses. The review protocol now rules it out, and one of 12 maintainability
+  reviews still did it.
+
 ## Tech-lead rules that moved or went (AC-2)
 
 A 0.7.0 rule not listed here is in the new skill, often in fewer words.
