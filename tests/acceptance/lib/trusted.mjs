@@ -281,3 +281,10 @@ export function blocked(r) {
 export function findings(report) {
   return report.split('\n').filter((l) => /^\s*\[[a-z-]+\/[a-z-]+\]/.test(l));
 }
+
+// The changelog's section on 0.7.0, the release of the trusted tests' spec.
+export function releaseNotes() {
+  const section = (c.headFile('CHANGELOG.md') ?? '').split(/^## /m).find((s) => s.startsWith('0.7.0\n'));
+  if (!section) throw new Error('CHANGELOG.md has no section 0.7.0');
+  return section;
+}
