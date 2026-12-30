@@ -12,6 +12,7 @@ Reviewers do not read this file.
 | U-3 | The untracked `.claude/` residue (settings.json, `.cc-writes`, ~47 registered agent worktrees) is left as-is for this change; worktree pruning happens after the change is done. | 2026-12-30 |
 | U-4 | Risk tier `standard`, because the change relaxes a resource bound on untrusted child-process output. Confirmed with the dispatch approval. | 2026-12-30 |
 | U-5 | Threat model (E-3) answers: T3 accepted — with the stdout cap gone a flooding streaming child is bounded only by the agent timeout; the parent's memory stays bounded, and a rate bound is scope creep. SR-4 adopted — a single stdout line longer than `maxOutput` fails the streaming run closed, the failure carrying none of the line's content; the per-line cap reuses `maxOutput` so the worst case is no worse than today; AC-1 amended with the one exception. T6 accepted — the session file path enters the model's transcript on every agent failure; it is parent-built and low-sensitivity, and naming it is what the feedback asked for. | 2026-12-30 |
+| U-6 | The qa-tester's acceptance package cannot pass `scope`: `scope/acceptance-test-changed` fires unconditionally on any branch touching `tests/acceptance`, before the allowlist, with no identity mechanism (E-4), so no qa package can ever be scope-checked although the skill requires it. Chosen option A: document scope as applying to engineer packages; the qa package is verified by ancestry, the full gate, a diff read and the acceptance run, then merged. Making scope qa-aware goes to the backlog as a feedback entry — the user: "the scope seems like it will expand a lot". | 2026-12-30 |
 
 ## Evidence
 
@@ -20,6 +21,7 @@ Reviewers do not read this file.
 | E-1 | Code reading at `da6a5ef`: `pi/src/process.ts` — `Collector` accumulates all stdout up to `maxOutput` (8 MiB) and the run fails ("too much output") past it, even when `onLine` receives every line; `pi/src/agent-tool.ts` is the only caller that passes `onLine`, consumes the lines as they arrive, and its FAILED message (line ~138) uses only the last answer and a 1500-byte stderr tail, not the accumulated stdout, and does not name `run.sessionFile`. `engine.ts` and `worktree.ts` call `runProcess` without `onLine`. |
 | E-2 | `docs/millennium-feedback.md`, first entry (measured 2026-12-30): the JSONL event stream repeats file content ~5x plus per-event overhead (~10x amplification); the 8 MiB cap leaves a run roughly 800 KB of file reads; twelve child runs killed mid-run in one session; one killed engineer wrote into the main checkout. |
 | E-3 | Threat model by `millennium:threat-modeler` (id `threat-modeler-93a1eecf`, 2026-12-30), read against the code at `928e942`. Found the real gap T2: `Collector.pending` (the in-progress line buffer) is bounded today only by the accumulate-and-fail path, so removing that path in streaming mode leaves one newline-free giant line unbounded (OOM of the parent, killing all concurrent runs). Table below. |
+| E-4 | The scope rule at `77da57e`: `scopeFinding` in `code-qc/internal/application/usecase/scope.go` returns `acceptance-test-changed` for any path inside `paths.acceptanceTests` before the `--allow` patterns are consulted; the command has no identity flag; the rule text predates every prior qa merge (`5c77898`, `c8071af`, `987aed3`). The guard (`domain/guard.go`) enforces the same intent with identity at write time: the software-engineer agent is denied acceptance-test paths. |
 
 ## Threat table (E-3)
 
@@ -48,4 +50,4 @@ of the tail.
 
 | id | from | severity | finding | disposition | reason | test |
 |---|---|---|---|---|---|---|
-| (filled during review triage) | | | | | | |
+| SCOPE-1 | tech lead, step-6 integration of the qa package | process | `scope/acceptance-test-changed` blocks every qa-tester package unconditionally, although the tech-lead skill requires scope on every package | defer (backlog) | U-6, E-4: the user wants scope-qa-awareness in the backlog ("the scope seems like it will expand a lot"); write-time identity is enforced by the guard, and this package passed ancestry, the full gate, a diff read and the acceptance run | n/a (process; feedback entry records it) |
