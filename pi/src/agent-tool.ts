@@ -135,7 +135,7 @@ export class AgentTool {
     const head = `agent ${run.agent}, id ${run.id}, ${where}`;
     if (result.code !== 0) {
       const why = result.failure ?? `exited with status ${String(result.code)}`;
-      return `${head}\nFAILED: the agent ${why}. ${tail(result.stderr, 1500)}\nLast answer:\n${answer || "(none)"}`;
+      return `${head}\nFAILED: the agent ${why}. ${tail(result.stderr, 1500)}\nTranscript: ${run.sessionFile}\nLast answer:\n${answer || "(none)"}`;
     }
     return `${head}\n\n${answer || "(the agent gave no answer)"}`;
   }
