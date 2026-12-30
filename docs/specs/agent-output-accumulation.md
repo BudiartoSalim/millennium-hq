@@ -4,7 +4,8 @@
 
 Child agents started through the `millennium_agent` tool are killed mid-run by
 the pi extension's "too much output" cap: the process runner keeps a full copy
-of the child's stdout in memory (up to `maxOutput`, 8 MiB) even when the caller
+of the child's stdout in memory (up to `maxOutput`, 8 MiB — counted in UTF-16
+code units, as the pre-existing cap does) even when the caller
 consumes every line through `onLine`, and SIGKILLs the child past the cap. The
 child's JSONL event stream repeats file content many times over, so a run
 reads only a few hundred kilobytes of files before it dies
