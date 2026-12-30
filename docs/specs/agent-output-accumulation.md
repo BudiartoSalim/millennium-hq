@@ -98,11 +98,11 @@ its scope.
 
 ## Security requirements
 
-- SR-1: Memory retained for a streaming run's stdout is bounded by `tailKeep`
-  for every field of the streaming Collector, including the in-progress line
-  buffer; no Collector state grows without bound regardless of stream length,
-  and the process is never killed for accumulated stdout size in streaming
-  mode.
+- SR-1: Memory retained for a streaming run's stdout is bounded per field:
+  the retained text by `tailKeep`, the in-progress line buffer by `maxOutput`
+  (a line longer than that fails the run closed, SR-4); no Collector state
+  grows without bound regardless of stream length, and the process is never
+  killed for accumulated stdout size in streaming mode.
 - SR-2: The stderr cap, the timeout and cancellation fail closed exactly as
   today, in both modes; no trim or tail code path skips setting `failure`.
 - SR-3: A failure message carries only bounded data (the bounded stderr tail,
