@@ -2,8 +2,11 @@
 // a timeout and cancellation: the one place the extension starts processes.
 import { spawn } from "node:child_process";
 
-/** Output past this is dropped and the run fails: hooks and agents answer in far less. */
+/** The output an accumulating run keeps, and one line of a streaming run: past it the run fails. */
 export const maxOutput = 8 << 20;
+
+/** A streaming run keeps the end of its stdout, at most this much, for failure diagnostics. */
+export const tailKeep = 64 << 10;
 
 export interface RunOptions {
   cwd: string;
@@ -21,7 +24,7 @@ export interface ProcessResult {
   code: number | null;
   stdout: string;
   stderr: string;
-  /** Why the run failed before an exit status: start failure, timeout, cancel, too much output. */
+  /** Why the run failed before an exit status: start failure, timeout, cancel, too much output, a line too long. */
   failure?: string;
 }
 
@@ -42,7 +45,9 @@ export const runProcess: RunProcess = (command, args, options) =>
     const onAbort = () => stop("cancelled");
     options.signal?.addEventListener("abort", onAbort, { once: true });
     if (options.signal?.aborted) onAbort();
-    child.stdout?.on("data", (chunk) => out.add(chunk) || stop("too much output"));
+    child.stdout?.on("data", (chunk) => {
+      if (!out.add(chunk)) stop(out.overflow ?? "too much output");
+    });
     child.stderr?.on("data", (chunk) => err.add(chunk) || stop("too much output"));
     child.stdin?.on("error", () => undefined); // a program that exits without reading its input
     child.stdin?.end(options.input ?? "");
@@ -53,15 +58,25 @@ export const runProcess: RunProcess = (command, args, options) =>
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", onAbort);
       out.flush();
+      failure ??= out.overflow; // a line completed by flush's leftover bytes fails the run only here
       const result: ProcessResult = { code: failure === undefined ? code : null, stdout: out.text, stderr: err.text };
       if (failure !== undefined) result.failure = failure;
       resolve(result);
     });
   });
 
-/** Collector keeps a stream's text up to maxOutput and splits out lines. */
+/** Why a streaming line past the cap fails the run: static, so it carries none of the line's content. */
+const lineTooLong = `a single stdout line longer than ${String(maxOutput)} characters`;
+
+/** Collector keeps a stream's text and splits out lines. Without onLine it accumulates
+ * everything up to maxOutput, past which add reports the output as too large; with onLine
+ * it delivers each complete line and keeps only the last tailKeep of the text, so a
+ * streaming run holds no more than the tail however long the stream. One line longer than
+ * maxOutput fails the run closed instead of growing the line buffer without bound. */
 class Collector {
   text = "";
+  /** Why a streaming run failed on a line too long; set once, and never carries the line. */
+  overflow: string | undefined;
   private pending = "";
   private readonly decoder = new TextDecoder();
   private readonly onLine: ((line: string) => void) | undefined;
@@ -70,25 +85,44 @@ class Collector {
     this.onLine = onLine;
   }
 
-  /** add returns false once the output is too large. */
+  /** add returns false once the output is too large or a streaming line is too long. */
   add(chunk: Uint8Array): boolean {
+    if (this.overflow !== undefined) return false;
     const text = this.decoder.decode(chunk, { stream: true });
-    if (this.text.length + text.length > maxOutput) return false;
-    this.text += text;
-    if (this.onLine) this.split(text);
-    return true;
+    if (this.onLine === undefined) return this.accumulate(text);
+    this.split(text);
+    this.text = (this.text + text).slice(-tailKeep);
+    return this.overflow === undefined;
   }
 
   flush(): void {
+    if (this.overflow !== undefined) return;
     const rest = this.decoder.decode();
-    this.text += rest;
-    if (this.onLine) this.split(rest + "\n");
+    if (this.onLine === undefined) {
+      this.text += rest;
+      return;
+    }
+    this.split(rest + "\n");
+    this.text = (this.text + rest).slice(-tailKeep);
+  }
+
+  private accumulate(text: string): boolean {
+    if (this.text.length + text.length > maxOutput) return false;
+    this.text += text;
+    return true;
   }
 
   private split(text: string): void {
     const lines = (this.pending + text).split("\n");
     this.pending = lines.pop() ?? "";
-    for (const line of lines) if (line.trim() !== "") this.onLine?.(line);
+    for (const line of lines) {
+      if (line.length > maxOutput) {
+        this.overflow = lineTooLong;
+        return; // stop delivering: the run fails closed on this line
+      }
+      if (line.trim() !== "") this.onLine?.(line);
+    }
+    if (this.pending.length > maxOutput) this.overflow = lineTooLong;
   }
 }
 

@@ -87,7 +87,7 @@ test("tasks run in parallel and fail one by one", async () => {
   );
   const text = result.content[0]?.text ?? "";
   assert.match(text, /## Task 1\nagent performance-reviewer, id performance-reviewer-\w+, in worktree \/repo\/\.pi\/worktrees\/performance-reviewer-\w+ \(branch millennium\/performance-reviewer-\w+\)\n\nok/);
-  assert.match(text, /## Task 2\nagent qa-tester, id qa-tester-\w+, in worktree .*\nFAILED: the agent exited with status 1\. model error\nLast answer:\n\(none\)/);
+  assert.match(text, /## Task 2\nagent qa-tester, id qa-tester-\w+, in worktree .*\nFAILED: the agent exited with status 1\. model error\nTranscript: .*\nLast answer:\n\(none\)/);
   assert.match(text, /## Task 3\nfailed: unknown agent "tech-lead"/);
   assert.match(text, /## Task 4\nfailed: no agent with id "nobody" was started in this session/);
   assert.match(text, /## Task 5\nfailed: no agent with id "nobody"/);
@@ -146,6 +146,19 @@ test("a hung or silent agent is reported as such", async () => {
   const silent = agentTool(() => exited(""));
   const quiet = await silent.tool.execute({ tasks: [{ agent: "performance-reviewer", task: "a" }] }, undefined, fakeContext());
   assert.match(quiet.content[0]?.text ?? "", /\(the agent gave no answer\)$/);
+});
+
+test("a failed run names its session file and keeps unbounded output out of the message", async () => {
+  const { tool, calls } = agentTool(() => ({ code: null, stdout: "STDOUT-MARKER".repeat(100), stderr: "E".repeat(3000) + "ERR-TAIL", failure: "cancelled" }));
+  const result = await tool.execute({ tasks: [{ agent: "qa-tester", task: "t" }] }, undefined, fakeContext());
+  const text = result.content[0]?.text ?? "";
+  const session = calls.find((c) => c.command === "/usr/bin/node")?.args[5];
+  assert.ok(session !== undefined);
+  assert.match(text, /FAILED: the agent cancelled\./);
+  assert.ok(text.includes(`Transcript: ${session}`));
+  assert.ok(!text.includes("STDOUT-MARKER"));
+  assert.ok(text.includes("ERR-TAIL"));
+  assert.ok(!text.includes("E".repeat(2000)));
 });
 
 test("a worktree that cannot be made fails the task", async () => {
