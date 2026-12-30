@@ -281,7 +281,7 @@ and controls what a child writes and how it exits.
 
 | File | Criteria |
 |---|---|
-| `output-accumulation.test.mjs` | AC-1, AC-3, AC-4 (the stderr cap), SR-1 (the observable half), SR-2 (the stderr half), SR-3, SR-4 |
+| `output-accumulation.test.mjs` | AC-1, AC-3, AC-4 (the stderr cap), SR-1 (the observable half), SR-2 (the stderr half), SR-3, SR-4 (both boundaries: a line of exactly maxOutput passes, one byte over fails with the over-long-line reason; over-long lines unterminated and terminated by a later line) |
 
 Not covered from outside, and why:
 
