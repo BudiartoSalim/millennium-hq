@@ -98,3 +98,33 @@ test('output SR-4: a single stdout line longer than maxOutput fails the run clos
   assert.match(text, /FAILED/, `the over-long line did not fail the run closed:\n${text.slice(0, 400)}`);
   assert.doesNotMatch(text, /x{1024,}/, "the message carries the line's content");
 });
+
+test('output SR-4: a single unterminated line of exactly maxOutput bytes does not fail the run', () => {
+  // SR-4 fails a line "longer than" maxOutput, so exactly maxOutput is
+  // within the bound: the run completes. A >= regression at the boundary
+  // fails here and nowhere else in this suite.
+  const { text, wrote } = agentRun({ singleLineBytes: MAX_OUTPUT });
+  assert.doesNotMatch(text, /too much output/i, `the exactly-maxOutput line failed the run:\n${text.slice(0, 400)}`);
+  assert.doesNotMatch(text, /FAILED/, `the run did not complete when the child exited:\n${text.slice(0, 400)}`);
+  assert.equal(wrote, String(MAX_OUTPUT), `the child did not finish its stream: wrote=${wrote}`);
+});
+
+test('output SR-4: a single unterminated line one byte over maxOutput fails closed with the over-long-line reason', () => {
+  // The boundary one byte up: maxOutput+1 bytes, no newline. The run fails
+  // closed with the over-long-line reason (asserted loosely: the message's
+  // unit wording changes in a parallel round) and carries none of the line.
+  const { text } = agentRun({ singleLineBytes: MAX_OUTPUT + 1 });
+  assert.match(text, /FAILED/, `the one-byte-over line did not fail the run closed:\n${text.slice(0, 400)}`);
+  assert.match(text, /single stdout line longer than/, `the failure does not name the over-long line:\n${text.slice(0, 400)}`);
+  assert.doesNotMatch(text, /x{1024,}/, "the message carries the line's content");
+});
+
+test('output SR-4: an over-long unterminated prefix followed by a terminated line fails the run closed', () => {
+  // SEC-1: the child writes maxOutput bytes with no newline, then a short
+  // newline-terminated line. The completed line is longer than maxOutput,
+  // so the run must fail closed; a collector that only inspects what is
+  // still in the buffer when the child exits misses this case.
+  const { text } = agentRun({ singleLineBytes: MAX_OUTPUT, lineLen: 3, stdoutBytes: MAX_OUTPUT + 4 });
+  assert.match(text, /FAILED/, `the terminated over-long line did not fail the run closed:\n${text.slice(0, 400)}`);
+  assert.doesNotMatch(text, /x{1024,}/, "the message carries the line's content");
+});
