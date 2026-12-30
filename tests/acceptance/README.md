@@ -1,6 +1,6 @@
 # Acceptance tests
 
-Black-box tests of three specs, written from them and the user documentation
+Black-box tests of four specs, written from them and the user documentation
 (`docs/cli.md`, `docs/hooks.md`, `docs/checks.md`, `docs/configuration.md`,
 `docs/evals.md`, `docs/pi.md`, `docs/releasing.md`) without reading the
 implementation:
@@ -10,10 +10,11 @@ implementation:
 | `docs/specs/eval-scoring-and-hardening.md` | `acNN-*.test.mjs`, `docs-statements.test.mjs` | start with `AC-n` |
 | `docs/specs/hook-runs-only-trusted-code.md` | `trusted-*.test.mjs` | start with `trusted AC-n` or `trusted SR-n` |
 | `docs/specs/small-model-phase-2.md` | `lean-*.test.mjs` | start with `lean AC-n` |
+| `docs/specs/agent-output-accumulation.md` | `output-*.test.mjs` | start with `output AC-n` or `output SR-n` |
 
 Each spec numbers its criteria from AC-1, so always say which one you mean:
 `AC-12` is the GOFLAGS allowlist, `trusted AC-12` the GOENV file, `lean AC-12`
-a reviewer's time limit.
+a reviewer's time limit, `output AC-1` the streaming run past the output cap.
 
 The tests drive the software only through its public interfaces: the engine's
 command line and hook protocol, the launcher, the eval harness's command
@@ -36,6 +37,7 @@ bash tests/acceptance/run.sh tests/acceptance/ac09-git-config-writes.test.mjs
 bash tests/acceptance/run.sh tests/acceptance/trusted-*.test.mjs
 bash tests/acceptance/run.sh --test-name-pattern '^AC-12'
 bash tests/acceptance/run.sh --test-name-pattern '^trusted AC-12'
+bash tests/acceptance/run.sh --test-name-pattern '^output AC-1'     # agent-output-accumulation.md
 ```
 
 `run.sh` builds `millennium-code-qc` from this checkout's `code-qc/` into a
@@ -136,6 +138,10 @@ With the engine built (`cd code-qc && go build -o "$TMPDIR/mcq" .`):
 - The root check: in a throwaway opted-in repository under `$TMPDIR`,
   `git config core.worktree "$TMPDIR/some-copy"`, then
   `"$TMPDIR/mcq" gate --tier full` exits 2 naming `core.worktree`.
+- Streaming agent output: `bash tests/acceptance/run.sh tests/acceptance/output-accumulation.test.mjs`
+  starts an agent whose child writes 9 MiB to stdout through `millennium_agent`
+  and shows the run completes; against an extension that still kills streamed
+  runs at the 8 MiB cap, the first test fails with "too much output".
 
 ## Files and criteria: eval-scoring-and-hardening
 
@@ -265,6 +271,34 @@ In a throwaway user or container, with pi 1.5.2, only millennium installed
    at the same time, and both are blocked with the engine's reason;
 2. start a software-engineer told to leave a shell script with a syntax error
    and finish: it is sent back with the finding.
+
+## Files and criteria: agent-output-accumulation
+
+`output-accumulation.test.mjs` drives the pi extension through the events
+`docs/pi.md` lists and the `millennium_agent` tool; `lib/output-host.mjs`
+stands in for pi, as the session and as the agent children the tool starts,
+and controls what a child writes and how it exits.
+
+| File | Criteria |
+|---|---|
+| `output-accumulation.test.mjs` | AC-1, AC-3, AC-4 (the stderr cap), SR-1 (the observable half), SR-2 (the stderr half), SR-3, SR-4 |
+
+Not covered from outside, and why:
+
+- AC-2, and SR-1's memory bound beyond "never killed": the retained stdout
+  tail (`ProcessResult.stdout`) is internal to the extension — the tool's
+  messages never carry it — and the non-streaming accumulation belongs to
+  callers (`engine.ts`, `worktree.ts`) that `millennium_agent` never reaches.
+  Unit tests in the change.
+- AC-4/SR-2's timeout: the agent timeout is 3 h and nothing outside shortens
+  it; waiting it out is not an acceptance test. Unit tests in the change.
+- AC-4/SR-2's cancellation: it needs pi's abort plumbing through a tool call;
+  an aborted signal passed at the call's signal position had no observable
+  effect. Unit tests in the change.
+- AC-1's "in order" delivery to `onLine`: `onLine` is internal. Externally, a
+  child that finishes writing its whole flood through the pipe shows every
+  line was consumed — a consumer that stalled or skipped would block or break
+  the stream — which the tests assert.
 
 ## Helpers
 
