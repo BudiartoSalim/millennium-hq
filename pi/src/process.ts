@@ -58,11 +58,15 @@ export const runProcess: RunProcess = (command, args, options) =>
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", onAbort);
       out.flush();
+      failure ??= out.overflow; // a line completed by flush's leftover bytes fails the run only here
       const result: ProcessResult = { code: failure === undefined ? code : null, stdout: out.text, stderr: err.text };
       if (failure !== undefined) result.failure = failure;
       resolve(result);
     });
   });
+
+/** Why a streaming line past the cap fails the run: static, so it carries none of the line's content. */
+const lineTooLong = `a single stdout line longer than ${String(maxOutput)} characters`;
 
 /** Collector keeps a stream's text and splits out lines. Without onLine it accumulates
  * everything up to maxOutput, past which add reports the output as too large; with onLine
@@ -111,8 +115,14 @@ class Collector {
   private split(text: string): void {
     const lines = (this.pending + text).split("\n");
     this.pending = lines.pop() ?? "";
-    for (const line of lines) if (line.trim() !== "") this.onLine?.(line);
-    if (this.pending.length > maxOutput) this.overflow = `a single stdout line longer than ${String(maxOutput)} bytes`;
+    for (const line of lines) {
+      if (line.length > maxOutput) {
+        this.overflow = lineTooLong;
+        return; // stop delivering: the run fails closed on this line
+      }
+      if (line.trim() !== "") this.onLine?.(line);
+    }
+    if (this.pending.length > maxOutput) this.overflow = lineTooLong;
   }
 }
 
