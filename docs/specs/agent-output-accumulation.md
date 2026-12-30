@@ -23,10 +23,12 @@ plugin's skills are untouched.
 ## Acceptance criteria
 
 - AC-1: A streaming run (one that passes `onLine`) whose child writes more than
-  `maxOutput` bytes to stdout completes when the child exits: the run is not
-  killed for output size, `ProcessResult.failure` does not say "too much
-  output", and `onLine` receives every complete non-empty stdout line, in
-  order.
+  `maxOutput` bytes to stdout, in lines no longer than the per-line cap,
+  completes when the child exits: the run is not killed for output size,
+  `ProcessResult.failure` does not say "too much output", and `onLine`
+  receives every complete non-empty stdout line, in order. A single line
+  longer than the per-line cap is the one exception: the run fails closed
+  (SR-4).
 - AC-2: For a streaming run, `ProcessResult.stdout` holds at most the bounded
   tail (a named constant, 64 KiB) — the end of the stream — and no more. For a
   non-streaming run (no `onLine`), behaviour is exactly as today: full
@@ -58,8 +60,9 @@ plugin's skills are untouched.
 
 ## Runtime
 
-- Node, as the pi extension runs; tests with `node --test` (verify.sh runs the
-  type check and the tests).
+- Node >= 22.19.0, as `pi/package.json` declares, as the pi extension runs;
+  tests with `node --test` (verify.sh runs the type check and the tests).
+  Child processes are spawned without a shell, with explicit arguments.
 
 ## Risk
 
@@ -67,7 +70,11 @@ Tier: standard. The change relaxes a resource bound on untrusted input — the
 child process's stdout, whose content an agent shaped by repository files
 controls. The bounds that protect the parent are kept: the retained stdout is
 bounded by the tail constant, the stderr cap, timeout and cancel are unchanged.
-Applies: input limits. (User confirms the tier.)
+Applies: input limits. The user confirmed the tier with the dispatch
+approval. Two threats are accepted, not mitigated: T3 — with the stdout cap
+gone, a flooding streaming child is bounded only by the agent timeout (the
+parent's memory stays bounded); T6 — the session file path enters the model's
+transcript on every agent failure (parent-built, low-sensitivity).
 
 ## Size
 
@@ -79,8 +86,11 @@ its scope.
 - `pi/src/process.ts`: the stdout `Collector` gains a mode. With `onLine`
   (streaming): lines are split and delivered as today, but the retained text
   is trimmed to the tail constant (a named export, `tailKeep`, 64 KiB) and
-  `add` never reports the output as too large. Without `onLine`
-  (accumulating): exactly today's behaviour. The stderr collector is unchanged.
+  `add` never reports the output as too large — except a single line longer
+  than `maxOutput`, which fails the run closed with a failure carrying none
+  of the line's content (SR-4), bounding the in-progress line buffer. Without
+  `onLine` (accumulating): exactly today's behaviour. The stderr collector is
+  unchanged.
 - `pi/src/agent-tool.ts`: the FAILED message includes `run.sessionFile`.
 - Tests: `pi/src/process.test.ts` covers AC-1, AC-2 and AC-4 (a child that
   writes past the cap in each mode; stderr past its cap; timeout; abort);
@@ -89,12 +99,18 @@ its scope.
 ## Security requirements
 
 - SR-1: Memory retained for a streaming run's stdout is bounded by `tailKeep`
-  regardless of stream length; the process is never killed for stdout size in
-  streaming mode, and never retains more than the tail.
+  for every field of the streaming Collector, including the in-progress line
+  buffer; no Collector state grows without bound regardless of stream length,
+  and the process is never killed for accumulated stdout size in streaming
+  mode.
 - SR-2: The stderr cap, the timeout and cancellation fail closed exactly as
-  today, in both modes.
+  today, in both modes; no trim or tail code path skips setting `failure`.
 - SR-3: A failure message carries only bounded data (the bounded stderr tail,
-  the session path); no unbounded stream content reaches the message.
+  the failure reason, the parent-built session path); no unbounded stream
+  content reaches the message.
+- SR-4: A single stdout line longer than `maxOutput` fails the streaming run
+  with a `failure` (fail closed) instead of growing the line buffer without
+  bound; the failure message contains none of the line's content.
 
 ## Re-checks
 
