@@ -3,7 +3,9 @@
 The Claude Code plugin wires the engine into every session through hooks
 (`plugin/hooks/hooks.json`). They run in every session where the plugin is
 enabled, for the main session and every subagent alike, whether or not the
-tech lead is used, and they do nothing in a repository without a config.
+tech lead is used, and they do nothing in a repository without a config —
+with one exception: `PostToolUse` records tool usage locally wherever the
+plugin runs, since the observe path loads no config (see its row below).
 
 All hooks run `millennium-code-qc hook`, which reads the event Claude Code sends on
 stdin and answers on stdout. Hooks run outside the agents' sandbox, with your
@@ -16,6 +18,7 @@ as untrusted.
 |---|---|
 | `SessionStart`, `SubagentStart` | In an opted-in repository, tells the session, and every subagent as it starts, how its work is checked, so agents do not discover the gates by tripping over them: from the working directory's repository when it is opted in, else from the session's project (see [Which repositories the hooks check](#which-repositories-the-hooks-check)). The briefing includes the guide of each convention the repository uses (see [Convention guides](#convention-guides)). |
 | `PreToolUse` (file edits, reads, searches, shell) | Guards the call (below). A denial reaches the agent with the reason. If the hook itself fails, times out or cannot start, the tool call is blocked (`onFailure: "block"`). |
+| `PostToolUse` (every tool) | Records the completed tool call locally, as one JSON line in the engine's plugin data directory, and exits 0 with no output — whatever the store does (see [Telemetry](design.md#telemetry) and [`stats`](cli.md#millennium-code-qc-stats)). It guards nothing and checks nothing: the tool has already run, and telemetry never blocks. Recording does not depend on the repository's config — the observe path loads none — so a session with the plugin enabled records its tool usage wherever it works. Only successful completions are recorded: Claude Code reports failures as `PostToolUseFailure`, which millennium does not wire. A subagent (`Task`/`Agent`) run is recorded with its duration, tool count and token counts from the event's telemetry. |
 | `Stop`, `SubagentStop` | Runs the **fast tier** of `millennium-code-qc gate` in the session's project and, when that is another repository, in the agent's working directory's repository (an engineer's worktree for a subagent, which is checked as well as the project, never instead of it; see [Which repositories the hooks check](#which-repositories-the-hooks-check)). While anything fails, the agent is sent back with the findings, up to 3 times in a row; after that the turn ends with a warning to you that the work is **not** done. The gates are never passed. A Stop whose repository cannot be opened or checked at all (git fails or hits its deadline, the config cannot be read) is sent back the same way, with the reason. |
 
 A Stop counts as an attempt once it has run 10 seconds, or when it blocks,
@@ -129,6 +132,12 @@ that outlives its 600 s lets the agent stop unchecked.
 | `PreToolUse` | 30 s | 20 s |
 | `Stop`, `SubagentStop` | 600 s | 540 s |
 | `SessionStart`, `SubagentStart` | 120 s | 100 s |
+| `PostToolUse` | 10 s | 6 s |
+
+An observe event (`PostToolUse`) has no decision to protect — it answers 0
+with no output whatever happens — so its margin is smaller than the others':
+its watchdog still answers before the harness gives up, and an answer that
+arrives late costs one measurement, never a block.
 
 Every program a hook runs has until 5 s before the budget, at most; then
 the engine stops it as above, and the hook answers with what it found. A
@@ -147,7 +156,9 @@ it, such as git's timeout naming a named pipe at `.git/HEAD`:
   so, as a block Claude Code holds the agent to;
 - a `SessionStart` or `SubagentStart` fails with the message, as it does
   on any engine failure: the session starts without its briefing, and
-  the message is shown.
+  the message is shown;
+- a `PostToolUse` answers 0 with no output, as one that finished does:
+  telemetry never blocks, and never noises a session.
 
 At the budget itself a watchdog, which does not depend on the engine's
 work, answers if the hook has not, even when the engine is stuck in its

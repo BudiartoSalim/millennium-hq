@@ -3,9 +3,10 @@
 // sandbox) and sandboxed agents cannot write. Its fallback in the shared
 // temporary directory is checked before it is used, and every file is
 // reached through the directory opened, so the folder cannot be swapped
-// between the check and the use. It also decides where the engine's other
-// private files, the test reports, go (PrivateLocations), in the same order
-// of places.
+// between the check and the use; Open does the same for the engine's other
+// private folders, the telemetry store among them. It also decides where
+// the engine's private files, the test reports and the telemetry records
+// (PrivateLocations), go, in the same order of places.
 package statestore
 
 import (
@@ -45,7 +46,7 @@ func New(dir string, place domain.StateFolderPlace) *Store {
 
 // Increment adds one to key's count and returns the new value.
 func (s *Store) Increment(key string) (int, error) {
-	root, err := s.open(createFolder)
+	root, err := s.open(CreateFolder)
 	if err != nil {
 		return 0, err
 	}
@@ -72,7 +73,7 @@ func (s *Store) Increment(key string) (int, error) {
 // and creates no folder: a Stop that passes leaves the disk as it was
 // (SR-22f2, U-12).
 func (s *Store) Reset(key string) error {
-	root, err := s.open(existingFolder)
+	root, err := s.open(ExistingFolder)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -87,29 +88,53 @@ func (s *Store) Reset(key string) error {
 }
 
 // folderUse is whether opening the state folder creates it.
-type folderUse int
+type FolderUse int
 
 const (
-	// createFolder creates a missing folder.
-	createFolder folderUse = iota
-	// existingFolder leaves a missing folder missing: the error wraps
+	// CreateFolder creates a missing folder.
+	CreateFolder FolderUse = iota
+	// ExistingFolder leaves a missing folder missing: the error wraps
 	// fs.ErrNotExist.
-	existingFolder
+	ExistingFolder
 )
 
-// open opens the state folder, creating it first when use says so. A
-// folder chosen by the user or the harness is used as it is; any other
-// place is the shared fallback, and checked.
-func (s *Store) open(use folderUse) (*os.Root, error) {
-	if s.place != domain.StateFolderChosen {
-		return s.openShared(use)
+// checks are how a folder's owner is read: whether the OS reports one the
+// engine can check, and how (see owner_unix.go, owner_other.go).
+type checks struct {
+	ownersChecked bool
+	owner         func(fs.FileInfo) (int, bool)
+	euid          func() int
+}
+
+// Open opens dir as one of the engine's private folders, reaching every
+// file through the directory opened, so the folder cannot be swapped
+// between the check and the use (SR-4). use says whether a missing folder
+// is created. place says where dir is: a folder chosen by the user or the
+// harness is used as it is; the fallback in the shared temporary directory
+// is created owner-only and checked before it is used, and an untrusted
+// folder is an error naming it, why and the fix.
+func Open(dir string, place domain.StateFolderPlace, use FolderUse) (*os.Root, error) {
+	return openPrivate(dir, place, use, checks{ownersChecked, fileOwner, os.Geteuid})
+}
+
+// open opens the state folder, creating it first when use says so.
+func (s *Store) open(use FolderUse) (*os.Root, error) {
+	return openPrivate(s.dir, s.place, use, checks{s.ownersChecked, s.owner, s.euid})
+}
+
+// openPrivate opens dir, creating it first when use says so. A folder
+// chosen by the user or the harness is used as it is; any other place is
+// the shared fallback, and checked.
+func openPrivate(dir string, place domain.StateFolderPlace, use FolderUse, c checks) (*os.Root, error) {
+	if place != domain.StateFolderChosen {
+		return openShared(dir, use, c)
 	}
-	if use == createFolder {
-		if err := os.MkdirAll(s.dir, 0o700); err != nil {
+	if use == CreateFolder {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, fmt.Errorf("create state directory: %w", err)
 		}
 	}
-	root, err := os.OpenRoot(s.dir)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, fmt.Errorf("open state directory: %w", err)
 	}
@@ -120,23 +145,23 @@ func (s *Store) open(use folderUse) (*os.Root, error) {
 // parents unchecked (the temporary directory), opens it, and trusts the
 // opened directory only as the user's own, not a link, writable by no one
 // else.
-func (s *Store) openShared(use folderUse) (*os.Root, error) {
-	if !s.ownersChecked {
-		return nil, s.untrusted(domain.StateFolderFacts{})
+func openShared(dir string, use FolderUse, c checks) (*os.Root, error) {
+	if !c.ownersChecked {
+		return nil, untrusted(dir, domain.StateFolderFacts{})
 	}
-	if use == createFolder {
-		if err := os.Mkdir(s.dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+	if use == CreateFolder {
+		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 			return nil, fmt.Errorf("create state directory: %w", err)
 		}
 	}
-	inspected, err := os.Lstat(s.dir)
+	inspected, err := os.Lstat(dir)
 	if err != nil {
 		return nil, fmt.Errorf("inspect state directory: %w", err)
 	}
 	if !inspected.IsDir() {
-		return nil, s.untrusted(domain.StateFolderFacts{OwnersChecked: true, Link: inspected.Mode()&fs.ModeSymlink != 0})
+		return nil, untrusted(dir, domain.StateFolderFacts{OwnersChecked: true, Link: inspected.Mode()&fs.ModeSymlink != 0})
 	}
-	root, err := os.OpenRoot(s.dir)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, fmt.Errorf("open state directory: %w", err)
 	}
@@ -145,29 +170,29 @@ func (s *Store) openShared(use folderUse) (*os.Root, error) {
 		root.Close()
 		return nil, fmt.Errorf("inspect state directory: %w", err)
 	}
-	facts := s.facts(opened)
+	facts := folderFacts(opened, c)
 	facts.Replaced = !os.SameFile(inspected, opened)
 	if facts.Problem() != "" {
 		root.Close()
-		return nil, s.untrusted(facts)
+		return nil, untrusted(dir, facts)
 	}
 	return root, nil
 }
 
-// facts is what the opened directory says of the fallback folder, whose
-// last component Lstat showed as a directory, not a link.
-func (s *Store) facts(opened fs.FileInfo) domain.StateFolderFacts {
-	owner, known := s.owner(opened)
+// folderFacts is what the opened directory says of the fallback folder,
+// whose last component Lstat showed as a directory, not a link.
+func folderFacts(opened fs.FileInfo, c checks) domain.StateFolderFacts {
+	owner, known := c.owner(opened)
 	return domain.StateFolderFacts{
-		OwnersChecked:  s.ownersChecked && known,
+		OwnersChecked:  c.ownersChecked && known,
 		Directory:      opened.IsDir(),
-		OwnedByUser:    owner == s.euid(),
+		OwnedByUser:    owner == c.euid(),
 		SharedWritable: opened.Mode().Perm()&0o022 != 0,
 	}
 }
 
-func (s *Store) untrusted(facts domain.StateFolderFacts) error {
-	return errors.New(domain.UntrustedStateFolder(s.dir, facts.Problem()))
+func untrusted(dir string, facts domain.StateFolderFacts) error {
+	return errors.New(domain.UntrustedStateFolder(dir, facts.Problem()))
 }
 
 // readCounter reads a counter, bounded, through the strict reader: a
