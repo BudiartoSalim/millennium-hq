@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"millennium-code-qc/internal/application/port"
 	"millennium-code-qc/internal/domain"
@@ -44,8 +45,11 @@ func NewRunGates(config *LoadConfig, repo port.Repository, gates []port.Gate) *R
 }
 
 // Execute runs the gates. An error means the run could not decide and must
-// be treated as a block by the caller.
+// be treated as a block by the caller. The run times itself: the report
+// carries how long the whole run took and how long each gate took, which
+// the telemetry record of the run carries (AC-1).
 func (u *RunGates) Execute(ctx context.Context, in RunGatesInput) (domain.Report, error) {
+	start := time.Now()
 	if in.Proposed != nil && in.Config == ConfigRequired {
 		return domain.Report{}, ErrRequiredWithProposal
 	}
@@ -69,6 +73,7 @@ func (u *RunGates) Execute(ctx context.Context, in RunGatesInput) (domain.Report
 	changes.Files = withoutExcluded(cfg, changes.Files)
 	report, err := runAll(ctx, u.gates, port.GateInput{Config: cfg, Changes: changes, Tier: tierOrFull(in.Tier)})
 	report.Proposed = in.Proposed != nil
+	report.DurationMs = time.Since(start).Milliseconds()
 	return report, err
 }
 
@@ -105,13 +110,16 @@ func withoutExcluded(cfg domain.Config, files []domain.ChangedFile) []domain.Cha
 }
 
 // runGate runs one gate and converts an error or a panic into a blocking
-// finding, so a broken gate blocks instead of passing.
+// finding, so a broken gate blocks instead of passing. It times the gate,
+// whatever it ended as.
 func runGate(ctx context.Context, g port.Gate, in port.GateInput) (result domain.GateResult) {
 	name := g.Name()
+	start := time.Now()
 	defer func() {
 		if r := recover(); r != nil {
 			result = gateFailed(name, fmt.Sprintf("panicked: %v", r))
 		}
+		result.DurationMs = time.Since(start).Milliseconds()
 	}()
 	findings, err := g.Run(ctx, in)
 	if err != nil {

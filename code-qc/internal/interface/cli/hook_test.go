@@ -75,6 +75,32 @@ func (m *memoryAttempts) Reset(key string) error {
 	return m.resetErr
 }
 
+// memoryTelemetry is a telemetry store in memory: it keeps the records it
+// was given and the days it was asked for, and fails or panics as told,
+// for the tests of what telemetry must never change (SR-2).
+type memoryTelemetry struct {
+	records []domain.TelemetryRecord
+	days    int
+	err     error
+	panics  bool
+}
+
+func (m *memoryTelemetry) Append(rec domain.TelemetryRecord) error {
+	if m.panics {
+		panic("the store is broken")
+	}
+	if m.err != nil {
+		return m.err
+	}
+	m.records = append(m.records, rec)
+	return nil
+}
+
+func (m *memoryTelemetry) Records(days int) []domain.TelemetryRecord {
+	m.days = days
+	return m.records
+}
+
 type fakeScope struct {
 	report domain.Report
 	err    error
@@ -241,6 +267,67 @@ func assertStopOutput(t *testing.T, out map[string]any, key, want string) {
 	}
 	if key == "decision" && out["decision"] != "block" {
 		t.Fatalf("decision = %v", out["decision"])
+	}
+}
+
+// AC-1: a Stop records one gate_run per repository it checked: the
+// project, the session, the harness the event names, the fast tier, the
+// outcome and the run's times. The default harness is Claude Code.
+func TestStopHookRecordsGateRuns(t *testing.T) {
+	tests := []struct {
+		name        string
+		event       map[string]any
+		wantHarness string
+	}{
+		{"a Claude Code Stop", map[string]any{"hook_event_name": "Stop", "cwd": "/w", "session_id": "s"}, "claude-code"},
+		{"a pi SubagentStop", map[string]any{"hook_event_name": "SubagentStop", "cwd": "/w", "session_id": "s", "harness": "pi"}, "pi"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report := domain.Report{Enabled: true, DurationMs: 42, Results: []domain.GateResult{{Gate: "hygiene", DurationMs: 42}}}
+			h := &harness{
+				session:   &fakeSession{project: []*sessionRepository{{root: "/repo", stop: &fakeStop{report: report}}}},
+				telemetry: &memoryTelemetry{},
+			}
+			if code, _ := runHook(t, h, tt.event); code != 0 {
+				t.Fatalf("exit %d; stderr %q", code, h.stderr.String())
+			}
+			if len(h.telemetry.records) != 1 {
+				t.Fatalf("records = %+v, want one", h.telemetry.records)
+			}
+			assertGateRunRecord(t, h.telemetry.records[0], tt.wantHarness)
+		})
+	}
+}
+
+// assertGateRunRecord checks the gate_run record of a Stop: the run of the
+// repository it checked, by the session and the harness the event names,
+// of the fast tier, with the run's outcome and times.
+func assertGateRunRecord(t *testing.T, rec domain.TelemetryRecord, wantHarness string) {
+	t.Helper()
+	if rec.Kind != domain.KindGateRun || rec.Project != "/repo" || rec.Session != "s" || rec.Harness != wantHarness {
+		t.Fatalf("record = %+v, want the run of /repo by %s", rec, wantHarness)
+	}
+	if rec.Tier != domain.TierFast || rec.Outcome != domain.OutcomePass || rec.DurationMs != 42 {
+		t.Errorf("record = %+v, want the fast tier, a pass, 42 ms", rec)
+	}
+	if len(rec.Gates) != 1 || rec.Gates[0].Gate != "hygiene" || rec.Gates[0].DurationMs != 42 {
+		t.Errorf("record's gates = %+v, want hygiene at 42 ms", rec.Gates)
+	}
+}
+
+// A Stop of a repository that is not opted in runs no gates and records
+// nothing (SR-2's sibling: telemetry follows the runs, not the events).
+func TestStopHookRecordsNothingWhenNotOptedIn(t *testing.T) {
+	h := &harness{
+		session:   &fakeSession{project: []*sessionRepository{{root: "/repo", stop: &fakeStop{}}}},
+		telemetry: &memoryTelemetry{},
+	}
+	if code, _ := runHook(t, h, map[string]any{"hook_event_name": "Stop", "cwd": "/w", "session_id": "s"}); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if len(h.telemetry.records) != 0 {
+		t.Fatalf("records = %+v, want none", h.telemetry.records)
 	}
 }
 

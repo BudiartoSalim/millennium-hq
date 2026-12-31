@@ -314,6 +314,22 @@ type AttemptStore interface {
 	Reset(key string) error
 }
 
+// TelemetryStore keeps the engine's measurement records: it appends them
+// where agents cannot write, and reads them back for `stats`. Telemetry
+// is advisory: no verdict, report or exit status depends on it.
+type TelemetryStore interface {
+	// Append writes one record. The error names what failed; no caller
+	// prints it or lets it change an answer: telemetry never blocks work
+	// (SR-2).
+	Append(rec domain.TelemetryRecord) error
+	// Records returns the records of the last days days. It cannot fail:
+	// malformed lines and unreadable files are skipped and the reads are
+	// bounded, because a corrupt store must degrade the report, never
+	// crash the command nor grow the engine's memory (SR-3). That
+	// degradation is the designed behaviour, not an error swallowed.
+	Records(days int) []domain.TelemetryRecord
+}
+
 // ToolLocator finds executables. Locate returns an error describing why none
 // of the tool's names can be run. A trusted tool that only a place agents
 // write offers cannot be: the error then says where it is.
