@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -40,6 +41,55 @@ func TestAppendAndRecords(t *testing.T) {
 	got := store.Records(30)
 	if len(got) != 2 || got[0].Tool != "Bash" || got[0].DurationMs != 12 || got[1].Tool != "Edit" || !got[0].Ts.Equal(rec("", 0).Ts) {
 		t.Fatalf("Records = %+v, want the two records in order", got)
+	}
+}
+
+// SMOKE-1: the window is the last N calendar days, today included. Day
+// files for today, 1 day back, N-1 days back and N days back: --days 1
+// sees only today, and --days N sees today through N-1 days back and not
+// N days back. This fails without the midnight cutoff: a cutoff with a
+// time of day drops the newest in-window day, so --days 1 saw nothing and
+// --days N saw N-1 days.
+func TestRecordsWindowIsTheLastDaysCalendarDays(t *testing.T) {
+	const days = 3
+	dir := t.TempDir()
+	store := New(dir, domain.StateFolderChosen)
+	today := time.Now().UTC()
+	for _, offset := range []int{0, -1, -(days - 1), -days} {
+		writeDayFile(t, dir, today.AddDate(0, 0, offset), strconv.Itoa(offset))
+	}
+	tests := []struct {
+		name  string
+		asked int
+		want  []string
+	}{
+		{"one day sees only today", 1, []string{"0"}},
+		{"three days see today through two days back", days, []string{"-2", "-1", "0"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []string
+			for _, record := range store.Records(tt.asked) {
+				got = append(got, record.Tool)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("Records(%d) saw %v, want the days %v", tt.asked, got, tt.want)
+			}
+		})
+	}
+}
+
+// writeDayFile writes one record naming offset into the day file of the
+// day it names.
+func writeDayFile(t *testing.T, dir string, day time.Time, tool string) {
+	t.Helper()
+	line, err := json.Marshal(rec(tool, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := day.Format(dayFormat) + ".jsonl"
+	if err := os.WriteFile(filepath.Join(dir, name), append(line, '\n'), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 

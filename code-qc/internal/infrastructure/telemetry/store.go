@@ -93,19 +93,25 @@ func (s *Store) Append(rec domain.TelemetryRecord) error {
 	return nil
 }
 
-// Records returns the records of the last days days, oldest first. It
-// cannot fail, and returns what it could read: a missing folder holds no
-// records, and a malformed line, a file it cannot read or one past the
-// byte bounds is skipped. That degradation is the designed behaviour for
-// a corrupt store (SR-3), not an error swallowed: a report degrades to
-// the records it could read, and the command never crashes on the store.
+// Records returns the records of the last days calendar days, today
+// included, oldest first. It cannot fail, and returns what it could read:
+// a missing folder holds no records, and a malformed line, a file it
+// cannot read or one past the byte bounds is skipped. That degradation is
+// the designed behaviour for a corrupt store (SR-3), not an error
+// swallowed: a report degrades to the records it could read, and the
+// command never crashes on the store.
 func (s *Store) Records(days int) []domain.TelemetryRecord {
 	root, err := statestore.Open(s.dir, s.place, statestore.ExistingFolder)
 	if err != nil {
 		return nil
 	}
 	defer root.Close()
-	cutoff := time.Now().UTC().AddDate(0, 0, -(days - 1))
+	// Day files are named by their UTC midnight, so the cutoff must be
+	// midnight too: one with a time of day drops the newest in-window day
+	// (SMOKE-1).
+	now := time.Now().UTC()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	cutoff := today.AddDate(0, 0, -(days - 1))
 	var records []domain.TelemetryRecord
 	used := int64(0)
 	for _, name := range dayFiles(root, cutoff) {
