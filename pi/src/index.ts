@@ -3,8 +3,8 @@
 //   tool_call            -> the guard; a call it cannot check is blocked
 //   agent_before_settle  -> the fast gates; failing work goes back to the agent
 //   session_start        -> the engine's briefing, added to every system prompt
-//   tool_execution_end   -> local telemetry: a tool call, a subagent run
-//   message_end          -> local telemetry: an assistant message's token usage
+//   tool_execution_end   -> local telemetry, main session: a tool call, a subagent run
+//   message_end          -> local telemetry, main session: an assistant message's token usage
 // and adds the millennium_agent tool, pi's stand-in for Claude Code subagents.
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
@@ -37,10 +37,14 @@ export function wire(pi: PiAPI, setup: Setup): void {
   pi.on("before_agent_start", briefing.onBeforeAgentStart);
   pi.on("tool_call", guardToolCalls(engine, setup.home, whoIs));
   pi.on("agent_before_settle", checkBeforeSettle(engine, whoIs));
-  pi.on("tool_execution_end", observeToolEnd(engine));
-  pi.on("message_end", observeMessageEnd(engine));
-  // Agents started by the tool get no tool to start agents of their own.
-  if (setup.env["MILLENNIUM_AGENT"] === undefined) pi.registerTool(new AgentTool(setup.spawner).definition());
+  // A process started as an agent (MILLENNIUM_AGENT) sends no observe events
+  // and gets no agent tool: the parent's agent tool summarizes its activity
+  // once, into the agent_run record, and recording both would double-count.
+  if (setup.env["MILLENNIUM_AGENT"] === undefined) {
+    pi.on("tool_execution_end", observeToolEnd(engine));
+    pi.on("message_end", observeMessageEnd(engine));
+    pi.registerTool(new AgentTool(setup.spawner).definition());
+  }
 }
 
 /** identity is who acts: an agent the tool started says so in its environment. */

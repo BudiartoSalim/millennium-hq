@@ -21,7 +21,7 @@ test("failing gates send the agent back with the findings", async () => {
     entries: [earlier, { type: "custom_message", customType: messageType, content: "2 findings; fix them before stopping.", display: true }],
     continue: true,
   });
-  assert.deepEqual(JSON.parse(calls[0]?.options.input ?? ""), { session_id: "s1", cwd: "/repo", hook_event_name: "Stop" });
+  assert.deepEqual(JSON.parse(calls[0]?.options.input ?? ""), { session_id: "s1", cwd: "/repo", hook_event_name: "Stop", harness: "pi" });
 });
 
 test("after the last attempt the user is warned and the agent stops", async () => {
