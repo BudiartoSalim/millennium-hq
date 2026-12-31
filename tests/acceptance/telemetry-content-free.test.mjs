@@ -73,6 +73,49 @@ test('telemetry AC-8 SR-5: records of a full event carry none of the event\'s co
   assert.equal(call.duration_ms, 321);
 });
 
+test('telemetry AC-8 SR-5: an agent_run from a Task carrying modelsUsed keeps the model names, content-free', () => {
+  const repo = c.makeRepo(c.SHELL_CONFIG, { 'README.md': '# repo\n' });
+  const env = c.isolatedEnv();
+  const prompt = t.secret('prompt');
+  const content = t.secret('content');
+  // Claude Code's subagent tool_response carries modelsUsed alongside the
+  // counters (docs/cli.md); the record names the models it used, so the
+  // models key must be one of the record schema's keys (MR-1).
+  const models = ['acc-model-alpha', 'acc-model-beta'];
+  const ev = t.observeEvent(repo, {
+    tool_name: 'Task',
+    tool_input: { prompt },
+    tool_response: {
+      prompt, content,
+      totalTokens: 111, totalDurationMs: 222, totalToolUseCount: 3,
+      modelsUsed: models,
+    },
+  });
+  const r = t.postHook(env, repo, ev);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, '');
+
+  const recs = t.records(env);
+  const agent = recs.find((x) => x.kind === 'agent_run');
+  assert.ok(agent, `no agent_run recorded: ${JSON.stringify(recs)}`);
+  assert.ok(Array.isArray(agent.models), `agent_run carries no models list: ${JSON.stringify(agent)}`);
+  for (const m of models) {
+    assert.ok(agent.models.includes(m), `agent_run models lacks "${m}": ${JSON.stringify(agent)}`);
+  }
+  assert.equal(agent.duration_ms, 222);
+  assert.equal(agent.tool_use_count, 3);
+  assert.equal(agent.tokens.total_tokens, 111);
+
+  for (const { file, lines } of t.rawLines(env)) {
+    assert.ok(lines !== null, `the store file ${file} could not be read`);
+    const text = lines.join('\n');
+    for (const s of [prompt, content]) {
+      assert.ok(!text.includes(s), `the store file ${file} carries the event's content "${s.slice(0, 12)}…"`);
+    }
+    for (const l of lines) t.assertContentFreeKeys(JSON.parse(l), file);
+  }
+});
+
 test('telemetry AC-8 SR-5: a MessageEnd with unknown fields records only the model and the counts', () => {
   const repo = c.makeRepo(c.SHELL_CONFIG, { 'README.md': '# repo\n' });
   const env = c.isolatedEnv();
