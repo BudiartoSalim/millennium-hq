@@ -28,8 +28,12 @@ performs no network I/O for anything in this change (U-1).
 - **AC-3**: The pi extension sends the engine an event per successful
   `tool_execution_end` (tool name, `durationMs`; a failed completion is not
   recorded, matching Claude Code, whose `PostToolUseFailure` millennium does
-  not wire) and per assistant `message_end` (model, token usage). A failing
-  engine call never interrupts or noises the session.
+  not wire) and per assistant `message_end` (model, token usage) — in the
+  main session only. A process started as an agent (`MILLENNIUM_AGENT` set)
+  sends no observe events: the parent's `millennium_agent` tool summarizes
+  that process's tool time and token usage into its `agent_run` record,
+  and recording both would count them twice. A failing engine call never
+  interrupts or noises the session.
 - **AC-4**: Subagent runs are recorded as `agent_run` with duration and token
   counts: from Claude Code's `Task`/`Agent` `PostToolUse` `tool_response`
   telemetry ([E-1](feedback-telemetry.decisions.md)) and from pi's nested
@@ -181,6 +185,9 @@ question.
    `message_end`, translates each into the engine's hook protocol
    (`PostToolUse`; `MessageEnd` with the assistant message's usage), and
    sends it through the existing `Engine.hook` path with a short timeout.
+   A process started as an agent (`MILLENNIUM_AGENT` set) sends no observe
+   events — the parent's agent tool summarizes the agent's tool time and
+   token usage into the `agent_run` record, and both would double-count.
    Failures are dropped silently; the session is never interrupted. The agent
    tool's `tool_execution_end` carries the subagent's nested usage, becoming
    an `agent_run` record.
