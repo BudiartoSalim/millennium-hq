@@ -30,7 +30,7 @@ func (a *App) record(rec domain.TelemetryRecord) {
 // gates, and is not recorded.
 func (a *App) recordStopRuns(in hookInput, runs []usecase.StopRun) {
 	for _, run := range runs {
-		a.recordGateRun(run.Report, harnessOf(in.Harness), boundedString(in.SessionID, maxIDBytes), run.Root, domain.TierFast)
+		a.recordGateRun(run.Report, harnessOf(in.Harness), boundedString(in.SessionID, maxIDBytes), boundedString(run.Root, maxPathBytes), domain.TierFast)
 	}
 }
 

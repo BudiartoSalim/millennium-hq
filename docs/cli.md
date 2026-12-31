@@ -182,10 +182,16 @@ never an error answer, and unknown fields are ignored, as always. The
 `MessageEnd` `usage` fields are `input_tokens`, `output_tokens`,
 `cache_read_tokens` and `cache_write_tokens`; the `tool_response` counters
 are Claude Code's own names (`totalTokens`, `totalDurationMs`,
-`totalToolUseCount`, `usage`, `modelsUsed`). The event's core fields
-(`cwd`, `hook_event_name`, `tool_name`, …) keep the strict parse every
-event has: a malformed core field exits 2, as it does for every other
-event. See [Telemetry](design.md#telemetry).
+`totalToolUseCount`, `usage`, `modelsUsed`). An observe event's answer
+never depends on its parse: the engine reads the event's name leniently
+from the event's bytes, and one named `PostToolUse` or `MessageEnd`
+answers 0 with no output however broken its bytes are — too large for the
+read cap, malformed, or missing core fields included — with no record. An
+event the bytes do not name that way keeps the strict answer it always
+had: the core fields (`cwd`, `hook_event_name`, `tool_name`, …) of every
+event that decides something are strictly parsed, and a malformed or
+oversized `Stop`, `PreToolUse` or other enforcing event exits 2. See
+[Telemetry](design.md#telemetry).
 
 ## `millennium-code-qc stats`
 
