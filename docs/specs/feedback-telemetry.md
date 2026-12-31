@@ -101,12 +101,18 @@ user can delete at any time). The user confirms the tier.
 
 ## Size
 
-Roughly 650 production lines: engine ~450 (telemetry store, domain record
-types, gate self-timing, observe events, `stats`), pi ~120 (two listeners and
-their translation), skill and docs ~80. Over the 500-line guide: proposed as
-**one change with two sequential packages** (engine first, pi second, each
-merged and gated before the next starts), or split into two changes if the
-user prefers. The user may also set no limit.
+Planned: roughly 650 production lines — engine ~450 (telemetry store, domain
+record types, gate self-timing, observe events, `stats`), pi ~120 (two
+listeners and their translation), skill and docs ~80 — as one change with two
+sequential packages (engine first, pi second, each merged and gated before
+the next starts).
+
+Actuals: P1 (engine) landed at **1,081 production lines** (plus 1,083 test
+lines, [U-7](feedback-telemetry.decisions.md)): the estimate missed the
+lenient observe parsing, the stats aggregation, the statestore trust-rule
+extraction and the retention scheme. The user confirmed continuing with the
+planned packages. Remaining: P2 (pi, ~120) and the QA acceptance package;
+total expected ~1,200 production lines.
 
 ## Approach
 

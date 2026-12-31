@@ -35,7 +35,10 @@ code-qc/                      millennium-code-qc, the code quality engine; Go st
                               shellanalyzer, shelltools (bash -n, shellcheck), starter (starts
                               every program: deadline, process group, outcome; KillAll for
                               the hooks' watchdog), statestore,
-                              strictfile (bounded, strict reads of rule files), testrunner,
+                              strictfile (bounded, strict reads of rule files), telemetry
+                              (the local measurement records: gate runs, tool calls, subagent
+                              runs and token usage; per-day JSONL in the plugin data
+                              directory, kept 90 days, local only), testrunner,
                               toolpath (finds and starts the trusted tools, never one in a folder
                               agents can write; toolpathtest for tests),
                               tsrelease (genuine TypeScript only: the embedded list of releases,

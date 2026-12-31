@@ -13,6 +13,7 @@ Reviewers do not read this file.
 | U-4 | Claude Code main-session token counting (transcript JSONL parsing) is deferred: pi covers tokens natively, Claude users keep `/cost` and `/status`; transcript parsing is R-3. Awaiting the user's confirmation with the spec. | 2026-12-30 (proposed) |
 | U-5 | Fail-open: a telemetry failure never blocks, never exits 2, never noises a Stop hook (SR-2) — an explicit, documented exception to fail-closed, because telemetry is advisory data, not a check. Awaiting the user's confirmation with the spec. | 2026-12-30 (proposed) |
 | U-6 | Record content: timestamps, kind, harness, project path, session id, gate/tool/model names, durations, token counts, outcome — and nothing else; no prompts, arguments, results or command text (SR-5, AC-8). Awaiting the user's confirmation with the spec. | 2026-12-30 (proposed) |
+| U-7 | Size overshoot: P1 landed at 1,081 production lines against the spec's ~650 for the whole change (engine estimate ~450). Options given (continue as planned / stop after P1 / split the change); the user chose "continue as planned": P2 (pi) and the QA acceptance package proceed, the spec's Size section amended with the actuals. | 2026-12-30 |
 
 ## Evidence
 
