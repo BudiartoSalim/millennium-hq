@@ -36,11 +36,12 @@ test("an agent gets no agent tool of its own", () => {
   assert.deepEqual(tools, []);
 });
 
-test("an agent process sends no observe events: the parent's agent_run record carries its activity", () => {
+test("an agent process keeps the guard and settle handlers and sends no observe events", () => {
   const { pi, handlers } = fakePi();
   wire(pi, setup({ MILLENNIUM_AGENT: "qa-tester" }));
-  assert.equal(handlers.has("tool_execution_end"), false);
-  assert.equal(handlers.has("message_end"), false);
+  // The full key list pins the guard and settle handlers to the agent too:
+  // an agent without them is ungated and its gate runs go unrecorded.
+  assert.deepEqual([...handlers.keys()], ["session_start", "before_agent_start", "tool_call", "agent_before_settle"]);
 });
 
 test("identity reads the agent from the environment", () => {
