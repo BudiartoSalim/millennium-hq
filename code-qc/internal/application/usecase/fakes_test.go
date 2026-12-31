@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"time"
 
 	"millennium-code-qc/internal/application/port"
 	"millennium-code-qc/internal/domain"
@@ -44,7 +45,9 @@ type fakeGate struct {
 	findings []domain.Finding
 	err      error
 	panicked bool
-	got      port.GateInput
+	// sleep is how long Run takes before answering, for the timing tests.
+	sleep time.Duration
+	got   port.GateInput
 }
 
 func (f *fakeGate) Name() string { return f.name }
@@ -55,6 +58,9 @@ func (f *fakeGate) Rules() []port.Rule {
 
 func (f *fakeGate) Run(_ context.Context, in port.GateInput) ([]domain.Finding, error) {
 	f.got = in
+	if f.sleep > 0 {
+		time.Sleep(f.sleep)
+	}
 	if f.panicked {
 		panic("boom")
 	}

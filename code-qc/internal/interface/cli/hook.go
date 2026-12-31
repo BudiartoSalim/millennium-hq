@@ -31,6 +31,17 @@ type hookInput struct {
 	ToolInput map[string]any `json:"tool_input"`
 	AgentID   string         `json:"agent_id"`
 	AgentType string         `json:"agent_type"`
+	// The telemetry fields of the observe events (PostToolUse and
+	// MessageEnd), each decoded on its own and leniently: a malformed
+	// value drops the field, never answers an error, so an observe event
+	// answers 0 whatever it holds. They are raw because a typed field
+	// would fail the whole parse on one malformed value.
+	Harness      json.RawMessage `json:"harness"`
+	DurationMs   json.RawMessage `json:"duration_ms"`
+	ToolUseID    json.RawMessage `json:"tool_use_id"`
+	ToolResponse json.RawMessage `json:"tool_response"`
+	Model        json.RawMessage `json:"model"`
+	Usage        json.RawMessage `json:"usage"`
 }
 
 // hook handles one hook event. It answers with JSON on stdout
@@ -78,6 +89,8 @@ func (a *App) handleEvent(ctx context.Context, run *hookRun, in hookInput) error
 	switch in.Event {
 	case "Stop", "SubagentStop":
 		return a.stopEvent(ctx, run, in)
+	case "PostToolUse", "MessageEnd":
+		return a.observeEvent(in)
 	case "PreToolUse", "SessionStart", "SubagentStart":
 	default:
 		return nil
@@ -200,6 +213,7 @@ func (a *App) checkStop(ctx context.Context, run *hookRun, in hookInput) error {
 		runs = check.Stop(ctx)
 	}
 	run.ran(runs)
+	a.recordStopRuns(in, runs)
 	if budgetSpent(ctx) {
 		return nil
 	}

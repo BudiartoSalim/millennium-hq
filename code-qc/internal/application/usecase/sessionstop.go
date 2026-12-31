@@ -94,6 +94,7 @@ func (u *CheckSession) named(runs []sessionRun) []StopRun {
 	named := make([]StopRun, len(runs))
 	for i, run := range runs {
 		named[i] = run.StopRun
+		named[i].Root = run.root
 		switch {
 		case !run.own && u.headed(run.role) && !run.passed():
 			named[i].Repository = domain.SessionProjectStop(u.projectName(run.role, run.root))
