@@ -5,12 +5,8 @@
 // the events carry only the named counters — no tool arguments, no message
 // content (SR-5).
 import { isRecord, usageOf, type Engine } from "./engine.ts";
-import type { HookEvent } from "./hook-event.ts";
+import { harness, type HookEvent } from "./hook-event.ts";
 import type { Context, MessageEndEvent, ToolExecutionEndEvent, Usage } from "./pi-api.ts";
-
-// The harness every event pi sends names: the engine labels an event that
-// names none as claude-code, which would mislabel pi's data.
-const harness = "pi";
 
 /** observeToolEnd returns the tool_execution_end handler: a successful completion becomes a PostToolUse event, the engine's record of one tool call. */
 export function observeToolEnd(engine: Engine) {

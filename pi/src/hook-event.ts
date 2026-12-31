@@ -14,9 +14,10 @@ export interface HookEvent {
   tool_input?: Record<string, string>;
   agent_id?: string;
   agent_type?: string;
+  // The harness the event came from; every event pi sends names it.
+  harness?: string;
   // The observe events' fields (PostToolUse, MessageEnd), which telemetry.ts
   // sets; the engine decodes each leniently and copies only the named ones.
-  harness?: string;
   duration_ms?: number;
   tool_use_id?: string;
   tool_response?: Record<string, unknown>;
@@ -38,9 +39,12 @@ const fileTools: Record<string, string> = { read: "Read", edit: "Edit", write: "
 const searchTools: Record<string, string> = { grep: "Grep", find: "Glob", ls: "Glob" };
 const shellTools: Record<string, string> = { bash: "Bash", powershell: "Bash" };
 
+/** harness is the name every event pi sends carries: the engine labels an event that names none as claude-code, which would mislabel pi's data. */
+export const harness = "pi";
+
 /** hookEvent builds an event for the engine, with the agent's identity. */
 export function hookEvent(name: HookEventName, cwd: string, who: Identity): HookEvent {
-  const event: HookEvent = { session_id: who.sessionId, cwd, hook_event_name: name };
+  const event: HookEvent = { session_id: who.sessionId, cwd, hook_event_name: name, harness };
   if (who.agentId !== "") event.agent_id = who.agentId;
   if (who.agentType !== "") event.agent_type = who.agentType;
   return event;
