@@ -6,14 +6,22 @@ const main: Identity = { sessionId: "s1", agentId: "", agentType: "" };
 const tester: Identity = { sessionId: "s1", agentId: "qa-tester-1234", agentType: "qa-tester" };
 
 test("hookEvent names the agent only for agents", () => {
-  assert.deepEqual(hookEvent("Stop", "/repo", main), { session_id: "s1", cwd: "/repo", hook_event_name: "Stop" });
+  assert.deepEqual(hookEvent("Stop", "/repo", main), { session_id: "s1", cwd: "/repo", hook_event_name: "Stop", harness: "pi" });
   assert.deepEqual(hookEvent("Stop", "/repo", tester), {
     session_id: "s1",
     cwd: "/repo",
     hook_event_name: "Stop",
+    harness: "pi",
     agent_id: "qa-tester-1234",
     agent_type: "qa-tester",
   });
+});
+
+test("hookEvent carries harness \"pi\" on every event it builds, so the engine never labels pi's runs as Claude Code's", () => {
+  for (const name of ["Stop", "SessionStart", "PreToolUse"] as const) {
+    assert.equal(hookEvent(name, "/repo", main).harness, "pi");
+  }
+  assert.equal(toolEvent({ toolName: "read", toolCallId: "c", input: { path: "a" } }, "/repo", "/home/u", tester)?.harness, "pi");
 });
 
 test("toolEvent translates pi's tools into the engine's", () => {
