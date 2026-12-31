@@ -3,7 +3,7 @@
 import type { ToolCallEvent } from "./pi-api.ts";
 import { resolveToolPath } from "./paths.ts";
 
-export type HookEventName = "PreToolUse" | "Stop" | "SessionStart";
+export type HookEventName = "PreToolUse" | "PostToolUse" | "Stop" | "SessionStart" | "MessageEnd";
 
 /** HookEvent is what `millennium-code-qc hook` reads on stdin. */
 export interface HookEvent {
@@ -14,6 +14,14 @@ export interface HookEvent {
   tool_input?: Record<string, string>;
   agent_id?: string;
   agent_type?: string;
+  // The observe events' fields (PostToolUse, MessageEnd), which telemetry.ts
+  // sets; the engine decodes each leniently and copies only the named ones.
+  harness?: string;
+  duration_ms?: number;
+  tool_use_id?: string;
+  tool_response?: Record<string, unknown>;
+  model?: string;
+  usage?: Record<string, number>;
 }
 
 /** Who is acting: the main session has an empty agent id and type. */

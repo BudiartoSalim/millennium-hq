@@ -1,10 +1,31 @@
 // Runs `millennium-code-qc hook` through the plugin's launcher, which
 // verifies the locked engine release before running it, and reads its answer.
-import type { HookEvent } from "./hook-event.ts";
+import type { HookEvent, HookEventName } from "./hook-event.ts";
+import type { Usage } from "./pi-api.ts";
 import { tail, type RunProcess } from "./process.ts";
 
-/** How long each kind of event may take, as in plugin/hooks/hooks.json. */
-export const timeouts = { PreToolUse: 30_000, Stop: 600_000, SessionStart: 120_000 } as const;
+/**
+ * How long each kind of event may take, as in plugin/hooks/hooks.json. The
+ * engine keeps every budget below these by a margin, and checks it
+ * (TestBudgetsAreBelowTheHarnessTimeouts): an event may not time out here
+ * unless the engine has a budget for it, so the observe events' timeout is
+ * here only where the engine has one — PostToolUse, 6 s of budget and a 4 s
+ * margin. MessageEnd, which has no budget of its own, takes otherTimeoutMs.
+ */
+export const timeouts = { PreToolUse: 30_000, Stop: 600_000, SessionStart: 120_000, PostToolUse: 10_000 } as const;
+
+// The timeout of an event the map does not name: above the engine's smallest
+// budget (otherBudget, 20 s) with slack for the launcher's start, so the
+// engine's watchdog answers before the launcher is cut.
+const otherTimeoutMs = 25_000;
+
+/** timeoutFor is how long an event may take: the timeouts map's value, or otherTimeoutMs for an event it does not name. */
+export function timeoutFor(name: HookEventName): number {
+  for (const [event, ms] of Object.entries(timeouts)) {
+    if (event === name) return ms;
+  }
+  return otherTimeoutMs;
+}
 
 /** Launch says how to start the launcher: a POSIX shell, the script, its environment. */
 export interface Launch {
@@ -36,7 +57,7 @@ export class Engine {
       cwd: event.cwd,
       env: this.launch.env,
       input: JSON.stringify(event),
-      timeoutMs: timeouts[event.hook_event_name],
+      timeoutMs: timeoutFor(event.hook_event_name),
       signal,
     });
     if (result.failure !== undefined) return { ok: false, message: `the engine ${result.failure}` };
@@ -68,6 +89,18 @@ export function field(object: unknown, ...keys: string[]): string {
   let value: unknown = object;
   for (const key of keys) value = isRecord(value) ? value[key] : undefined;
   return typeof value === "string" ? value : "";
+}
+
+/** usageOf reads pi's token usage ({input, output, cacheRead, cacheWrite}) out of unknown JSON: undefined when it is not an object, each counter a whole, non-negative number. */
+export function usageOf(value: unknown): Usage | undefined {
+  if (!isRecord(value)) return undefined;
+  return { input: count(value["input"]), output: count(value["output"]), cacheRead: count(value["cacheRead"]), cacheWrite: count(value["cacheWrite"]) };
+}
+
+// count is a JSON field as a whole, non-negative number: 0 when it is
+// missing or malformed, so a copied counter is never one the engine drops.
+function count(value: unknown): number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0;
 }
 
 /** shellQuote quotes a word for POSIX shells. */
