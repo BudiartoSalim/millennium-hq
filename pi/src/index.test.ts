@@ -24,7 +24,7 @@ function setup(env: Record<string, string | undefined>): Setup {
 test("wire registers the handlers and, in the main session, the agent tool", async () => {
   const { pi, handlers, tools } = fakePi();
   wire(pi, setup({}));
-  assert.deepEqual([...handlers.keys()], ["session_start", "before_agent_start", "tool_call", "agent_before_settle"]);
+  assert.deepEqual([...handlers.keys()], ["session_start", "before_agent_start", "tool_call", "agent_before_settle", "tool_execution_end", "message_end"]);
   assert.deepEqual(tools, ["millennium_agent"]);
   const guard = handlers.get("tool_call") as (e: unknown, c: unknown) => Promise<unknown>;
   assert.equal(await guard({ toolName: "read", toolCallId: "c", input: { path: "a" } }, fakeContext()), undefined);
@@ -74,6 +74,6 @@ test("the entry point wires the extension on every load, as after /reload", () =
   for (let load = 0; load < 2; load++) {
     const { pi, handlers } = fakePi();
     millennium(pi);
-    assert.equal(handlers.size, 4);
+    assert.equal(handlers.size, 6);
   }
 });

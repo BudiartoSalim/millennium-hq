@@ -6,8 +6,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { agentNames, isAgentName, loadAgent, systemPrompt, type AgentName } from "./agents.ts";
-import { field, isRecord } from "./engine.ts";
-import type { Context, ToolDefinition, ToolResult } from "./pi-api.ts";
+import { field, isRecord, usageOf } from "./engine.ts";
+import type { Context, ToolDefinition, ToolResult, Usage } from "./pi-api.ts";
 import { tail, type RunProcess } from "./process.ts";
 import { addWorktree } from "./worktree.ts";
 
@@ -24,6 +24,12 @@ export interface Task {
 
 export interface Params {
   tasks: Task[];
+}
+
+/** TaskOutcome is one task's result: the text the session sees, and the token usage the agent's runs reported, when any. */
+interface TaskOutcome {
+  text: string;
+  usage?: Usage;
 }
 
 /** AgentRun is a started agent, kept so the tech lead can resume it. */
@@ -99,12 +105,16 @@ export class AgentTool {
   }
 
   async execute(params: Params, signal: AbortSignal | undefined, ctx: Context): Promise<ToolResult> {
-    const results = await Promise.all(params.tasks.map((task) => this.runTask(task, signal, ctx).catch((error: unknown) => `failed: ${message(error)}`)));
-    const text = results.map((result, i) => `## Task ${String(i + 1)}\n${result}`).join("\n\n");
-    return { content: [{ type: "text", text }], details: undefined };
+    const results = await Promise.all(
+      params.tasks.map((task) => this.runTask(task, signal, ctx).catch((error: unknown): TaskOutcome => ({ text: `failed: ${message(error)}` }))),
+    );
+    const text = results.map((result, i) => `## Task ${String(i + 1)}\n${result.text}`).join("\n\n");
+    const outcome: ToolResult = { content: [{ type: "text", text }], details: undefined };
+    const usage = sumUsage(results.map((result) => result.usage));
+    return usage === undefined ? outcome : { ...outcome, usage };
   }
 
-  private async runTask(task: Task, signal: AbortSignal | undefined, ctx: Context): Promise<string> {
+  private async runTask(task: Task, signal: AbortSignal | undefined, ctx: Context): Promise<TaskOutcome> {
     const run = task.resume === undefined ? await this.start(task, ctx) : this.resume(task);
     if (this.busy.has(run.id)) throw new Error(`agent ${run.id} is still working on another task`);
     this.busy.add(run.id);
@@ -115,29 +125,39 @@ export class AgentTool {
     }
   }
 
-  private async runAgent(run: AgentRun, task: string, signal: AbortSignal | undefined, ctx: Context): Promise<string> {
+  private async runAgent(run: AgentRun, task: string, signal: AbortSignal | undefined, ctx: Context): Promise<TaskOutcome> {
     const args = [...this.spawner.pi.args, "--mode", "json", "--print", "--session", run.sessionFile];
     args.push("--tools", run.tools.join(","), "--append-system-prompt", run.promptFile, "--extension", this.spawner.extension);
     if (ctx.model !== undefined) args.push("--model", `${ctx.model.provider}/${ctx.model.id}`);
     // A message starting with "-" or "@" would be read as an option or a file.
     args.push("--", `Task:\n${task}`);
     let answer = "";
+    // The agents' own token usage, summed over their assistant messages: the
+    // tool result carries it, so the engine records the run's tokens (AC-4).
+    const totals: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    let used = false;
     const result = await this.spawner.run(this.spawner.pi.command, args, {
       cwd: run.cwd,
       env: { ...this.spawner.env, MILLENNIUM_AGENT: run.agent, MILLENNIUM_AGENT_ID: run.id },
       timeoutMs: agentTimeoutMs,
       signal,
       onLine: (line) => {
-        answer = finalAnswer(line) ?? answer;
+        const parsed = parseLine(line);
+        if (parsed?.text !== undefined) answer = parsed.text;
+        if (parsed?.usage !== undefined) {
+          used = true;
+          addUsage(totals, parsed.usage);
+        }
       },
     });
     const where = run.branch === undefined ? `in ${run.cwd}` : `in worktree ${run.cwd} (branch ${run.branch})`;
     const head = `agent ${run.agent}, id ${run.id}, ${where}`;
+    const usage = used ? totals : undefined;
     if (result.code !== 0) {
       const why = result.failure ?? `exited with status ${String(result.code)}`;
-      return `${head}\nFAILED: the agent ${why}. ${tail(result.stderr, 1500)}\nTranscript: ${run.sessionFile}\nLast answer:\n${answer || "(none)"}`;
+      return { text: `${head}\nFAILED: the agent ${why}. ${tail(result.stderr, 1500)}\nTranscript: ${run.sessionFile}\nLast answer:\n${answer || "(none)"}`, usage };
     }
-    return `${head}\n\n${answer || "(the agent gave no answer)"}`;
+    return { text: `${head}\n\n${answer || "(the agent gave no answer)"}`, usage };
   }
 
   private async start(task: Task, ctx: Context): Promise<AgentRun> {
@@ -173,19 +193,52 @@ export class AgentTool {
   }
 }
 
+/** ParsedLine is what one line of pi's JSON output tells the tool: the assistant's answer text, and a message's token usage. */
+interface ParsedLine {
+  text?: string;
+  usage?: Usage;
+}
+
 /** finalAnswer reads the text of an assistant message from one line of pi's JSON output. */
 export function finalAnswer(line: string): string | undefined {
+  return parseLine(line)?.text;
+}
+
+function parseLine(line: string): ParsedLine | undefined {
   let event: unknown;
   try {
     event = JSON.parse(line);
   } catch {
     return undefined; // not an event line
   }
-  if (!isRecord(event) || event["type"] !== "message_end" || field(event, "message", "role") !== "assistant") return undefined;
-  const content = isRecord(event["message"]) ? event["message"]["content"] : undefined;
+  if (!isRecord(event) || event["type"] !== "message_end") return undefined;
+  const message = isRecord(event["message"]) ? event["message"] : undefined;
+  if (message === undefined || field(message, "role") !== "assistant") return undefined;
+  return { text: answerText(message), usage: usageOf(message["usage"]) };
+}
+
+function answerText(message: Record<string, unknown>): string | undefined {
+  const content = message["content"];
   if (!Array.isArray(content)) return undefined;
   const text = content.filter((part) => field(part, "type") === "text").map((part) => field(part, "text")).join("\n").trim();
   return text === "" ? undefined : text;
+}
+
+function addUsage(totals: Usage, usage: Usage): void {
+  totals.input += usage.input;
+  totals.output += usage.output;
+  totals.cacheRead += usage.cacheRead;
+  totals.cacheWrite += usage.cacheWrite;
+}
+
+// sumUsage is the usage of several tasks' runs, summed; undefined when no
+// run reported any, so a tool that started no agent reports no usage.
+function sumUsage(usages: Array<Usage | undefined>): Usage | undefined {
+  const seen = usages.filter((usage): usage is Usage => usage !== undefined);
+  if (seen.length === 0) return undefined;
+  const totals: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  for (const usage of seen) addUsage(totals, usage);
+  return totals;
 }
 
 function message(error: unknown): string {
