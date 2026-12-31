@@ -24,7 +24,9 @@ import (
 
 // These tests run the engine as main wires it, on real git repositories in
 // temporary directories, isolated from the user's git config and the
-// engine's own state.
+// engine's own state: the plugin data directory, where the engine keeps its
+// telemetry records and the test reports, is the test's own too, so no run
+// writes into the user's real one (TEST-1).
 
 func isolate(t *testing.T) {
 	t.Helper()
@@ -36,6 +38,7 @@ func isolate(t *testing.T) {
 		"GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.invalid",
 		"GIT_COMMITTER_NAME": "test", "GIT_COMMITTER_EMAIL": "test@example.invalid",
 		"MILLENNIUM_LOCAL_DIR": t.TempDir(), "MILLENNIUM_STATE_DIR": t.TempDir(),
+		"CLAUDE_PLUGIN_DATA": t.TempDir(),
 	} {
 		t.Setenv(name, value)
 	}
