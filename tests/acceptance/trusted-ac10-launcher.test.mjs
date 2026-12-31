@@ -3,11 +3,13 @@
 // and passes the user's PATH on to the engine unchanged. Each test installs
 // this checkout's launcher in a throwaway plugin folder whose lock names a
 // stand-in engine that prints the PATH it got. Nothing is downloaded: the
-// download tests point the proxy at a closed local port.
+// download tests point the proxy at a local port that closes every
+// connection at once, so the download fails at once on any machine.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import * as c from './lib/common.mjs';
 import * as tr from './lib/trusted.mjs';
@@ -83,11 +85,28 @@ test('trusted AC-10 SR-9: a planted sha256sum that approves anything does not le
   assert.match(r.stderr, /does not match/);
 });
 
-test('trusted AC-10 SR-9: a planted curl does not run when the release must be downloaded', () => {
+test('trusted AC-10 SR-9: a planted curl does not run when the release must be downloaded', async () => {
   const p = plugin({ cached: false });
   const marker = tr.newMarker();
-  const closed = 'http://127.0.0.1:9';
-  const r = launch(p, { PATH: tr.pathWith(plantedPath(marker)), https_proxy: closed, HTTPS_PROXY: closed, ALL_PROXY: closed, all_proxy: closed, NO_PROXY: undefined, no_proxy: undefined });
+  // A proxy that accepts and closes every connection at once: the download
+  // fails at once, whatever the machine does with a connection to a closed
+  // port — some environments drop it instead of refusing it, and the
+  // launcher would then wait out curl's --max-time. The launcher runs with
+  // runAsync, so this process keeps serving the proxy while it runs.
+  const blocker = net.createServer((conn) => conn.destroy());
+  await new Promise((resolve) => blocker.listen(0, '127.0.0.1', resolve));
+  const proxy = `http://127.0.0.1:${blocker.address().port}`;
+  let r;
+  try {
+    r = await c.runAsync('/bin/sh', [p.launcher, 'hook', '--flag'], {
+      cwd: p.dir,
+      env: tr.env({ PATH: tr.pathWith(plantedPath(marker)), https_proxy: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy, all_proxy: proxy, NO_PROXY: undefined, no_proxy: undefined }),
+      input: '',
+      timeout: 60_000,
+    });
+  } finally {
+    blocker.close();
+  }
   tr.assertNothingRan(marker, 'the launcher ran a planted tool');
   assert.equal(r.status, 2, `expected a block, since nothing can be downloaded:\n${r.stdout}${r.stderr}`);
 });
