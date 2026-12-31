@@ -36,6 +36,13 @@ test("an agent gets no agent tool of its own", () => {
   assert.deepEqual(tools, []);
 });
 
+test("an agent process sends no observe events: the parent's agent_run record carries its activity", () => {
+  const { pi, handlers } = fakePi();
+  wire(pi, setup({ MILLENNIUM_AGENT: "qa-tester" }));
+  assert.equal(handlers.has("tool_execution_end"), false);
+  assert.equal(handlers.has("message_end"), false);
+});
+
 test("identity reads the agent from the environment", () => {
   assert.deepEqual(identity(fakeContext(), {}), { sessionId: "session-1", agentId: "", agentType: "" });
   assert.deepEqual(identity(fakeContext(), { MILLENNIUM_AGENT: "qa-tester", MILLENNIUM_AGENT_ID: "qa-tester-1" }), {
@@ -71,9 +78,17 @@ test("setupFor honours pi's and millennium's directory settings, and Git Bash on
 });
 
 test("the entry point wires the extension on every load, as after /reload", () => {
-  for (let load = 0; load < 2; load++) {
-    const { pi, handlers } = fakePi();
-    millennium(pi);
-    assert.equal(handlers.size, 6);
+  // The test process may itself run as an agent; the entry point must wire
+  // the main session's handlers, so the test controls the agent marker.
+  const saved = process.env["MILLENNIUM_AGENT"];
+  delete process.env["MILLENNIUM_AGENT"];
+  try {
+    for (let load = 0; load < 2; load++) {
+      const { pi, handlers } = fakePi();
+      millennium(pi);
+      assert.equal(handlers.size, 6);
+    }
+  } finally {
+    if (saved !== undefined) process.env["MILLENNIUM_AGENT"] = saved;
   }
 });
