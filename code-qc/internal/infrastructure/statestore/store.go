@@ -31,17 +31,16 @@ const maxCounterBytes = 64
 type Store struct {
 	dir   string
 	place domain.StateFolderPlace
-	// ownersChecked, owner and euid read who owns a directory and who the
-	// engine runs as (see owner_unix.go); tests replace them.
-	ownersChecked bool
-	owner         func(fs.FileInfo) (int, bool)
-	euid          func() int
+	// checks are how a folder's owner is read: whether the OS reports one
+	// the engine can check, and how (see owner_unix.go); tests replace
+	// them (MR-2).
+	checks checks
 }
 
 // New returns a store in dir, created on first use; place says whether dir
 // is the fallback in the shared temporary directory, which is checked.
 func New(dir string, place domain.StateFolderPlace) *Store {
-	return &Store{dir: dir, place: place, ownersChecked: ownersChecked, owner: fileOwner, euid: os.Geteuid}
+	return &Store{dir: dir, place: place, checks: checks{ownersChecked, fileOwner, os.Geteuid}}
 }
 
 // Increment adds one to key's count and returns the new value.
@@ -119,7 +118,7 @@ func Open(dir string, place domain.StateFolderPlace, use FolderUse) (*os.Root, e
 
 // open opens the state folder, creating it first when use says so.
 func (s *Store) open(use FolderUse) (*os.Root, error) {
-	return openPrivate(s.dir, s.place, use, checks{s.ownersChecked, s.owner, s.euid})
+	return openPrivate(s.dir, s.place, use, s.checks)
 }
 
 // openPrivate opens dir, creating it first when use says so. A folder

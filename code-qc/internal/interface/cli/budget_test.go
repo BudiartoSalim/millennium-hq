@@ -414,7 +414,7 @@ func (s *stuckTelemetry) Append(domain.TelemetryRecord) error {
 	return nil
 }
 
-func (s *stuckTelemetry) Records(int) []domain.TelemetryRecord { return nil }
+func (s *stuckTelemetry) Records(int, func(domain.TelemetryRecord)) {}
 
 // SR-2: an observe hook stuck in the store — a file system that hangs — is
 // answered 0 with no output by the watchdog before its budget, and exits

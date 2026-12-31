@@ -322,12 +322,14 @@ type TelemetryStore interface {
 	// prints it or lets it change an answer: telemetry never blocks work
 	// (SR-2).
 	Append(rec domain.TelemetryRecord) error
-	// Records returns the records of the last days days. It cannot fail:
-	// malformed lines and unreadable files are skipped and the reads are
-	// bounded, because a corrupt store must degrade the report, never
-	// crash the command nor grow the engine's memory (SR-3). That
-	// degradation is the designed behaviour, not an error swallowed.
-	Records(days int) []domain.TelemetryRecord
+	// Records visits the records of the last days days, oldest first,
+	// one at a time: the store streams, so months of records cannot
+	// grow the engine's memory. It cannot fail: malformed lines and
+	// unreadable files are skipped and the reads are bounded, because a
+	// corrupt store must degrade the report, never crash the command
+	// (SR-3). That degradation is the designed behaviour, not an error
+	// swallowed.
+	Records(days int, visit func(rec domain.TelemetryRecord))
 }
 
 // ToolLocator finds executables. Locate returns an error describing why none

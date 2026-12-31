@@ -1,7 +1,9 @@
 package telemetry
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"go/parser"
 	"go/token"
 	"os"
@@ -38,7 +40,8 @@ func TestAppendAndRecords(t *testing.T) {
 	if len(entries) != 1 || entries[0].Name() != want {
 		t.Fatalf("the store holds %v, want one file named %s", entries, want)
 	}
-	got := store.Records(30)
+	var got []domain.TelemetryRecord
+	store.Records(30, func(rec domain.TelemetryRecord) { got = append(got, rec) })
 	if len(got) != 2 || got[0].Tool != "Bash" || got[0].DurationMs != 12 || got[1].Tool != "Edit" || !got[0].Ts.Equal(rec("", 0).Ts) {
 		t.Fatalf("Records = %+v, want the two records in order", got)
 	}
@@ -69,9 +72,7 @@ func TestRecordsWindowIsTheLastDaysCalendarDays(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var got []string
-			for _, record := range store.Records(tt.asked) {
-				got = append(got, record.Tool)
-			}
+			store.Records(tt.asked, func(rec domain.TelemetryRecord) { got = append(got, rec.Tool) })
 			if !slices.Equal(got, tt.want) {
 				t.Fatalf("Records(%d) saw %v, want the days %v", tt.asked, got, tt.want)
 			}
@@ -110,7 +111,8 @@ func TestRecordsSkipsMalformedLinesAndFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "notadate.jsonl"), []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got := store.Records(30)
+	var got []domain.TelemetryRecord
+	store.Records(30, func(rec domain.TelemetryRecord) { got = append(got, rec) })
 	if len(got) != 1 || got[0].Tool != "Bash" {
 		t.Fatalf("Records = %+v, want the one good record", got)
 	}
@@ -134,7 +136,8 @@ func TestRecordsBoundsReads(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got := store.Records(30)
+	var got []domain.TelemetryRecord
+	store.Records(30, func(rec domain.TelemetryRecord) { got = append(got, rec) })
 	if len(got) != 1 || got[0].Tool != "first" {
 		t.Fatalf("Records = %+v, want only the first file's record", got)
 	}
@@ -155,8 +158,79 @@ func TestRecordsBoundsReads(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, today.Format(dayFormat)+".jsonl"), []byte(huge), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := store.Records(30); len(got) != 0 {
-		t.Fatalf("Records = %+v, want nothing from the huge file", got)
+	visits := 0
+	store.Records(30, func(domain.TelemetryRecord) { visits++ })
+	if visits != 0 {
+		t.Fatalf("Records visited %d, want nothing from the huge file", visits)
+	}
+}
+
+// PERF-2: a dense store aggregates exactly and completes: Records visits
+// every record one at a time, so the aggregate never holds them all. The
+// noise around the records — malformed lines, blank lines, a kind the
+// engine does not write — drops as it always did.
+func TestRecordsVisitsADenseStoreExactly(t *testing.T) {
+	const records = 10000
+	dir := t.TempDir()
+	store := New(dir, domain.StateFolderChosen)
+	name := time.Now().UTC().Format(dayFormat) + ".jsonl"
+	var buf bytes.Buffer
+	want := int64(0)
+	for i := range records {
+		line, err := json.Marshal(rec("Bash", int64(i%7)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want += int64(i % 7)
+		buf.Write(line)
+		buf.WriteByte('\n')
+		if i%1000 == 0 {
+			buf.WriteString("not json\n\n{\"kind\":\"bogus\"}\n")
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	var total int64
+	store.Records(30, func(rec domain.TelemetryRecord) {
+		count++
+		total += rec.DurationMs
+	})
+	if count != records || total != want {
+		t.Fatalf("Records visited %d records over %d ms, want %d over %d", count, total, records, want)
+	}
+}
+
+// SEC-2: the day-file listing is bounded. A folder holding more entries
+// than the cap is not listed: the report degrades to no records and the
+// retention skips, as every other unreadable part of the store does, and
+// the listing never reads the mass into memory. The append still works.
+func TestRecordsDegradesOnAnUntrustedListing(t *testing.T) {
+	old := maxListEntries
+	maxListEntries = 8
+	t.Cleanup(func() { maxListEntries = old })
+	dir := t.TempDir()
+	store := New(dir, domain.StateFolderChosen)
+	writeDayFile(t, dir, time.Now().UTC(), "first")
+	for i := range maxListEntries + 1 {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("junk-%02d", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	visits := 0
+	store.Records(30, func(domain.TelemetryRecord) { visits++ })
+	if visits != 0 {
+		t.Fatalf("Records visited %d, want none: the listing is past the cap", visits)
+	}
+	// The append still works: with no day file of today yet, the
+	// retention listing is past the cap and skipped, and the record
+	// lands.
+	if err := os.Remove(filepath.Join(dir, time.Now().UTC().Format(dayFormat)+".jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(rec("Bash", 1)); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -231,8 +305,10 @@ func TestAppendFailsWhenTheFolderCannotBeUsed(t *testing.T) {
 	if err := store.Append(rec("Bash", 1)); err == nil || !strings.Contains(err.Error(), "telemetry") {
 		t.Fatalf("Append = %v, want an error naming the telemetry folder", err)
 	}
-	if got := store.Records(30); len(got) != 0 {
-		t.Fatalf("Records = %+v, want nothing", got)
+	visits := 0
+	store.Records(30, func(domain.TelemetryRecord) { visits++ })
+	if visits != 0 {
+		t.Fatalf("Records visited %d, want nothing", visits)
 	}
 }
 
@@ -240,8 +316,8 @@ func TestAppendFailsWhenTheFolderCannotBeUsed(t *testing.T) {
 // its source is on this allowlist, which holds no network package.
 func TestTelemetryImportsNothingNetwork(t *testing.T) {
 	allowed := map[string]bool{
-		"bytes": true, "encoding/json": true, "errors": true, "fmt": true, "io/fs": true, "os": true,
-		"slices": true, "strings": true, "time": true,
+		"bytes": true, "encoding/json": true, "errors": true, "fmt": true, "io": true, "io/fs": true, "os": true,
+		"slices": true, "strings": true, "syscall": true, "time": true,
 		"millennium-code-qc/internal/domain":                    true,
 		"millennium-code-qc/internal/infrastructure/statestore": true,
 		"millennium-code-qc/internal/infrastructure/strictfile": true,

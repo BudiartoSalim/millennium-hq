@@ -67,7 +67,7 @@ func TestStoreRejectsCorruptCounters(t *testing.T) {
 func TestSharedFolderBlocksWhereOwnersAreNotChecked(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "millennium-state")
 	s := New(dir, domain.StateFolderSharedTemp)
-	s.ownersChecked = false
+	s.checks.ownersChecked = false
 	assertUntrusted(t, s, "cannot check who owns it")
 	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
 		t.Fatalf("the fallback folder was created: %v", err)

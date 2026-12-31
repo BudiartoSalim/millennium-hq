@@ -56,20 +56,21 @@ func NewStats(store port.TelemetryStore) *Stats {
 	return &Stats{store: store}
 }
 
-// Execute reads the store and aggregates what the filter keeps. It cannot
-// fail: the store's Records degrades instead of failing (SR-3).
+// Execute reads the store and aggregates what the filter keeps, record
+// by record as the store streams them, so the aggregate never holds them
+// all. It cannot fail: the store's Records degrades instead of failing
+// (SR-3).
 func (u *Stats) Execute(in StatsInput) StatsResult {
 	result := StatsResult{Days: in.Days, Project: in.Project, Counts: map[domain.TelemetryKind]int{}, Durations: map[domain.TelemetryKind]int64{}, gateTotals: map[string]GateStat{}}
 	for _, kind := range domain.TelemetryKinds() {
 		result.Counts[kind] = 0
 		result.Durations[kind] = 0
 	}
-	for _, rec := range u.store.Records(in.Days) {
-		if !matchesProject(rec.Project, in.Project) {
-			continue
+	u.store.Records(in.Days, func(rec domain.TelemetryRecord) {
+		if matchesProject(rec.Project, in.Project) {
+			result.add(rec)
 		}
-		result.add(rec)
-	}
+	})
 	result.Gates = sortedGateStats(result.gateTotals)
 	return result
 }
