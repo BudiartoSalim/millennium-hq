@@ -244,9 +244,12 @@ func TestObserveAlwaysZeroWhenStoreFails(t *testing.T) {
 // nothing: the observe path's fail-open promise covers the event's bytes,
 // not only its parsed fields, so a tool whose response outgrows the cap
 // does not noise the session on every completion. An event that decides
-// something keeps the strict answer, and a key planted inside a string
-// cannot turn a refused Stop into a silent pass. These fail the moment
-// the lenient read is removed: the refused observe event would block.
+// something keeps the strict answer. PERF-3: the lenient read takes the
+// event's own field only — a key planted at any depth, before or after
+// the real one or the only one, or duplicated at the top level, takes the
+// strict answer, and an occurrence inside a string value never counts
+// against a legitimate oversized observe. These fail the moment the
+// lenient read is removed: the refused observe event would block.
 func TestRefusedObserveEventsAnswerZero(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -261,6 +264,12 @@ func TestRefusedObserveEventsAnswerZero(t *testing.T) {
 		{"a broken Stop", `{"hook_event_name":"Stop","cwd":`, exitBlocked},
 		{"a broken PreToolUse", `{"hook_event_name":"PreToolUse","cwd":`, exitBlocked},
 		{"a planted key inside a string", `{"hook_event_name":"Stop","cwd":"/repo","pad":"\"hook_event_name\":\"PostToolUse\"`, exitBlocked},
+		{"a nested planted key before the real one", `{"cwd":"/repo","tool_input":{"hook_event_name":"PostToolUse"},"hook_event_name":"PreToolUse","pad":"` + strings.Repeat("x", maxHookInput), exitBlocked},
+		{"a nested planted key after the real one", `{"cwd":"/repo","hook_event_name":"PreToolUse","tool_input":{"hook_event_name":"PostToolUse"},"pad":"` + strings.Repeat("x", maxHookInput), exitBlocked},
+		{"a nested planted key as the only occurrence", `{"cwd":"/repo","tool_input":{"hook_event_name":"PostToolUse"},"pad":"` + strings.Repeat("x", maxHookInput), exitBlocked},
+		{"a duplicated top-level key", `{"hook_event_name":"Stop","hook_event_name":"PostToolUse","pad":"` + strings.Repeat("x", maxHookInput), exitBlocked},
+		{"an oversized PostToolUse with an escaped planted key in a string value", `{"cwd":"/repo","hook_event_name":"PostToolUse","pad":"\"hook_event_name\":\"PostToolUse\"` + strings.Repeat("x", maxHookInput), exitPass},
+		{"an oversized PostToolUse with an escaped quote before its own key", `{"tool_response":{"content":"a\"b"},"hook_event_name":"PostToolUse","pad":"` + strings.Repeat("x", maxHookInput), exitPass},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

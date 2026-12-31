@@ -145,42 +145,82 @@ func readHookInput(r io.Reader) (hookInput, []byte, error) {
 const hookEventNameKey = `"hook_event_name"`
 
 // lenientObserveEvent reports whether raw bytes the strict parse refused
-// name an observe event: the hook_event_name value, read leniently from
-// the bounded bytes, is PostToolUse or MessageEnd. Observe events answer
-// 0 with no output whatever they hold (SR-2), and a tool whose response
-// outgrows the read cap must not noise the session on every completion,
-// so an observe event too large or malformed to parse still answers 0,
-// with no record. Every other event keeps the strict answer, which
-// blocks. It is a scan, not a parse: the bytes are untrusted and may be
-// neither, so only the one value is read, and only where the bytes hold
-// the key and its value in order.
+// name an observe event: the event's own hook_event_name field — exactly
+// one occurrence of the key, at the depth the event holds its own keys,
+// reading as PostToolUse or MessageEnd. Observe events answer 0 with no
+// output whatever they hold (SR-2), and a tool whose response outgrows
+// the read cap must not noise the session on every completion, so an
+// observe event too large or malformed to parse still answers 0, with no
+// record. Every other event keeps the strict answer, which blocks. The
+// bytes are untrusted and may be neither JSON nor an event, so the scan
+// walks them the way JSON would — strings and their escapes skipped
+// whole — and reads the key only where the event's own field stands: no
+// occurrence, more than one, one at another depth, one inside a string
+// value, or a malformed read each take the strict answer.
 func lenientObserveEvent(data []byte) bool {
-	rest := data
-	for {
-		at := bytes.Index(rest, []byte(hookEventNameKey))
-		if at < 0 {
-			return false
-		}
-		rest = rest[at+len(hookEventNameKey):]
-		if observeEventName(rest) {
-			return true
+	depth, keys := 0, 0
+	observe := false
+	for i := 0; i < len(data); i++ {
+		switch data[i] {
+		case '"':
+			end, ok := jsonStringEnd(data, i)
+			if !ok {
+				return keys == 1 && observe
+			}
+			if depth == 1 && string(data[i:end+1]) == hookEventNameKey && jsonColon(data[end+1:]) != nil {
+				keys++
+				observe = observe || observeEventName(data[end+1:])
+			}
+			i = end
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth--
 		}
 	}
+	return keys == 1 && observe
+}
+
+// jsonStringEnd returns the index of the closing quote of the JSON string
+// data[start] opens, where a backslash escapes the character after it, so
+// a `\"` inside the string does not close it. It reports false when the
+// bytes run out first: the document broke off inside the string, as the
+// read cap's truncation does.
+func jsonStringEnd(data []byte, start int) (int, bool) {
+	for i := start + 1; i < len(data); i++ {
+		switch data[i] {
+		case '\\':
+			i++
+		case '"':
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// jsonColon returns rest after the colon that follows a JSON object's
+// key, or nil when rest does not open with one after its whitespace: a
+// string is a key only where a colon follows, never where a value stands.
+func jsonColon(rest []byte) []byte {
+	rest = bytes.TrimLeft(rest, " \t\r\n")
+	if len(rest) == 0 || rest[0] != ':' {
+		return nil
+	}
+	return rest[1:]
 }
 
 // observeEventName reports whether rest, the bytes right after the
 // hook_event_name key, hold the key's value as one of the observe events'
-// names: whitespace, a colon, whitespace, then the name quoted. An
-// occurrence inside a JSON string value is escaped (`\"hook_event_name\"`),
-// so the backslash before its colon keeps it from matching: only the
-// event's own field reads as one, and a planted key inside a string
-// cannot turn a refused Stop into a silent pass.
+// names: whitespace, a colon, whitespace, then the name quoted. Only the
+// scan in lenientObserveEvent feeds it, with a candidate found where the
+// event's own key stands, so a key planted inside a string value or at
+// another depth never reaches it: only the event's own field reads as one.
 func observeEventName(rest []byte) bool {
-	rest = bytes.TrimLeft(rest, " \t\r\n")
-	if len(rest) == 0 || rest[0] != ':' {
+	rest = jsonColon(rest)
+	if rest == nil {
 		return false
 	}
-	rest = bytes.TrimLeft(rest[1:], " \t\r\n")
+	rest = bytes.TrimLeft(rest, " \t\r\n")
 	if len(rest) == 0 || rest[0] != '"' {
 		return false
 	}
