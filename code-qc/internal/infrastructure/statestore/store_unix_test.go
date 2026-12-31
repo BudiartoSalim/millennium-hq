@@ -49,7 +49,7 @@ func TestSharedFolderBlocksWhatItCannotTrust(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "millennium-state")
 			tt.make(t, dir)
 			s := New(dir, domain.StateFolderSharedTemp)
-			s.euid = tt.euid
+			s.checks.euid = tt.euid
 			assertUntrusted(t, s, tt.want)
 		})
 	}
@@ -59,7 +59,7 @@ func TestSharedFolderBlocksWhatItCannotTrust(t *testing.T) {
 // the fallback blocks: through a fake stat of what drvfs reports (SR-29).
 func TestSharedFolderBlocksOnAFileSystemShowingEveryFileAs0777(t *testing.T) {
 	s := New("/tmp/millennium-state", domain.StateFolderSharedTemp)
-	c := checks{s.ownersChecked, s.owner, s.euid}
+	c := s.checks
 	drvfs := fakeInfo{mode: fs.ModeDir | 0o777, uid: uint32(os.Geteuid())}
 	if problem := folderFacts(drvfs, c).Problem(); problem == "" {
 		t.Fatal("a 0777 folder of the user's is trusted")

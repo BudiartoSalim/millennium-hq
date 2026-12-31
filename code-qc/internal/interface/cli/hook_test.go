@@ -96,9 +96,11 @@ func (m *memoryTelemetry) Append(rec domain.TelemetryRecord) error {
 	return nil
 }
 
-func (m *memoryTelemetry) Records(days int) []domain.TelemetryRecord {
+func (m *memoryTelemetry) Records(days int, visit func(domain.TelemetryRecord)) {
 	m.days = days
-	return m.records
+	for _, rec := range m.records {
+		visit(rec)
+	}
 }
 
 type fakeScope struct {
@@ -313,6 +315,22 @@ func assertGateRunRecord(t *testing.T, rec domain.TelemetryRecord, wantHarness s
 	}
 	if len(rec.Gates) != 1 || rec.Gates[0].Gate != "hygiene" || rec.Gates[0].DurationMs != 42 {
 		t.Errorf("record's gates = %+v, want hygiene at 42 ms", rec.Gates)
+	}
+}
+
+// SEC-3: a Stop's gate_run project is bounded too: a repository path
+// past maxPathBytes records "", never a fragment.
+func TestStopGateRunProjectIsBounded(t *testing.T) {
+	report := domain.Report{Enabled: true, DurationMs: 1, Results: []domain.GateResult{{Gate: "hygiene", DurationMs: 1}}}
+	h := &harness{
+		session:   &fakeSession{project: []*sessionRepository{{root: "/" + strings.Repeat("p", maxPathBytes), stop: &fakeStop{report: report}}}},
+		telemetry: &memoryTelemetry{},
+	}
+	if code, _ := runHook(t, h, map[string]any{"hook_event_name": "Stop", "cwd": "/w", "session_id": "s"}); code != 0 {
+		t.Fatalf("exit %d; stderr %q", code, h.stderr.String())
+	}
+	if len(h.telemetry.records) != 1 || h.telemetry.records[0].Project != "" {
+		t.Fatalf("record = %+v, want the over-long project dropped", h.telemetry.records)
 	}
 }
 

@@ -51,8 +51,16 @@ type hookInput struct {
 // answerTime before it, and at the budget a watchdog answers if the hook
 // has not, so the hook answers once, whatever the engine is doing.
 func (a *App) hook(ctx context.Context) int {
-	in, err := readHookInput(a.stdin)
+	in, raw, err := readHookInput(a.stdin)
 	if err != nil {
+		// The observe path answers 0 with no output whatever the event
+		// holds (SR-2), and that promise covers events too large or
+		// malformed for the strict parse: when the raw bytes name an
+		// observe event, the answer is 0 with no output, and the record
+		// drops. Every other event keeps the strict answer, which blocks.
+		if lenientObserveEvent(raw) {
+			return exitPass
+		}
 		fmt.Fprintf(a.stderr, "millennium-code-qc: %v\n", err)
 		return exitBlocked
 	}
@@ -109,22 +117,80 @@ func (a *App) handleEvent(ctx context.Context, run *hookRun, in hookInput) error
 	return a.brief(ctx, check, in.Event)
 }
 
-func readHookInput(r io.Reader) (hookInput, error) {
+// readHookInput reads the event from r, bounded, and parses it strictly:
+// the core fields must be there and well formed, as they are for every
+// event that decides something. The raw bytes come back whatever happens,
+// so a refused event can still be checked leniently (see
+// lenientObserveEvent).
+func readHookInput(r io.Reader) (hookInput, []byte, error) {
 	data, err := io.ReadAll(io.LimitReader(r, maxHookInput+1))
 	if err != nil {
-		return hookInput{}, fmt.Errorf("read the hook event: %w", err)
+		return hookInput{}, data, fmt.Errorf("read the hook event: %w", err)
 	}
 	if len(data) > maxHookInput {
-		return hookInput{}, errors.New("the hook event is too large")
+		return hookInput{}, data, errors.New("the hook event is too large")
 	}
 	var in hookInput
 	if err := json.Unmarshal(data, &in); err != nil {
-		return hookInput{}, fmt.Errorf("read the hook event: %w", err)
+		return hookInput{}, data, fmt.Errorf("read the hook event: %w", err)
 	}
 	if in.Cwd == "" || in.Event == "" {
-		return hookInput{}, errors.New("the hook event has no cwd or hook_event_name")
+		return hookInput{}, data, errors.New("the hook event has no cwd or hook_event_name")
 	}
-	return in, nil
+	return in, data, nil
+}
+
+// hookEventNameKey is the key the lenient scan of a refused event looks
+// for: the event's own name.
+const hookEventNameKey = `"hook_event_name"`
+
+// lenientObserveEvent reports whether raw bytes the strict parse refused
+// name an observe event: the hook_event_name value, read leniently from
+// the bounded bytes, is PostToolUse or MessageEnd. Observe events answer
+// 0 with no output whatever they hold (SR-2), and a tool whose response
+// outgrows the read cap must not noise the session on every completion,
+// so an observe event too large or malformed to parse still answers 0,
+// with no record. Every other event keeps the strict answer, which
+// blocks. It is a scan, not a parse: the bytes are untrusted and may be
+// neither, so only the one value is read, and only where the bytes hold
+// the key and its value in order.
+func lenientObserveEvent(data []byte) bool {
+	rest := data
+	for {
+		at := bytes.Index(rest, []byte(hookEventNameKey))
+		if at < 0 {
+			return false
+		}
+		rest = rest[at+len(hookEventNameKey):]
+		if observeEventName(rest) {
+			return true
+		}
+	}
+}
+
+// observeEventName reports whether rest, the bytes right after the
+// hook_event_name key, hold the key's value as one of the observe events'
+// names: whitespace, a colon, whitespace, then the name quoted. An
+// occurrence inside a JSON string value is escaped (`\"hook_event_name\"`),
+// so the backslash before its colon keeps it from matching: only the
+// event's own field reads as one, and a planted key inside a string
+// cannot turn a refused Stop into a silent pass.
+func observeEventName(rest []byte) bool {
+	rest = bytes.TrimLeft(rest, " \t\r\n")
+	if len(rest) == 0 || rest[0] != ':' {
+		return false
+	}
+	rest = bytes.TrimLeft(rest[1:], " \t\r\n")
+	if len(rest) == 0 || rest[0] != '"' {
+		return false
+	}
+	rest = rest[1:]
+	end := bytes.IndexByte(rest, '"')
+	if end < 0 {
+		return false
+	}
+	name := string(rest[:end])
+	return name == "PostToolUse" || name == "MessageEnd"
 }
 
 // preToolUse decides a tool call: the guard of every repository the
