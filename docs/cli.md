@@ -6,6 +6,7 @@ millennium-code-qc audit [--path PATH] [--proposal FILE] [--tier fast|full] [--f
 millennium-code-qc discover [--format text|json]
 millennium-code-qc scope --base REV --allow PATTERN [--allow PATTERN ...] [--format text|json]
 millennium-code-qc hook
+millennium-code-qc stats [--project PATH] [--days N] [--format text|json]
 millennium-code-qc config validate
 millennium-code-qc config explain PATH
 millennium-code-qc config apply [--local] [--confirm DIGEST] [PROPOSAL]
@@ -166,10 +167,74 @@ repository of the event's `cwd`: the repository `CLAUDE_PROJECT_DIR` lies
 in, or, when that is not set (as under pi), the one the event's `cwd` lies
 in, with every opted-in repository around it (see
 [Which repositories the hooks check](hooks.md#which-repositories-the-hooks-check)).
-`Stop` and `SubagentStop` are answered alike. The engine
-command named in the session briefing is the launcher under
+`Stop` and `SubagentStop` are answered alike.
+The engine command named in the session briefing is the launcher under
 `MILLENNIUM_PLUGIN_ROOT` (set by the pi extension) or `CLAUDE_PLUGIN_ROOT`
 (set by Claude Code).
+
+`PostToolUse` and `MessageEnd` are **observe events**: the engine records
+them — a tool call, a subagent run, or a message's token usage, see
+[`stats`](#millennium-code-qc-stats) — and exits 0 with no output. They run
+no gates and load no config. Their telemetry fields (`duration_ms`,
+`tool_use_id`, `harness`, the `tool_response` counters, `model`, `usage`)
+are all optional and decoded leniently: a malformed value drops the field,
+never an error answer, and unknown fields are ignored, as always. The
+event's core fields (`cwd`, `hook_event_name`, `tool_name`, …) keep the
+strict parse every event has: a malformed core field exits 2, as it does for
+every other event. See [Telemetry](design.md#telemetry).
+
+## `millennium-code-qc stats`
+
+Reports what the engine measured. The engine appends records of gate runs,
+tool calls, subagent runs and token usage to local files — one JSON line per
+event, one file per day, kept for 90 days — in the engine's plugin data
+directory, through the same trusted-directory rules as the hooks' state
+folder. Records hold no content: timestamps, kind, harness, project path,
+session id, gate/tool/model names, durations, token counts and outcome, and
+nothing that could hold prompts, tool arguments, tool results, command text
+or file contents. Nothing is ever sent anywhere: the engine performs no
+network I/O for telemetry. Telemetry is best-effort: a store that cannot be
+written changes no verdict, no report and no exit status. See
+[Telemetry](design.md#telemetry).
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--project PATH` | every project | Only records of this project: the path itself, or paths under it. A relative path is resolved against the current directory; an empty value is refused. Projects are compared as cleaned paths: no case folding, no symlink resolution. |
+| `--days N` | `30` | How many days back to aggregate, from 1 to 366. |
+| `--format` | `text` | `text` writes the report to stderr, where the other text reports go; `json` writes a machine-readable report to stdout. |
+
+What is recorded: a `gate_run` for every `gate` and Stop/SubagentStop run
+that executed gates (one per repository a Stop checked); a `tool_call` for
+every `PostToolUse` hook — successful completions only, since Claude Code
+reports failures as `PostToolUseFailure`, which millennium does not wire;
+an `agent_run` from the `Task`/`Agent` `tool_response` telemetry; an
+`llm_usage` from a `MessageEnd` event, which pi's extension emits and Claude
+Code does not. Claude Code's subagent `totalTokens` covers the final API
+request only, not the whole run; the record says so by carrying it as given.
+
+The report gives the counts and durations by kind, a per-gate time table
+(most time first) and the token totals, and exits 0. Usage errors exit 2 like
+every other command. A corrupt or unreadable store degrades the report —
+malformed lines are skipped and reads are bounded — it never crashes the
+command.
+
+```
+$ millennium-code-qc stats
+millennium-code-qc stats: 139 records, last 30 days (every project)
+  gate_run: 3, 45210 ms
+  tool_call: 120, 32100 ms
+  agent_run: 4, 9000 ms
+  llm_usage: 12
+  gates:
+    "structure": 3 runs, 12000 ms total, 4000 ms avg
+    "tests": 3 runs, 9000 ms total, 3000 ms avg
+  tokens: 1650 total (100 in, 50 out, 10 cache read, 5 cache write)
+```
+
+With `--format json`, one JSON object on stdout carries the same numbers —
+exact integer sums of the recorded lines: `records`, `days`, `project` (when
+filtered), `counts` and `duration_ms` by kind, the `gates` table and
+`tokens`.
 
 ## `millennium-code-qc config validate`
 

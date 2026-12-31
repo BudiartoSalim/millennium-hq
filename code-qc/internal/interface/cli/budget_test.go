@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -256,10 +257,13 @@ func TestHookAnswerIsGivenOnce(t *testing.T) {
 // Each hook's budget lies below the harness's timeout for it, in
 // plugin/hooks/hooks.json and in pi's extension, by 10 s for the guard,
 // 60 s for a Stop and 20 s for a briefing, so the answer arrives before
-// the harness gives up; every event the plugin wires has one (SR-22a).
+// the harness gives up; every event the plugin wires has one. An observe
+// event (a PostToolUse) has no decision to protect — it answers 0
+// whatever happens (SR-2) — so it keeps a smaller margin: its watchdog
+// still answers before the harness kills it.
 func TestBudgetsAreBelowTheHarnessTimeouts(t *testing.T) {
 	margins := map[string]time.Duration{"PreToolUse": 10 * time.Second, "Stop": 60 * time.Second, "SubagentStop": 60 * time.Second,
-		"SessionStart": 20 * time.Second, "SubagentStart": 20 * time.Second}
+		"SessionStart": 20 * time.Second, "SubagentStart": 20 * time.Second, "PostToolUse": 4 * time.Second}
 	repository := filepath.Join("..", "..", "..", "..")
 	for harness, timeouts := range map[string]map[string]time.Duration{
 		"plugin/hooks/hooks.json": claudeTimeouts(t, filepath.Join(repository, "plugin", "hooks", "hooks.json")),
@@ -397,5 +401,50 @@ func assertUncountedAnswer(t *testing.T, code int, stdout string, wants []string
 	assertSaysAll(t, fmt.Sprint(out["reason"]), append([]string{"this Stop could not be counted"}, wants...))
 	if strings.Contains(fmt.Sprint(out["reason"]), unwants) {
 		t.Fatalf("%q says %q, which is not what to do about why it was not counted (CR-5, CR-2 round 5)", out["reason"], unwants)
+	}
+}
+
+// stuckTelemetry is a telemetry store whose writes never end by
+// themselves, as one on a file system that hangs: they wait for release
+// alone.
+type stuckTelemetry struct{ release chan struct{} }
+
+func (s *stuckTelemetry) Append(domain.TelemetryRecord) error {
+	<-s.release
+	return nil
+}
+
+func (s *stuckTelemetry) Records(int) []domain.TelemetryRecord { return nil }
+
+// SR-2: an observe hook stuck in the store — a file system that hangs — is
+// answered 0 with no output by the watchdog before its budget, and exits
+// 0: telemetry never blocks, and never noises a session. The observe path
+// builds no dependencies: it runs no gates and loads no config.
+func TestWatchdogAnswersStuckObserveWithZero(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	depsCalls := 0
+	deps := func(context.Context, string) (Deps, error) {
+		depsCalls++
+		return Deps{}, errors.New("the observe path must not build dependencies")
+	}
+	var stdout, stderr bytes.Buffer
+	exited := make(chan int, 1)
+	app := New("t", strings.NewReader(hookEvent(map[string]any{
+		"hook_event_name": "PostToolUse", "cwd": "/r", "tool_name": "Bash", "duration_ms": 1,
+	})), &stdout, &stderr, deps)
+	app.budgets = map[string]time.Duration{"PostToolUse": testBudget}
+	app.reserve = testReserve
+	app.WithTelemetry(&stuckTelemetry{release: release})
+	app.WithWatchdog(func() []domain.ProgramTimeout { return nil }, func(code int) { exited <- code })
+	go func() { _ = app.Run(context.Background(), []string{"hook"}) }()
+	if code := receive(t, exited, testBudget+2*time.Second, "answer from the watchdog"); code != exitPass {
+		t.Errorf("the watchdog exited %d, want 0", code)
+	}
+	if stdout.Len() != 0 || stderr.Len() != 0 {
+		t.Errorf("the watchdog answered %q %q, want nothing", stdout.String(), stderr.String())
+	}
+	if depsCalls != 0 {
+		t.Errorf("the observe path built dependencies %d times", depsCalls)
 	}
 }

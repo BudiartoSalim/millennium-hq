@@ -45,6 +45,10 @@ Usage:
       protected path or acceptance test. The tech lead runs it before merging.
   millennium-code-qc hook
       Handle a Claude Code hook event read from stdin (the plugin's hooks).
+  millennium-code-qc stats [--project PATH] [--days N] [--format text|json]
+      Report what the engine measured: gate runs, tool calls, subagent
+      runs and token usage, aggregated by kind, per gate and in token
+      totals. Text goes to stderr, JSON to stdout.
   millennium-code-qc config validate
       Validate .millennium/config.json.
   millennium-code-qc config apply [--local] [--confirm DIGEST] [PROPOSAL]
@@ -256,6 +260,12 @@ type App struct {
 	// when a hook's budget runs out (see watch).
 	killAll func() []domain.ProgramTimeout
 	exit    func(code int)
+	// telemetry appends the engine's measurement records; nil records
+	// nothing (see record).
+	telemetry port.TelemetryStore
+	// statsRun aggregates the telemetry store for `stats`; nil reports an
+	// empty store.
+	statsRun StatsRunner
 }
 
 // New returns the application. Text reports go to stderr, where Claude Code
@@ -302,6 +312,21 @@ func (a *App) WithStopAttempts(attempts StopCounter) *App {
 	return a
 }
 
+// WithTelemetry sets where the engine records its measurements: gate
+// runs, tool calls, subagent runs and token usage. Without it, nothing is
+// recorded.
+func (a *App) WithTelemetry(store port.TelemetryStore) *App {
+	a.telemetry = store
+	return a
+}
+
+// WithStats sets what `stats` aggregates. Without it, `stats` reports an
+// empty store.
+func (a *App) WithStats(stats StatsRunner) *App {
+	a.statsRun = stats
+	return a
+}
+
 // isTerminal reports whether r is a character device, such as a terminal.
 // /dev/null is one too, but a confirmation read from it gets no "yes".
 func isTerminal(r io.Reader) bool {
@@ -330,6 +355,8 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		return a.discover(ctx, args[1:])
 	case "hook":
 		return a.hook(ctx)
+	case "stats":
+		return a.stats(ctx, args[1:])
 	case "config":
 		return a.config(ctx, args[1:])
 	case "convention":
@@ -370,6 +397,9 @@ func (a *App) gate(ctx context.Context, args []string) int {
 			return err
 		}
 		report, err = deps.Gates.Execute(ctx, in)
+		if err == nil {
+			a.recordGateRun(report, harnessCLI, "", deps.Root, tier)
+		}
 		return err
 	})
 	return render.outcome(report, err)
