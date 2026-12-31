@@ -1175,8 +1175,11 @@ totals (`docs/cli.md`).
   which pi's extension emits and Claude Code does not. Observe events run no
   gates and load no config: they append one line and answer 0 with no output,
   whatever the store does. Their telemetry fields decode leniently — a
-  malformed value drops the field, never an error answer — while the event's
-  core fields keep the strict parse every event has.
+  malformed value drops the field, never an error answer — and even an event
+  too large or malformed to parse answers 0 with no output when its bytes
+  leniently name it an observe event (with no record); every event that
+  decides something keeps the strict parse, so a malformed core field of one
+  exits 2, as it always has.
 - **Retention.** The first append of each UTC day removes the day files older
   than 90 days, so the store cannot grow without bound; a day holds a few
   hundred kilobytes at most.
