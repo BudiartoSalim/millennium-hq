@@ -135,16 +135,19 @@ export function statsText(env, args = [], opts = {}) {
 
 // --- SR-5: content-free records ----------------------------------------------
 
-// The record types carry "only timestamps, kind, harness, project path,
-// session id, gate/tool/model names, durations, token counts and outcome"
-// (the spec's AC-8). These are the key names the record kinds use for
-// exactly those; any other key in a record is a finding, because it is a
-// field that could hold content.
+// The record schema, as the public docs name it (docs/cli.md's stats
+// section, docs/design.md "Telemetry", the spec's AC-8): records carry
+// only timestamps, kind, harness, project path, session id, gate/tool/
+// model names (including an agent run's list of the models it used),
+// durations, token counts and outcome. These are exactly those key names;
+// any other key in a record is a finding, because it is a field that could
+// hold content. The stats report's aggregate keys (counts, per-gate totals
+// and averages) are not record keys and stay out of the list.
 export const RECORD_KEYS = new Set([
   'kind', 'ts', 'harness', 'session', 'project',
   'tier', 'outcome',
-  'duration_ms', 'gates', 'gate', 'count', 'total_ms', 'avg_ms',
-  'tool', 'tool_use_id', 'tool_use_count', 'model',
+  'duration_ms', 'gates', 'gate',
+  'tool', 'tool_use_id', 'tool_use_count', 'model', 'models',
   'tokens', 'total_tokens', 'input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens',
 ]);
 
