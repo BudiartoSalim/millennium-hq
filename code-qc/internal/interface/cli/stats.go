@@ -60,11 +60,7 @@ func (a *App) stats(ctx context.Context, args []string) int {
 // statsFormat parses the flags and picks the report writer: text goes to
 // stderr, where the other text reports go, JSON to stdout.
 func (a *App) statsFormat(flags *flag.FlagSet, args []string, formatName *string) (func(usecase.StatsResult), bool) {
-	if err := flags.Parse(args); err != nil {
-		return nil, false
-	}
-	if flags.NArg() > 0 {
-		fmt.Fprintf(a.stderr, "millennium-code-qc: unexpected argument %q\n", flags.Arg(0))
+	if !a.parseFlags(flags, args) {
 		return nil, false
 	}
 	if !a.valuesGiven(flags, "project") {

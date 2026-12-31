@@ -66,8 +66,8 @@ var _ TelemetryStore = telemetryStore{}
 
 type telemetryStore struct{}
 
-func (telemetryStore) Append(domain.TelemetryRecord) error  { return nil }
-func (telemetryStore) Records(int) []domain.TelemetryRecord { return nil }
+func (telemetryStore) Append(domain.TelemetryRecord) error       { return nil }
+func (telemetryStore) Records(int, func(domain.TelemetryRecord)) {}
 
 // The shape of GoEnvironment, as the gates' fakes and goenv.Environment
 // implement it: the GOFLAGS the go command would run with, where it keeps

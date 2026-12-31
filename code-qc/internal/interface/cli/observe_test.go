@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"millennium-code-qc/internal/domain"
@@ -236,4 +237,48 @@ func TestObserveAlwaysZeroWhenStoreFails(t *testing.T) {
 			t.Fatalf("exit %d, output %v %q %q", code, out, h.stdout.String(), h.stderr.String())
 		}
 	}
+}
+
+// PERF-1: an observe event the strict parse refuses — too large for the
+// read cap, or malformed — still answers 0 with no output and records
+// nothing: the observe path's fail-open promise covers the event's bytes,
+// not only its parsed fields, so a tool whose response outgrows the cap
+// does not noise the session on every completion. An event that decides
+// something keeps the strict answer, and a key planted inside a string
+// cannot turn a refused Stop into a silent pass. These fail the moment
+// the lenient read is removed: the refused observe event would block.
+func TestRefusedObserveEventsAnswerZero(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  int
+	}{
+		{"an oversized PostToolUse", refusedEvent("PostToolUse"), exitPass},
+		{"an oversized MessageEnd", refusedEvent("MessageEnd"), exitPass},
+		{"an oversized Stop", refusedEvent("Stop"), exitBlocked},
+		{"a broken PostToolUse", `{"hook_event_name":"PostToolUse","cwd":`, exitPass},
+		{"a broken MessageEnd", `{"hook_event_name":"MessageEnd","cwd":`, exitPass},
+		{"a broken Stop", `{"hook_event_name":"Stop","cwd":`, exitBlocked},
+		{"a broken PreToolUse", `{"hook_event_name":"PreToolUse","cwd":`, exitBlocked},
+		{"a planted key inside a string", `{"hook_event_name":"Stop","cwd":"/repo","pad":"\"hook_event_name\":\"PostToolUse\"`, exitBlocked},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := &harness{telemetry: &memoryTelemetry{}}
+			h.stdin.WriteString(tt.input)
+			if code := h.run(t, "hook"); code != tt.want {
+				t.Fatalf("exit %d, want %d; stderr %q", code, tt.want, h.stderr.String())
+			}
+			if tt.want == exitPass && (h.stdout.Len() != 0 || h.stderr.Len() != 0 || len(h.telemetry.records) != 0) {
+				t.Fatalf("the refused event answered %q %q and recorded %+v", h.stdout.String(), h.stderr.String(), h.telemetry.records)
+			}
+		})
+	}
+}
+
+// refusedEvent is an event of the given name too large for the strict
+// parse: its core fields come first, then padding past the read cap, so
+// the document breaks off mid-string.
+func refusedEvent(name string) string {
+	return `{"cwd":"/repo","hook_event_name":"` + name + `","pad":"` + strings.Repeat("x", maxHookInput)
 }

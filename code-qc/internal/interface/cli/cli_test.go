@@ -343,6 +343,19 @@ func TestGateCommandRecordsGateRun(t *testing.T) {
 	}
 }
 
+// SEC-3: the gate_run record's project is bounded like every observe
+// field: a project path past maxPathBytes records "", never a fragment.
+func TestGateRunProjectIsBounded(t *testing.T) {
+	report := domain.Report{Enabled: true, DurationMs: 1, Results: []domain.GateResult{{Gate: "structure", DurationMs: 1}}}
+	h := &harness{gates: &fakeGates{report: report}, root: "/" + strings.Repeat("p", maxPathBytes), telemetry: &memoryTelemetry{}}
+	if code := h.run(t, "gate"); code != 0 {
+		t.Fatalf("exit %d; stderr %q", code, h.stderr.String())
+	}
+	if len(h.telemetry.records) != 1 || h.telemetry.records[0].Project != "" {
+		t.Fatalf("record = %+v, want the over-long project dropped", h.telemetry.records)
+	}
+}
+
 // SR-2: a store that fails every write leaves the gate's report and exit
 // status unchanged. This fails the moment a telemetry error reaches the
 // command's answer.

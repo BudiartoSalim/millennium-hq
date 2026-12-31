@@ -10,7 +10,7 @@ import (
 	"millennium-code-qc/internal/domain"
 )
 
-// memoryTelemetry is a telemetry store in memory: Records answers what it
+// memoryTelemetry is a telemetry store in memory: Records visits what it
 // was seeded with and notes the days it was asked for; Append fails as
 // told.
 type memoryTelemetry struct {
@@ -21,9 +21,11 @@ type memoryTelemetry struct {
 
 func (m *memoryTelemetry) Append(domain.TelemetryRecord) error { return m.err }
 
-func (m *memoryTelemetry) Records(days int) []domain.TelemetryRecord {
+func (m *memoryTelemetry) Records(days int, visit func(domain.TelemetryRecord)) {
 	m.days = days
-	return m.records
+	for _, rec := range m.records {
+		visit(rec)
+	}
 }
 
 // statsStore is a seeded store: two gate runs sharing a gate, a tool call,

@@ -398,7 +398,7 @@ func (a *App) gate(ctx context.Context, args []string) int {
 		}
 		report, err = deps.Gates.Execute(ctx, in)
 		if err == nil {
-			a.recordGateRun(report, harnessCLI, "", deps.Root, tier)
+			a.recordGateRun(report, harnessCLI, "", boundedString(deps.Root, maxPathBytes), tier)
 		}
 		return err
 	})
@@ -465,13 +465,23 @@ func (a *App) flagSet(name string) *flag.FlagSet {
 	return flags
 }
 
-// parse reads the flags, refuses stray arguments and picks the renderer.
-func (a *App) parse(flags *flag.FlagSet, args []string, formatName *string, filesLabel string) (renderer, bool) {
+// parseFlags parses the flags and refuses stray arguments, the first half
+// of every command's parse; the commands that pick a renderer or a report
+// writer build on it (MR-3).
+func (a *App) parseFlags(flags *flag.FlagSet, args []string) bool {
 	if err := flags.Parse(args); err != nil {
-		return renderer{}, false
+		return false
 	}
 	if flags.NArg() > 0 {
 		fmt.Fprintf(a.stderr, "millennium-code-qc: unexpected argument %q\n", flags.Arg(0))
+		return false
+	}
+	return true
+}
+
+// parse reads the flags, refuses stray arguments and picks the renderer.
+func (a *App) parse(flags *flag.FlagSet, args []string, formatName *string, filesLabel string) (renderer, bool) {
+	if !a.parseFlags(flags, args) {
 		return renderer{}, false
 	}
 	render, err := rendererFor(*formatName, a.stdout, a.stderr, filesLabel)

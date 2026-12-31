@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"slices"
@@ -36,6 +37,12 @@ const maxKeepDays = 90
 // maxDayFiles bounds the day files one listing is trusted with: the most
 // recent are read, the older ones drop out of the report.
 const maxDayFiles = 512
+
+// maxListEntries bounds the day-file listing: a folder holding more
+// entries than this is not listed at all, and its day files drop out of
+// the report and the cleanup (SEC-2): the listing cannot grow the
+// engine's memory, whatever the folder holds. Tests shrink it.
+var maxListEntries = 8 * maxDayFiles
 
 // The byte bounds of one read (SR-3): tests shrink them.
 var (
@@ -79,9 +86,9 @@ func (s *Store) Append(rec domain.TelemetryRecord) error {
 	if err != nil {
 		return fmt.Errorf("encode the telemetry record: %w", err)
 	}
-	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	f, err := openAppend(root, name)
 	if err != nil {
-		return fmt.Errorf("open the telemetry file %s: %w", name, err)
+		return err
 	}
 	if _, err := f.Write(append(line, '\n')); err != nil {
 		f.Close()
@@ -93,17 +100,37 @@ func (s *Store) Append(rec domain.TelemetryRecord) error {
 	return nil
 }
 
-// Records returns the records of the last days calendar days, today
-// included, oldest first. It cannot fail, and returns what it could read:
-// a missing folder holds no records, and a malformed line, a file it
-// cannot read or one past the byte bounds is skipped. That degradation is
-// the designed behaviour for a corrupt store (SR-3), not an error
-// swallowed: a report degrades to the records it could read, and the
-// command never crashes on the store.
-func (s *Store) Records(days int) []domain.TelemetryRecord {
+// openAppend opens the day file for appending. The file must be a regular
+// file or absent: a named pipe planted at its name would hold the open
+// until a writer came, and a gate run hung in such an open ignores
+// SIGTERM and SIGINT (SEC-1). It is opened non-blocking too, so a pipe
+// swapped in between the look and the open cannot hold it either, and a
+// look that fails for any other reason is left to the open, which
+// refuses what it cannot open. A refusal is an error the caller drops
+// (SR-2): the record is lost, and nothing else changes.
+func openAppend(root *os.Root, name string) (*os.File, error) {
+	if info, err := root.Lstat(name); err == nil && !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("open the telemetry file %s: it is not a regular file", name)
+	}
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_APPEND|nonBlock, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open the telemetry file %s: %w", name, err)
+	}
+	return f, nil
+}
+
+// Records visits the records of the last days calendar days, today
+// included, oldest first, one at a time: the store streams, so a huge
+// store cannot grow the engine's memory. It cannot fail, and visits what
+// it could read: a missing folder holds no records, and a malformed
+// line, a file it cannot read or one past the byte bounds is skipped.
+// That degradation is the designed behaviour for a corrupt store (SR-3),
+// not an error swallowed: a report degrades to the records it could
+// read, and the command never crashes on the store.
+func (s *Store) Records(days int, visit func(domain.TelemetryRecord)) {
 	root, err := statestore.Open(s.dir, s.place, statestore.ExistingFolder)
 	if err != nil {
-		return nil
+		return
 	}
 	defer root.Close()
 	// Day files are named by their UTC midnight, so the cutoff must be
@@ -112,7 +139,6 @@ func (s *Store) Records(days int) []domain.TelemetryRecord {
 	now := time.Now().UTC()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	cutoff := today.AddDate(0, 0, -(days - 1))
-	var records []domain.TelemetryRecord
 	used := int64(0)
 	for _, name := range dayFiles(root, cutoff) {
 		if used >= maxTotalBytes {
@@ -123,20 +149,20 @@ func (s *Store) Records(days int) []domain.TelemetryRecord {
 			continue
 		}
 		used += int64(len(data))
-		records = append(records, parseLines(data)...)
+		visitLines(data, visit)
 	}
-	return records
 }
 
 // removeOldDays removes the day files older than maxKeepDays, best
 // effort: a failure loses nothing but the cleanup, and the next append
-// tries again.
+// tries again. A folder whose listing is not trusted is left alone
+// (SEC-2).
 func removeOldDays(root *os.Root, now time.Time) {
-	cutoff := now.AddDate(0, 0, -maxKeepDays)
-	entries, err := fs.ReadDir(root.FS(), ".")
+	entries, err := listDayEntries(root)
 	if err != nil {
 		return
 	}
+	cutoff := now.AddDate(0, 0, -maxKeepDays)
 	for _, entry := range entries {
 		if !entry.Type().IsRegular() {
 			continue
@@ -147,11 +173,33 @@ func removeOldDays(root *os.Root, now time.Time) {
 	}
 }
 
-// dayFiles are the day files at or after cutoff, oldest first: ReadDir
-// sorts by name, which for YYYY-MM-DD.jsonl is chronological. The most
-// recent maxDayFiles are kept.
+// listDayEntries lists the store folder through root, bounded: a folder
+// holding more than maxListEntries entries is not listed at all, so a
+// planted mass of files cannot grow the engine's memory (SEC-2). The
+// entries come in directory order; the callers that need order sort them.
+func listDayEntries(root *os.Root) ([]fs.DirEntry, error) {
+	f, err := root.Open(".")
+	if err != nil {
+		return nil, fmt.Errorf("open the telemetry folder: %w", err)
+	}
+	defer f.Close()
+	entries, err := f.ReadDir(maxListEntries + 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("list the telemetry folder: %w", err)
+	}
+	if len(entries) > maxListEntries {
+		return nil, fmt.Errorf("the telemetry folder holds more than %d entries", maxListEntries)
+	}
+	return entries, nil
+}
+
+// dayFiles are the day files at or after cutoff, oldest first: the day
+// names sort into chronological order, and the most recent maxDayFiles
+// are kept. A folder whose listing is not trusted holds no day files
+// (SEC-2): the report degrades to none, as every other unreadable part
+// of the store does (SR-3).
 func dayFiles(root *os.Root, cutoff time.Time) []string {
-	entries, err := fs.ReadDir(root.FS(), ".")
+	entries, err := listDayEntries(root)
 	if err != nil {
 		return nil
 	}
@@ -164,6 +212,7 @@ func dayFiles(root *os.Root, cutoff time.Time) []string {
 			names = append(names, entry.Name())
 		}
 	}
+	slices.Sort(names)
 	if len(names) > maxDayFiles {
 		names = names[len(names)-maxDayFiles:]
 	}
@@ -183,10 +232,11 @@ func dayFileDate(name string) (time.Time, bool) {
 	return day, true
 }
 
-// parseLines decodes the records of one file's bytes, skipping the lines
-// that are not records of a kind the engine writes (SR-3).
-func parseLines(data []byte) []domain.TelemetryRecord {
-	var records []domain.TelemetryRecord
+// visitLines parses one file's bytes, visiting each record it decodes and
+// skipping the lines that are not records of a kind the engine writes
+// (SR-3). Records are visited as they decode, never held: a huge file
+// cannot grow the engine's memory.
+func visitLines(data []byte, visit func(domain.TelemetryRecord)) {
 	for _, line := range bytes.Split(data, []byte{'\n'}) {
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
@@ -198,7 +248,6 @@ func parseLines(data []byte) []domain.TelemetryRecord {
 		if !slices.Contains(domain.TelemetryKinds(), rec.Kind) {
 			continue
 		}
-		records = append(records, rec)
+		visit(rec)
 	}
-	return records
 }
