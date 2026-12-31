@@ -13,6 +13,8 @@ const stateDir = mkdtempSync(join(tmpdir(), "millennium-agents-"));
 after(() => rmSync(stateDir, { recursive: true, force: true }));
 
 const answer = (text: string) => JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text }] } });
+const answerWith = (text: string, usage: Record<string, number>) =>
+  JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text }], usage } });
 
 // agentTool answers git with a repository at /repo and pi with `pi`.
 function agentTool(pi: (call: Call) => ProcessResult) {
@@ -185,4 +187,32 @@ test("finalAnswer reads assistant text from pi's JSON events only", () => {
   assert.equal(finalAnswer(JSON.stringify({ type: "message_end", message: { role: "assistant", content: "x" } })), undefined);
   assert.equal(finalAnswer(JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "toolCall" }] } })), undefined);
   assert.equal(finalAnswer(JSON.stringify({ type: "agent_end" })), undefined);
+});
+
+test("the tool result carries the agents' summed token usage", async () => {
+  const { tool } = agentTool((call) => {
+    for (const line of [answerWith("part", { input: 10, output: 20, cacheRead: 1, cacheWrite: 2 }), answerWith("done", { input: 5, output: 6, cacheRead: 0, cacheWrite: 0 })]) {
+      call.options.onLine?.(line);
+    }
+    return exited("");
+  });
+  const result = await tool.execute({ tasks: [{ agent: "software-engineer", task: "a" }, { agent: "qa-tester", task: "b" }] }, undefined, fakeContext());
+  assert.match(result.content[0]?.text ?? "", /## Task 1/);
+  assert.deepEqual(result.usage, { input: 30, output: 52, cacheRead: 2, cacheWrite: 4 });
+});
+
+test("a failed agent still reports the tokens it used", async () => {
+  const { tool } = agentTool((call) => {
+    call.options.onLine?.(answerWith("", { input: 3, output: 4, cacheRead: 0, cacheWrite: 0 }));
+    return exited("", 1, "model error");
+  });
+  const result = await tool.execute({ tasks: [{ agent: "qa-tester", task: "a" }] }, undefined, fakeContext());
+  assert.match(result.content[0]?.text ?? "", /FAILED: the agent exited with status 1/);
+  assert.deepEqual(result.usage, { input: 3, output: 4, cacheRead: 0, cacheWrite: 0 });
+});
+
+test("an agent that reports no usage leaves the result without one", async () => {
+  const { tool } = agentTool((call) => streamed(call, "ok"));
+  const result = await tool.execute({ tasks: [{ agent: "qa-tester", task: "a" }] }, undefined, fakeContext());
+  assert.equal(result.usage, undefined);
 });
