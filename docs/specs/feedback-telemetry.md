@@ -25,9 +25,11 @@ performs no network I/O for anything in this change (U-1).
   Code's native shape: `tool_name`, `duration_ms`, `tool_use_id`), appends a
   `tool_call` record and exits 0 with no output — and exits 0 even when the
   store is unwritable, missing or corrupt (SR-2).
-- **AC-3**: The pi extension sends the engine an event per `tool_execution_end`
-  (tool name, `durationMs`) and per assistant `message_end` (model, token
-  usage). A failing engine call never interrupts or noises the session.
+- **AC-3**: The pi extension sends the engine an event per successful
+  `tool_execution_end` (tool name, `durationMs`; a failed completion is not
+  recorded, matching Claude Code, whose `PostToolUseFailure` millennium does
+  not wire) and per assistant `message_end` (model, token usage). A failing
+  engine call never interrupts or noises the session.
 - **AC-4**: Subagent runs are recorded as `agent_run` with duration and token
   counts: from Claude Code's `Task`/`Agent` `PostToolUse` `tool_response`
   telemetry ([E-1](feedback-telemetry.decisions.md)) and from pi's nested

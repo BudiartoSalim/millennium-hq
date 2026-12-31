@@ -45,4 +45,4 @@ Reviewers do not read this file.
 
 | id | from | severity | finding | disposition | reason | test |
 |---|---|---|---|---|---|---|
-| (empty — reviewers have not run) | | | | | | |
+| DEV-1 | tech lead, review of the P2 report | low | The P2 engineer skips `isError` tool completions; the spec's AC-3 said "every `tool_execution_end`". | accept; spec wording amended | Claude Code reports failures as `PostToolUseFailure`, which millennium does not wire (P1, docs/cli.md); pi matching that keeps the records consistent across harnesses. Recording failures would need an engine error field and the `PostToolUseFailure` wiring — a follow-up candidate, not this change. | pi test "a failed or unrun tool is not recorded" |
