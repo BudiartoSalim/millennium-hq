@@ -179,9 +179,13 @@ no gates and load no config. Their telemetry fields (`duration_ms`,
 `tool_use_id`, `harness`, the `tool_response` counters, `model`, `usage`)
 are all optional and decoded leniently: a malformed value drops the field,
 never an error answer, and unknown fields are ignored, as always. The
-event's core fields (`cwd`, `hook_event_name`, `tool_name`, …) keep the
-strict parse every event has: a malformed core field exits 2, as it does for
-every other event. See [Telemetry](design.md#telemetry).
+`MessageEnd` `usage` fields are `input_tokens`, `output_tokens`,
+`cache_read_tokens` and `cache_write_tokens`; the `tool_response` counters
+are Claude Code's own names (`totalTokens`, `totalDurationMs`,
+`totalToolUseCount`, `usage`, `modelsUsed`). The event's core fields
+(`cwd`, `hook_event_name`, `tool_name`, …) keep the strict parse every
+event has: a malformed core field exits 2, as it does for every other
+event. See [Telemetry](design.md#telemetry).
 
 ## `millennium-code-qc stats`
 
