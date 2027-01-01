@@ -23,6 +23,12 @@ write nothing and say so.
 - With no request above, use what you saw in this session.
 - Get the version from
   `"${CLAUDE_PLUGIN_ROOT}/scripts/millennium-code-qc" version`.
+- For Cost: run `"${CLAUDE_PLUGIN_ROOT}/scripts/millennium-code-qc" stats`
+  over the window covering the friction (`--days N` reaching back to it,
+  `--project PATH` for just this project) and quote the measured numbers it
+  reports — gate runs and their time, tool time, agent runs, tokens. When
+  stats holds no data for the friction, fall back to the entry's own rule:
+  a number only if measured.
 - Ask the user, in one message, for what you cannot know. If nobody can
   answer, write "not known". Never invent a cost or a cause.
 

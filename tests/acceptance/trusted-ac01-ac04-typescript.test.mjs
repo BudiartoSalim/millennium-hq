@@ -422,9 +422,22 @@ for (const row of NO_PLACE) {
       }
       assertNoPlaceFinding(report, row);
       assert.deepEqual(tr.compilerFiles(spy.runs()), [], 'a TypeScript compiler ran although no private place could be used');
-      assert.deepEqual(fs.readdirSync(tmp), [], 'the run made something under TMPDIR');
+      // The measurements store folder (docs/design.md, "Measurements")
+      // appears in these runs: a blocked run still records itself, and the
+      // store falls back to the temporary directory when no private place
+      // can be used. Nothing else — least of all a TypeScript copy — may
+      // appear.
+      const made = fs.readdirSync(tmp).filter((e) => e !== 'millennium-measurements');
+      assert.deepEqual(made, [], 'the run made something under TMPDIR');
       for (const d of row.inRepo ?? []) {
-        assert.deepEqual(tr.findFiles(path.join(repo, d), () => true), [], `the run wrote into ${d}, inside the repository`);
+        // The measurements store (docs/design.md, "Measurements") writes
+        // into the configured plugin data directory under the state
+        // folder's rules, even when that directory is inside the
+        // repository: a run records itself there. Nothing else may appear —
+        // least of all a TypeScript copy, which is what this row is about.
+        const storeRoot = path.join(repo, d, 'measurements') + path.sep;
+        const wrote = tr.findFiles(path.join(repo, d), () => true).filter((f) => !f.startsWith(storeRoot));
+        assert.deepEqual(wrote, [], `the run wrote into ${d}, inside the repository`);
       }
     });
   }

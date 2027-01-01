@@ -1,6 +1,6 @@
 # Acceptance tests
 
-Black-box tests of four specs, written from them and the user documentation
+Black-box tests of five specs, written from them and the user documentation
 (`docs/cli.md`, `docs/hooks.md`, `docs/checks.md`, `docs/configuration.md`,
 `docs/evals.md`, `docs/pi.md`, `docs/releasing.md`) without reading the
 implementation:
@@ -11,10 +11,12 @@ implementation:
 | `docs/specs/hook-runs-only-trusted-code.md` | `trusted-*.test.mjs` | start with `trusted AC-n` or `trusted SR-n` |
 | `docs/specs/small-model-phase-2.md` | `lean-*.test.mjs` | start with `lean AC-n` |
 | `docs/specs/agent-output-accumulation.md` | `output-*.test.mjs` | start with `output AC-n` or `output SR-n` |
+| `docs/specs/loop-measurements.md` | `measurements-*.test.mjs` | start with `measurements AC-n` or `measurements SR-n` |
 
 Each spec numbers its criteria from AC-1, so always say which one you mean:
 `AC-12` is the GOFLAGS allowlist, `trusted AC-12` the GOENV file, `lean AC-12`
-a reviewer's time limit, `output AC-1` the streaming run past the output cap.
+a reviewer's time limit, `output AC-1` the streaming run past the output cap,
+`measurements AC-1` the gate-run record of the loop measurements.
 
 The tests drive the software only through its public interfaces: the engine's
 command line and hook protocol, the launcher, the eval harness's command
@@ -38,6 +40,7 @@ bash tests/acceptance/run.sh tests/acceptance/trusted-*.test.mjs
 bash tests/acceptance/run.sh --test-name-pattern '^AC-12'
 bash tests/acceptance/run.sh --test-name-pattern '^trusted AC-12'
 bash tests/acceptance/run.sh --test-name-pattern '^output AC-1'     # agent-output-accumulation.md
+bash tests/acceptance/run.sh --test-name-pattern '^measurements'    # loop-measurements.md
 ```
 
 `run.sh` builds `millennium-code-qc` from this checkout's `code-qc/` into a
@@ -77,7 +80,8 @@ there, and removes it all at the end (`ACCEPTANCE_KEEP=1` keeps it).
   Linux or macOS: the tests make FIFOs, symlinks and mode bits.
 - No network: the eval harness runs against a fake chat-completion endpoint
   each test starts on `127.0.0.1`, `--rescore` needs none, and the launcher
-  tests point the proxy at a closed local port.
+  tests point the proxy at a local port that closes every connection at
+  once, so the download fails at once on any machine.
 - Inside Claude Code's sandbox, whose home folder is read-only, first:
 
   ```
@@ -142,6 +146,10 @@ With the engine built (`cd code-qc && go build -o "$TMPDIR/mcq" .`):
   starts an agent whose child writes 9 MiB to stdout through `millennium_agent`
   and shows the run completes; against an extension that still kills streamed
   runs at the 8 MiB cap, the first test fails with "too much output".
+- Measurements: after a `gate --tier fast` run in an opted-in repository,
+  `"$TMPDIR/mcq" stats` lists the run as a `gate_run` record with each gate's
+  own time, and `"$TMPDIR/mcq" stats --format json` sums the recorded lines.
+  The package's tests: `bash tests/acceptance/run.sh tests/acceptance/measurements-*.test.mjs`.
 
 ## Files and criteria: eval-scoring-and-hardening
 
@@ -300,11 +308,53 @@ Not covered from outside, and why:
   line was consumed — a consumer that stalled or skipped would block or break
   the stream — which the tests assert.
 
+## Files and criteria: loop-measurements
+
+The engine half of `docs/specs/loop-measurements.md` (package P1): the gate
+self-timing, the observe events and the `stats` command. The pi extension half
+(package P2) is out of scope.
+
+| File | Criteria |
+|---|---|
+| `measurements-gate-run.test.mjs` | AC-1: the `gate_run` record of a direct `gate` run, of a Stop and of a SubagentStop, the harness from the hook input, and a blocked run's outcome |
+| `measurements-observe.test.mjs` | AC-2 (`PostToolUse` records a `tool_call`, `MessageEnd` records `llm_usage`, the measurements fields are optional), SR-2 (an unwritable store folder and a store location that cannot exist: the events still exit 0 with no output, the gate report is unchanged, a Stop noises nothing; a control run proves the recording works, so the case cannot pass on an engine that records nothing) |
+| `measurements-stats.test.mjs` | AC-5: the JSON report equals the exact sums of the store's lines, the text report on stderr, `--project` (absolute, relative, paths under it, a path with no records), `--days` bounds, usage errors exit 2 (with a control that the command exists), and no store reports 0 records and exits 0 |
+| `measurements-content-free.test.mjs` | AC-8, SR-5: records of a full event — command text, a `tool_response` with prompt/description/content fields, a secret-looking value, unknown fields — carry none of it, an `agent_run` from a `Task` carrying `modelsUsed` keeps the model names, and every record key is one the record schema's documented fields need |
+| `measurements-corrupt-store.test.mjs` | SR-3: malformed, truncated and garbage lines, a garbage day file, a folder named like one, and an unreadable file: `stats` degrades to the good records, exits 0, never crashes |
+| `measurements-no-network.test.mjs` | AC-7's observable half (SR-1): measurements work with every proxy pointing at a closed port |
+
+Not covered from outside, and why:
+
+- AC-3, AC-4's pi half and the pi wiring: package P2, tested with the pi
+  extension's own tests. AC-4's Claude half (a `Task` `tool_response` becomes
+  an `agent_run` with its duration and token counts) is exercised inside the
+  stats and content-free cases but has no case of its own here.
+- AC-6: the feedback skill and the docs, not the engine's command line.
+- AC-7's guarantee itself (no network package in the measurements path): the
+  spec says it is not testable offline beyond the change's import-allowlist
+  unit test and review. `measurements-no-network.test.mjs` is the guard from
+  outside, and passes on an engine without measurements too.
+- SR-2's "full disk" and SR-3's byte bound: a full disk needs a loop device
+  (root), and the bound's size is not documented; unit tests in the change.
+- SR-4 (the store's trust rules): another user's folder needs root; the
+  `ac13` and `trusted` tests show the state folder's rules, which the store
+  follows.
+- Retention (day files older than 90 days) and the observe path's latency
+  budget: constraints, not ACs; unit tests and measurements in the change.
+- The `usage` field names a `MessageEnd` carries: `docs/cli.md` does not list
+  them. The tests use the names the engine demonstrably records
+  (`input_tokens`, `output_tokens`, `cache_read_tokens`,
+  `cache_write_tokens`); the spec's "a malformed value drops the field, never
+  an error answer" covers the rest, and `measurements AC-2: the measurements fields
+  are optional` shows a bare `MessageEnd` still records.
+
 ## Helpers
 
 `lib/common.mjs` holds the shared helpers, `lib/trusted.mjs` those of the
 `trusted` tests, and `lib/deadlines.mjs` those of the SR-22 to SR-24 tests
 (named pipes, hooks killed from outside, and a look in `/proc` for processes
 a run left; each such test kills what is left in its own folder at its end).
-`lib/lean.mjs` and `lib/pi-host.mjs` are those of the `lean` tests. `ACCEPTANCE_REPO_ROOT` (an absolute path) runs the eval,
+`lib/lean.mjs`, `lib/pi-host.mjs` and `lib/measurements.mjs` are those of the
+`lean`, the pi-extension and the `measurements` tests (the last: the store's
+per-day JSONL files, the observe-event shapes, and the `stats` command). `ACCEPTANCE_REPO_ROOT` (an absolute path) runs the eval,
 launcher, script and document tests against another copy of the repository.

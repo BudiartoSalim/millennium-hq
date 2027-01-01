@@ -36,7 +36,10 @@ type StopRun struct {
 	// Repository names the repository when the Stop's answer must say
 	// which it is (see CheckSession.Stop), and is "" otherwise.
 	Repository string
-	Report     domain.Report
+	// Root is the absolute path of the repository the run checked, which
+	// the measurement record of the run names as its project.
+	Root   string
+	Report domain.Report
 	// Problem is set when the gates could not run at all.
 	Problem error
 	// Note follows the run's report when it did not pass: what the agent

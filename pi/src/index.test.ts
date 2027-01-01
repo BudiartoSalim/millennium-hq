@@ -24,7 +24,7 @@ function setup(env: Record<string, string | undefined>): Setup {
 test("wire registers the handlers and, in the main session, the agent tool", async () => {
   const { pi, handlers, tools } = fakePi();
   wire(pi, setup({}));
-  assert.deepEqual([...handlers.keys()], ["session_start", "before_agent_start", "tool_call", "agent_before_settle"]);
+  assert.deepEqual([...handlers.keys()], ["session_start", "before_agent_start", "tool_call", "agent_before_settle", "tool_execution_end", "message_end"]);
   assert.deepEqual(tools, ["millennium_agent"]);
   const guard = handlers.get("tool_call") as (e: unknown, c: unknown) => Promise<unknown>;
   assert.equal(await guard({ toolName: "read", toolCallId: "c", input: { path: "a" } }, fakeContext()), undefined);
@@ -34,6 +34,14 @@ test("an agent gets no agent tool of its own", () => {
   const { pi, tools } = fakePi();
   wire(pi, setup({ MILLENNIUM_AGENT: "qa-tester" }));
   assert.deepEqual(tools, []);
+});
+
+test("an agent process keeps the guard and settle handlers and sends no observe events", () => {
+  const { pi, handlers } = fakePi();
+  wire(pi, setup({ MILLENNIUM_AGENT: "qa-tester" }));
+  // The full key list pins the guard and settle handlers to the agent too:
+  // an agent without them is ungated and its gate runs go unrecorded.
+  assert.deepEqual([...handlers.keys()], ["session_start", "before_agent_start", "tool_call", "agent_before_settle"]);
 });
 
 test("identity reads the agent from the environment", () => {
@@ -71,9 +79,17 @@ test("setupFor honours pi's and millennium's directory settings, and Git Bash on
 });
 
 test("the entry point wires the extension on every load, as after /reload", () => {
-  for (let load = 0; load < 2; load++) {
-    const { pi, handlers } = fakePi();
-    millennium(pi);
-    assert.equal(handlers.size, 4);
+  // The test process may itself run as an agent; the entry point must wire
+  // the main session's handlers, so the test controls the agent marker.
+  const saved = process.env["MILLENNIUM_AGENT"];
+  delete process.env["MILLENNIUM_AGENT"];
+  try {
+    for (let load = 0; load < 2; load++) {
+      const { pi, handlers } = fakePi();
+      millennium(pi);
+      assert.equal(handlers.size, 6);
+    }
+  } finally {
+    if (saved !== undefined) process.env["MILLENNIUM_AGENT"] = saved;
   }
 });

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"millennium-code-qc/internal/application/port"
 	"millennium-code-qc/internal/domain"
@@ -224,5 +225,33 @@ func TestRunGatesProposalRefusals(t *testing.T) {
 				t.Fatal("gates ran despite the refusal")
 			}
 		})
+	}
+}
+
+// AC-1: the run times itself: every gate carries how long it took, even
+// one that panicked, and the report carries the whole run's, which the
+// gate_run record of the run is made from.
+func TestRunGatesTimesEveryGate(t *testing.T) {
+	repo := &fakeRepo{}
+	slow := &fakeGate{name: "slow", sleep: 30 * time.Millisecond}
+	panicking := &fakeGate{name: "panic", panicked: true}
+	fast := &fakeGate{name: "fast"}
+	uc := NewRunGates(NewLoadConfig(enabledSource(), repo), repo, []port.Gate{slow, panicking, fast})
+
+	report, err := uc.Execute(t.Context(), RunGatesInput{})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if report.DurationMs < 25 {
+		t.Errorf("the run took %d ms, want at least the slow gate's 30 ms less the rounding", report.DurationMs)
+	}
+	if report.Results[0].DurationMs < 25 {
+		t.Errorf("the slow gate took %d ms, want at least 25", report.Results[0].DurationMs)
+	}
+	if report.Results[1].Gate != "panic" || report.Results[1].DurationMs < 0 {
+		t.Errorf("the panicked gate: %+v, want a result that was timed too", report.Results[1])
+	}
+	if report.Results[2].DurationMs < 0 {
+		t.Errorf("the fast gate took %d ms, want a time", report.Results[2].DurationMs)
 	}
 }

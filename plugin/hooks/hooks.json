@@ -1,5 +1,5 @@
 {
-  "description": "millennium: guard every tool call, check the work when an agent stops, and brief each session and subagent, with the guides of the repository's conventions. All hooks run the engine through the launcher, started with /bin/sh so that it runs even if its execute bit is lost; a failing guard blocks the tool call. Shell form, so Windows runs them through Git Bash.",
+  "description": "millennium: guard every tool call, check the work when an agent stops, brief each session and subagent with the guides of the repository's conventions, and measure every completed tool call locally. All hooks run the engine through the launcher, started with /bin/sh so that it runs even if its execute bit is lost; a failing guard blocks the tool call. Shell form, so Windows runs them through Git Bash.",
   "hooks": {
     "PreToolUse": [
       {
@@ -11,6 +11,19 @@
             "shell": "bash",
             "timeout": 30,
             "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh \"${CLAUDE_PLUGIN_ROOT}/scripts/millennium-code-qc\" hook",
+            "shell": "bash",
+            "timeout": 10
           }
         ]
       }

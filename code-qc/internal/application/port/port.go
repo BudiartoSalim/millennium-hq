@@ -314,6 +314,24 @@ type AttemptStore interface {
 	Reset(key string) error
 }
 
+// MeasurementStore keeps the engine's measurement records: it appends them
+// where agents cannot write, and reads them back for `stats`. Measurements
+// are advisory: no verdict, report or exit status depends on them.
+type MeasurementStore interface {
+	// Append writes one record. The error names what failed; no caller
+	// prints it or lets it change an answer: measurements never block work
+	// (SR-2).
+	Append(rec domain.Measurement) error
+	// Records visits the records of the last days days, oldest first,
+	// one at a time: the store streams, so months of records cannot
+	// grow the engine's memory. It cannot fail: malformed lines and
+	// unreadable files are skipped and the reads are bounded, because a
+	// corrupt store must degrade the report, never crash the command
+	// (SR-3). That degradation is the designed behaviour, not an error
+	// swallowed.
+	Records(days int, visit func(rec domain.Measurement))
+}
+
 // ToolLocator finds executables. Locate returns an error describing why none
 // of the tool's names can be run. A trusted tool that only a place agents
 // write offers cannot be: the error then says where it is.

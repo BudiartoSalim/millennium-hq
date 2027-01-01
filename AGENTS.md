@@ -30,8 +30,11 @@ code-qc/                      millennium-code-qc, the code quality engine; Go st
                               Go toolchain; goenv/fakego stands a test binary in for go, for
                               tests only),
                               helperanalyzer (TypeScript and Python helpers, embedded), manifests,
-                              packs (convention packs: the built-in ones embedded, the project's
-                              read from .millennium/conventions), projectfiles, registry,
+                              measurements (the local measurement records: gate runs, tool calls,
+                              subagent runs and token usage; per-day JSONL in the plugin data
+                              directory, kept 90 days, local only), packs (convention packs: the
+                              built-in ones embedded, the project's read from
+                              .millennium/conventions), projectfiles, registry,
                               shellanalyzer, shelltools (bash -n, shellcheck), starter (starts
                               every program: deadline, process group, outcome; KillAll for
                               the hooks' watchdog), statestore,

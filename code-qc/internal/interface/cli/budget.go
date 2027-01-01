@@ -20,13 +20,17 @@ import (
 // pi/src/engine.ts for pi), by 10 s for the guard, 60 s for a Stop and
 // 20 s for a briefing, so that the answer arrives before the harness gives
 // up: Claude Code lets a call through when the guard times out on releases
-// before 2.1.295, and lets the agent stop unchecked when a Stop does.
+// before 2.1.295, and lets the agent stop unchecked when a Stop does. An
+// observe event (a PostToolUse) has no decision to protect — it answers 0
+// whatever happens — so its margin is smaller: the watchdog still answers
+// before the harness kills it.
 var hookBudgets = map[string]time.Duration{
 	"PreToolUse":    20 * time.Second,
 	"Stop":          540 * time.Second,
 	"SubagentStop":  540 * time.Second,
 	"SessionStart":  100 * time.Second,
 	"SubagentStart": 100 * time.Second,
+	"PostToolUse":   6 * time.Second,
 }
 
 // otherBudget is the budget of an event the plugin does not wire, which
@@ -209,7 +213,8 @@ func (e *budgetError) Unwrap() error { return e.cause }
 // with cause, what it was doing then, and returns its exit status: the
 // guard denies the call; a Stop is decided as one whose gates did not
 // pass, with the runs it finished, so the agent is sent back or, after
-// usecase.MaxStopAttempts, let go with the user told; any other event
+// usecase.MaxStopAttempts, let go with the user told; an observe event
+// answers 0 with no output, as one that finished does; any other event
 // fails as it does on an engine failure.
 func (a *App) overBudget(run *hookRun, cause error) int {
 	problem := &budgetError{event: run.event, budget: run.budget, cause: cause}
@@ -219,6 +224,10 @@ func (a *App) overBudget(run *hookRun, cause error) int {
 		err = a.deny("millennium-code-qc: " + problem.Error())
 	case "Stop", "SubagentStop":
 		err = a.stopOverBudget(run, problem)
+	case "PostToolUse", "MessageEnd":
+		// An observe event answers 0 with no output whatever happened to
+		// it: measurements never block, and never noise a session (SR-2).
+		err = nil
 	}
 	if err != nil {
 		fmt.Fprintf(a.stderr, "millennium-code-qc: %v\n", err)

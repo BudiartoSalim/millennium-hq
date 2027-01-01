@@ -13,6 +13,9 @@ type Finding struct {
 type GateResult struct {
 	Gate     string
 	Findings []Finding
+	// DurationMs is how long the gate took, in whole milliseconds. It
+	// feeds the measurement record of the run; no report renders it.
+	DurationMs int64
 }
 
 // Report is the outcome of a gate run.
@@ -33,6 +36,9 @@ type Report struct {
 	// tier did not start (see ToolsNotRun), named on every report so a
 	// pass is never read as theirs.
 	NotRun []ToolNotRun
+	// DurationMs is how long the whole run took, in whole milliseconds.
+	// It feeds the measurement record of the run; no report renders it.
+	DurationMs int64
 }
 
 // Passed reports whether the run lets the change through. A repository that

@@ -55,6 +55,18 @@ the plugin's launcher, exactly as the Claude Code hooks do.
 | `session_start` | The engine briefs an opted-in session (the same text as Claude Code's SessionStart hook, with the guides of the repository's conventions). The briefing, plus how to read the skills in pi, becomes a `millennium` section of every run's system prompt. Agents started by `millennium_agent` load the extension, so they get it too. |
 | `tool_call` | The guard checks `read`, `edit`, `write`, `grep`, `find`, `ls`, `bash` and `powershell`, including calls a codemode script makes. A call the guard cannot check (no engine, a timeout, unexpected output) is blocked. |
 | `agent_before_settle` | When an agent finishes, the fast tier of the gates runs. While it fails, the findings go back to the agent and pi continues the run, up to 3 times in a row; then you get a warning that the work is **not** done. |
+| `tool_execution_end` | Local measurements, main session only: the engine records every successful tool completion as a tool call (tool, duration). The `millennium_agent` tool's result carries the agents' summed token usage, which the engine records as a subagent run. A failing engine call is dropped silently: the session never sees it, and nothing is retried. |
+| `message_end` | Local measurements, main session only: each assistant message's model and token usage are recorded by the engine. A failing engine call is dropped silently. |
+
+The measurements are local only — records live in the engine's plugin data
+directory and hold no content — and are reported by
+[`millennium-code-qc stats`](cli.md#millennium-code-qc-stats). Every event
+pi sends names `harness: "pi"`, so pi's records are never labelled as Claude
+Code's. A process started as an agent (`MILLENNIUM_AGENT` set) sends no
+observe events: the parent's `millennium_agent` tool summarizes that
+process's tool time and token usage once, into the `agent_run` record, so
+they are never counted twice; the agent's own Stop still records its gate
+runs.
 
 Each hook checks the repositories that
 [Which repositories the hooks check](hooks.md#which-repositories-the-hooks-check)
@@ -118,6 +130,8 @@ completed before the check ends.
 - **Resume.** The result names each agent's id; `resume` with that id
   continues the agent with its context (Claude Code's SendMessage), one task
   at a time. Sessions are kept in `~/.pi/agent/millennium/state/agents/`.
+- **Measured.** The tool result carries the agents' summed token usage, so
+  the engine records each run's duration and tokens as a subagent run.
 - **Every agent is guarded.** Each process loads this extension with
   `--extension`, whatever your pi settings say, and gets no agent tool of its
   own.

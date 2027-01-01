@@ -16,6 +16,28 @@ export interface ToolCallResult {
   reason?: string;
 }
 
+/** A tool call's token usage, as pi reports it: nested model calls are summed into the calling tool's result. */
+export interface Usage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+/** A finalized tool call: `result` is what the tool returned, `durationMs` absent when the tool did not run. */
+export interface ToolExecutionEndEvent {
+  toolCallId: string;
+  toolName: string;
+  result: unknown;
+  isError: boolean;
+  durationMs?: number;
+}
+
+/** A finalized message; only assistant messages carry token usage. */
+export interface MessageEndEvent {
+  message: { role: string; usage?: Usage };
+}
+
 /** A message an extension adds to the session at a boundary. */
 export interface CustomMessageDraft {
   type: "custom_message";
@@ -63,6 +85,8 @@ export interface TextContent {
 export interface ToolResult {
   content: TextContent[];
   details: unknown;
+  /** The usage of the tool's nested model calls, when it made any; pi sums it into the session's totals. */
+  usage?: Usage;
 }
 
 /** A tool the extension adds; `parameters` is a JSON Schema. */
@@ -86,5 +110,7 @@ export interface PiAPI {
   on(event: "before_agent_start", handler: (event: BeforeAgentStartEvent, ctx: Context) => Promise<undefined>): void;
   on(event: "tool_call", handler: (event: ToolCallEvent, ctx: Context) => Promise<ToolCallResult | undefined>): void;
   on(event: "agent_before_settle", handler: (event: SettleEvent, ctx: Context) => Promise<SettleResult | undefined>): void;
+  on(event: "tool_execution_end", handler: (event: ToolExecutionEndEvent, ctx: Context) => Promise<void>): void;
+  on(event: "message_end", handler: (event: MessageEndEvent, ctx: Context) => Promise<void>): void;
   registerTool<P>(tool: ToolDefinition<P>): void;
 }

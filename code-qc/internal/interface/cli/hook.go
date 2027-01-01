@@ -31,6 +31,17 @@ type hookInput struct {
 	ToolInput map[string]any `json:"tool_input"`
 	AgentID   string         `json:"agent_id"`
 	AgentType string         `json:"agent_type"`
+	// The measurement fields of the observe events (PostToolUse and
+	// MessageEnd), each decoded on its own and leniently: a malformed
+	// value drops the field, never answers an error, so an observe event
+	// answers 0 whatever it holds. They are raw because a typed field
+	// would fail the whole parse on one malformed value.
+	Harness      json.RawMessage `json:"harness"`
+	DurationMs   json.RawMessage `json:"duration_ms"`
+	ToolUseID    json.RawMessage `json:"tool_use_id"`
+	ToolResponse json.RawMessage `json:"tool_response"`
+	Model        json.RawMessage `json:"model"`
+	Usage        json.RawMessage `json:"usage"`
 }
 
 // hook handles one hook event. It answers with JSON on stdout
@@ -40,8 +51,16 @@ type hookInput struct {
 // answerTime before it, and at the budget a watchdog answers if the hook
 // has not, so the hook answers once, whatever the engine is doing.
 func (a *App) hook(ctx context.Context) int {
-	in, err := readHookInput(a.stdin)
+	in, raw, err := readHookInput(a.stdin)
 	if err != nil {
+		// The observe path answers 0 with no output whatever the event
+		// holds (SR-2), and that promise covers events too large or
+		// malformed for the strict parse: when the raw bytes name an
+		// observe event, the answer is 0 with no output, and the record
+		// drops. Every other event keeps the strict answer, which blocks.
+		if lenientObserveEvent(raw) {
+			return exitPass
+		}
 		fmt.Fprintf(a.stderr, "millennium-code-qc: %v\n", err)
 		return exitBlocked
 	}
@@ -78,6 +97,8 @@ func (a *App) handleEvent(ctx context.Context, run *hookRun, in hookInput) error
 	switch in.Event {
 	case "Stop", "SubagentStop":
 		return a.stopEvent(ctx, run, in)
+	case "PostToolUse", "MessageEnd":
+		return a.observeEvent(in)
 	case "PreToolUse", "SessionStart", "SubagentStart":
 	default:
 		return nil
@@ -96,22 +117,120 @@ func (a *App) handleEvent(ctx context.Context, run *hookRun, in hookInput) error
 	return a.brief(ctx, check, in.Event)
 }
 
-func readHookInput(r io.Reader) (hookInput, error) {
+// readHookInput reads the event from r, bounded, and parses it strictly:
+// the core fields must be there and well formed, as they are for every
+// event that decides something. The raw bytes come back whatever happens,
+// so a refused event can still be checked leniently (see
+// lenientObserveEvent).
+func readHookInput(r io.Reader) (hookInput, []byte, error) {
 	data, err := io.ReadAll(io.LimitReader(r, maxHookInput+1))
 	if err != nil {
-		return hookInput{}, fmt.Errorf("read the hook event: %w", err)
+		return hookInput{}, data, fmt.Errorf("read the hook event: %w", err)
 	}
 	if len(data) > maxHookInput {
-		return hookInput{}, errors.New("the hook event is too large")
+		return hookInput{}, data, errors.New("the hook event is too large")
 	}
 	var in hookInput
 	if err := json.Unmarshal(data, &in); err != nil {
-		return hookInput{}, fmt.Errorf("read the hook event: %w", err)
+		return hookInput{}, data, fmt.Errorf("read the hook event: %w", err)
 	}
 	if in.Cwd == "" || in.Event == "" {
-		return hookInput{}, errors.New("the hook event has no cwd or hook_event_name")
+		return hookInput{}, data, errors.New("the hook event has no cwd or hook_event_name")
 	}
-	return in, nil
+	return in, data, nil
+}
+
+// hookEventNameKey is the key the lenient scan of a refused event looks
+// for: the event's own name.
+const hookEventNameKey = `"hook_event_name"`
+
+// lenientObserveEvent reports whether raw bytes the strict parse refused
+// name an observe event: the event's own hook_event_name field — exactly
+// one occurrence of the key, at the depth the event holds its own keys,
+// reading as PostToolUse or MessageEnd. Observe events answer 0 with no
+// output whatever they hold (SR-2), and a tool whose response outgrows
+// the read cap must not noise the session on every completion, so an
+// observe event too large or malformed to parse still answers 0, with no
+// record. Every other event keeps the strict answer, which blocks. The
+// bytes are untrusted and may be neither JSON nor an event, so the scan
+// walks them the way JSON would — strings and their escapes skipped
+// whole — and reads the key only where the event's own field stands: no
+// occurrence, more than one, one at another depth, one inside a string
+// value, or a malformed read each take the strict answer.
+func lenientObserveEvent(data []byte) bool {
+	depth, keys := 0, 0
+	observe := false
+	for i := 0; i < len(data); i++ {
+		switch data[i] {
+		case '"':
+			end, ok := jsonStringEnd(data, i)
+			if !ok {
+				return keys == 1 && observe
+			}
+			if depth == 1 && string(data[i:end+1]) == hookEventNameKey && jsonColon(data[end+1:]) != nil {
+				keys++
+				observe = observe || observeEventName(data[end+1:])
+			}
+			i = end
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth--
+		}
+	}
+	return keys == 1 && observe
+}
+
+// jsonStringEnd returns the index of the closing quote of the JSON string
+// data[start] opens, where a backslash escapes the character after it, so
+// a `\"` inside the string does not close it. It reports false when the
+// bytes run out first: the document broke off inside the string, as the
+// read cap's truncation does.
+func jsonStringEnd(data []byte, start int) (int, bool) {
+	for i := start + 1; i < len(data); i++ {
+		switch data[i] {
+		case '\\':
+			i++
+		case '"':
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// jsonColon returns rest after the colon that follows a JSON object's
+// key, or nil when rest does not open with one after its whitespace: a
+// string is a key only where a colon follows, never where a value stands.
+func jsonColon(rest []byte) []byte {
+	rest = bytes.TrimLeft(rest, " \t\r\n")
+	if len(rest) == 0 || rest[0] != ':' {
+		return nil
+	}
+	return rest[1:]
+}
+
+// observeEventName reports whether rest, the bytes right after the
+// hook_event_name key, hold the key's value as one of the observe events'
+// names: whitespace, a colon, whitespace, then the name quoted. Only the
+// scan in lenientObserveEvent feeds it, with a candidate found where the
+// event's own key stands, so a key planted inside a string value or at
+// another depth never reaches it: only the event's own field reads as one.
+func observeEventName(rest []byte) bool {
+	rest = jsonColon(rest)
+	if rest == nil {
+		return false
+	}
+	rest = bytes.TrimLeft(rest, " \t\r\n")
+	if len(rest) == 0 || rest[0] != '"' {
+		return false
+	}
+	rest = rest[1:]
+	end := bytes.IndexByte(rest, '"')
+	if end < 0 {
+		return false
+	}
+	name := string(rest[:end])
+	return name == "PostToolUse" || name == "MessageEnd"
 }
 
 // preToolUse decides a tool call: the guard of every repository the
@@ -200,6 +319,7 @@ func (a *App) checkStop(ctx context.Context, run *hookRun, in hookInput) error {
 		runs = check.Stop(ctx)
 	}
 	run.ran(runs)
+	a.recordStopRuns(in, runs)
 	if budgetSpent(ctx) {
 		return nil
 	}

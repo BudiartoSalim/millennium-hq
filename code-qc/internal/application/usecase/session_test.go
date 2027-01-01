@@ -77,12 +77,19 @@ func TestCheckSessionStopsInEveryRepository(t *testing.T) {
 	check := NewCheckSession(SessionRepositories{Project: []HookRepository{project.repository(), enclosing.repository(), quiet.repository()}, Own: own.own()})
 	runs := check.Stop(t.Context())
 	var names []string
+	var roots []string
 	for _, run := range runs {
 		names = append(names, run.Repository)
+		roots = append(roots, run.Root)
 	}
 	want := []string{domain.RepositoryAt("/p/svc"), domain.RepositoryAt("/p"), domain.RepositoryAt("/p/svc/n")}
 	if !slices.Equal(names, want) {
 		t.Fatalf("runs named %q, want %q", names, want)
+	}
+	// The measurement record of a run names its repository as its project.
+	wantRoots := []string{"/p/svc", "/p", "/p/svc/n"}
+	if !slices.Equal(roots, wantRoots) {
+		t.Fatalf("runs rooted at %q, want %q", roots, wantRoots)
 	}
 	for _, f := range []*fakeHooks{project, enclosing, quiet, own} {
 		if f.stops != 1 || f.closed != 1 {

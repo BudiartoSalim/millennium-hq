@@ -3,6 +3,40 @@
 User-facing changes to millennium and its engine, `millennium-code-qc`.
 Releases of the engine are tagged `code-qc/vX.Y.Z` (see docs/releasing.md).
 
+## 0.9.0
+
+Loop measurements: the engine measures where the development loop spends time
+and tokens, and reports it with a new `stats` command. The spec is
+`docs/specs/loop-measurements.md`. The measurement is local only: records
+live in the engine's plugin data directory, hold no content — no prompts, no
+tool arguments, no tool results — and nothing is ever sent anywhere. Every
+write is best-effort: a store that cannot be written changes no verdict, no
+report and no exit status.
+
+### What is measured
+
+- **Gate runs**, with each gate's own time: every `gate` run and every
+  Stop hook records one.
+- **Tool calls**: a new `PostToolUse` hook records every successful tool
+  completion in every opted-in repository, with its duration.
+- **Subagent runs**: Claude Code's `Agent`/`Task` result counters, and in
+  pi the `millennium_agent` tool's agents' summed token usage, with
+  duration and token counts.
+- **Token usage in pi**: the extension records each assistant message's
+  model and token counts.
+
+### New command
+
+- **`millennium-code-qc stats`** aggregates the records: counts and
+  durations by kind, a per-gate time table and token totals, over the last
+  30 days by default (`--project`, `--days`, `--format json`). See
+  docs/cli.md.
+
+### The feedback skill cites measurements
+
+- **`/millennium:feedback`** quotes the `stats` numbers in Cost when the
+  data covers the friction.
+
 ## 0.8.0
 
 Shorter skills, for less code to review and good results on small models. The
