@@ -1,22 +1,13 @@
-// Helpers for the feedback-telemetry acceptance tests (docs/specs/
-// feedback-telemetry.md): the engine's store files — per-day JSONL in the
-// engine's plugin data directory (docs/cli.md, docs/design.md "Telemetry") —
-// observe-event constructors, and the stats command. Node's standard library
-// only.
+// Helpers for the loop-measurements acceptance tests (docs/specs/
+// loop-measurements.md): the engine's store files — per-day JSONL in the
+// engine's plugin data directory (docs/cli.md, docs/design.md
+// "Measurements") — observe-event constructors, and the stats command.
+// Node's standard library only.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import * as c from './common.mjs';
-
-// The store folder the engine writes under its plugin data directory. The
-// tests that place store files themselves (a corrupt line, an old day) need
-// the folder before the engine has written to it, so they use this; the
-// engine's own writes are then found by storeFiles below, and a test fails
-// loudly here if the engine ever stores records somewhere else.
-export function storeFolder(env) {
-  return path.join(env.CLAUDE_PLUGIN_DATA, 'telemetry');
-}
 
 // Every store file the engine wrote under the plugin data directory: the
 // per-day JSONL files (docs/cli.md), found by what they are, wherever the
@@ -136,7 +127,7 @@ export function statsText(env, args = [], opts = {}) {
 // --- SR-5: content-free records ----------------------------------------------
 
 // The record schema, as the public docs name it (docs/cli.md's stats
-// section, docs/design.md "Telemetry", the spec's AC-8): records carry
+// section, docs/design.md "Measurements", the spec's AC-8): records carry
 // only timestamps, kind, harness, project path, session id, gate/tool/
 // model names (including an agent run's list of the models it used),
 // durations, token counts and outcome. These are exactly those key names;

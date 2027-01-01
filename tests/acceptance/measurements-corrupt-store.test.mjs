@@ -1,4 +1,4 @@
-// SR-3 of docs/specs/feedback-telemetry.md: bounded reads. `stats` bounds
+// SR-3 of docs/specs/loop-measurements.md: bounded reads. `stats` bounds
 // bytes read per file and skips malformed lines; a corrupt store degrades
 // the report, never crashes it. Black-box: store files are placed by hand
 // (the store is the user's local data, docs/cli.md) and `stats` is driven
@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as c from './lib/common.mjs';
-import * as t from './lib/telemetry.mjs';
+import * as t from './lib/measurements.mjs';
 
 if (process.platform === 'win32') throw new Error('these tests cover Linux and macOS, as the engine does');
 
@@ -24,7 +24,7 @@ function seeded() {
   return { env, file, good: JSON.parse(line) };
 }
 
-test('telemetry SR-3: malformed, truncated and garbage lines are skipped; the good records stand', () => {
+test('measurements SR-3: malformed, truncated and garbage lines are skipped; the good records stand', () => {
   const { env, file, good } = seeded();
   const truncated = JSON.stringify(good).slice(0, Math.floor(JSON.stringify(good).length / 2));
   const junk = [
@@ -57,7 +57,7 @@ function dayFile(env, daysAgo) {
   return path.join(t.storeDir(env), `${d}.jsonl`);
 }
 
-test('telemetry SR-3: a file of pure garbage reports nothing from it and does not crash', () => {
+test('measurements SR-3: a file of pure garbage reports nothing from it and does not crash', () => {
   const { env } = seeded();
   // A day file inside the window that is nothing but garbage, and a folder
   // named like a store file: neither may take the command down.
@@ -70,7 +70,7 @@ test('telemetry SR-3: a file of pure garbage reports nothing from it and does no
   assert.equal(s.report.records, 1, JSON.stringify(s.report));
 });
 
-test('telemetry SR-3: an unreadable store file is skipped', () => {
+test('measurements SR-3: an unreadable store file is skipped', () => {
   // Root reads anything, so there is nothing to test as root.
   if (process.getuid && process.getuid() === 0) return;
   const { env } = seeded();

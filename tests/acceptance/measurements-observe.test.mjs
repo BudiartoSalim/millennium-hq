@@ -1,4 +1,4 @@
-// AC-2 and SR-2 of docs/specs/feedback-telemetry.md: the engine's hook
+// AC-2 and SR-2 of docs/specs/loop-measurements.md: the engine's hook
 // command takes observe events — Claude Code's PostToolUse and
 // millennium's MessageEnd — records them, and exits 0 with no output; and
 // when the store is unwritable or missing, nothing changes: no verdict, no
@@ -9,11 +9,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as c from './lib/common.mjs';
-import * as t from './lib/telemetry.mjs';
+import * as t from './lib/measurements.mjs';
 
 if (process.platform === 'win32') throw new Error('these tests cover Linux and macOS, as the engine does');
 
-test('telemetry AC-2: a PostToolUse event records a tool_call and exits 0 with no output', () => {
+test('measurements AC-2: a PostToolUse event records a tool_call and exits 0 with no output', () => {
   const repo = c.makeRepo(c.SHELL_CONFIG, { 'README.md': '# repo\n' });
   const env = c.isolatedEnv();
   const ev = t.observeEvent(repo, { tool_name: 'Bash', duration_ms: 1234, tool_use_id: 'toolu_acc1' });
@@ -38,7 +38,7 @@ test('telemetry AC-2: a PostToolUse event records a tool_call and exits 0 with n
   assert.equal(s.report.duration_ms.tool_call, 1234);
 });
 
-test('telemetry AC-2: a MessageEnd event records llm_usage with the model and token counts', () => {
+test('measurements AC-2: a MessageEnd event records llm_usage with the model and token counts', () => {
   const repo = c.makeRepo(c.SHELL_CONFIG, { 'README.md': '# repo\n' });
   const env = c.isolatedEnv();
   const usage = { input_tokens: 100, output_tokens: 50, cache_read_tokens: 10, cache_write_tokens: 5 };
@@ -66,8 +66,8 @@ test('telemetry AC-2: a MessageEnd event records llm_usage with the model and to
   assert.equal(s.report.tokens.total_tokens, 165);
 });
 
-test('telemetry AC-2: the telemetry fields are optional; a bare event still records', () => {
-  // The runtime section of the spec: every telemetry field is optional.
+test('measurements AC-2: the measurements fields are optional; a bare event still records', () => {
+  // The runtime section of the spec: every measurements field is optional.
   const repo = c.makeRepo(c.SHELL_CONFIG, { 'README.md': '# repo\n' });
   const env = c.isolatedEnv();
   const r1 = t.postHook(env, repo, t.observeEvent(repo, { tool_name: 'Read', duration_ms: undefined, tool_use_id: undefined }));
@@ -84,9 +84,9 @@ test('telemetry AC-2: the telemetry fields are optional; a bare event still reco
   assert.equal(recs.filter((x) => x.kind === 'llm_usage')[0].model, 'acc-bare');
 });
 
-test('telemetry SR-2: an unwritable store changes no verdict and noises nothing', () => {
+test('measurements SR-2: an unwritable store changes no verdict and noises nothing', () => {
   // A store folder that is trusted (the test's own, not writable by group or
-  // others) but not writable: every telemetry write fails.
+  // others) but not writable: every measurements write fails.
   const ro = c.mkTemp('acc-ro-');
   fs.chmodSync(ro, 0o555);
   const env = c.isolatedEnv({ CLAUDE_PLUGIN_DATA: ro });
@@ -106,22 +106,22 @@ test('telemetry SR-2: an unwritable store changes no verdict and noises nothing'
   }
 
   // A gate run passes unchanged: the same report as with a writable store,
-  // and nothing telemetry-like printed.
+  // and nothing measurements-like printed.
   const roRun = c.gate(repo, ['--tier', 'fast'], { env });
   assert.equal(roRun.status, 0, roRun.stderr);
   const okRun = c.gate(repo, ['--tier', 'fast'], { env: c.isolatedEnv() });
   assert.equal(okRun.status, 0, okRun.stderr);
-  assert.equal(roRun.stderr, okRun.stderr, 'telemetry changed the gate report');
-  assert.doesNotMatch(roRun.stderr, /telemetry|record|store|stats/i);
+  assert.equal(roRun.stderr, okRun.stderr, 'measurements changed the gate report');
+  assert.doesNotMatch(roRun.stderr, /measurements|record|store|stats/i);
 
   // A Stop hook with an unwritable store: it passes and its stderr carries
-  // no telemetry noise (the counter folder stays writable, so this is only
+  // no measurements noise (the counter folder stays writable, so this is only
   // about the store).
   const state = c.mkTemp('acc-state-');
   const stopEnv = c.isolatedEnv({ CLAUDE_PLUGIN_DATA: ro, MILLENNIUM_STATE_DIR: state });
   const s = t.postHook(stopEnv, repo, t.stopEvent(repo), 120_000);
   assert.equal(s.status, 0, s.stdout + s.stderr);
-  assert.equal(s.stderr, '', 'the Stop hook printed telemetry noise');
+  assert.equal(s.stderr, '', 'the Stop hook printed measurements noise');
   assert.equal(s.stdout, '');
 
   // A store location that cannot exist at all — a path under a regular file
@@ -137,7 +137,7 @@ test('telemetry SR-2: an unwritable store changes no verdict and noises nothing'
 
   // Control: the same events against a writable store are recorded. Without
   // this, the checks above would also pass on an engine that records
-  // nothing at all — the fail-open must be the telemetry's.
+  // nothing at all — the fail-open must be the measurements' own.
   const ctl = c.isolatedEnv();
   for (const ev of events) {
     const r = t.postHook(ctl, repo, ev);

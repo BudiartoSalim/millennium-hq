@@ -1,20 +1,20 @@
-// AC-7 / SR-1 of docs/specs/feedback-telemetry.md: no network I/O exists in
-// the telemetry code path. The guarantee itself — the telemetry and stats
+// AC-7 / SR-1 of docs/specs/loop-measurements.md: no network I/O exists in
+// the measurement code path. The guarantee itself — the measurements and stats
 // packages import no network package, and nothing in the path opens a
 // connection — is asserted in the change's unit tests (an import allowlist)
 // and checked in review; the spec says it is not testable offline beyond
-// that. From outside, the most the telemetry can show is that it works with
+// that. From outside, the most the measurements can show is that it works with
 // every proxy pointing at a closed port: nothing in the path consults a
 // proxy setting or needs a connection. Black-box: the engine built from this
 // checkout by run.sh, its command line.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as c from './lib/common.mjs';
-import * as t from './lib/telemetry.mjs';
+import * as t from './lib/measurements.mjs';
 
 if (process.platform === 'win32') throw new Error('these tests cover Linux and macOS, as the engine does');
 
-test('telemetry AC-7: telemetry works with every proxy pointing at a closed port', () => {
+test('measurements AC-7: measurements work with every proxy pointing at a closed port', () => {
   const dead = 'http://127.0.0.1:1'; // nothing listens there
   const env = c.isolatedEnv({
     HTTP_PROXY: dead,

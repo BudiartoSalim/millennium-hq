@@ -1,4 +1,4 @@
-// AC-1 of docs/specs/feedback-telemetry.md: after any gate run — direct, or
+// AC-1 of docs/specs/loop-measurements.md: after any gate run — direct, or
 // through a Stop/SubagentStop hook — `millennium-code-qc stats` shows a
 // gate_run record for it: timestamp, harness, project, session, tier,
 // outcome, the whole run's duration_ms, and each gate's own duration_ms.
@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as c from './lib/common.mjs';
-import * as t from './lib/telemetry.mjs';
+import * as t from './lib/measurements.mjs';
 
 if (process.platform === 'win32') throw new Error('these tests cover Linux and macOS, as the engine does');
 
@@ -41,7 +41,7 @@ function assertWellFormedGateRun(rec, { session }) {
   if (session !== undefined) assert.equal(rec.session, session, 'the record does not carry the event\'s session');
 }
 
-test('telemetry AC-1: a direct gate run leaves a gate_run record, and stats shows it', () => {
+test('measurements AC-1: a direct gate run leaves a gate_run record, and stats shows it', () => {
   const repo = dirtyRepo();
   const env = c.isolatedEnv();
   const g = c.gate(repo, ['--tier', 'fast'], { env });
@@ -78,7 +78,7 @@ test('telemetry AC-1: a direct gate run leaves a gate_run record, and stats show
   assert.match(txt.stderr, /gate_run: 1, \d+ ms/);
 });
 
-test('telemetry AC-1: a Stop hook run leaves a gate_run record with the event\'s session', () => {
+test('measurements AC-1: a Stop hook run leaves a gate_run record with the event\'s session', () => {
   const repo = dirtyRepo();
   const env = c.isolatedEnv();
   const ev = t.stopEvent(repo);
@@ -99,7 +99,7 @@ test('telemetry AC-1: a Stop hook run leaves a gate_run record with the event\'s
   assert.equal(s.report.duration_ms.gate_run, rec.duration_ms);
 });
 
-test('telemetry AC-1: a SubagentStop hook run leaves a gate_run record', () => {
+test('measurements AC-1: a SubagentStop hook run leaves a gate_run record', () => {
   const repo = dirtyRepo();
   const env = c.isolatedEnv();
   const ev = t.stopEvent(repo, { hook_event_name: 'SubagentStop' });
@@ -112,7 +112,7 @@ test('telemetry AC-1: a SubagentStop hook run leaves a gate_run record', () => {
   assert.equal(t.statsJson(env).report.counts.gate_run, 1);
 });
 
-test('telemetry AC-1: the harness comes from the hook input when the event names one', () => {
+test('measurements AC-1: the harness comes from the hook input when the event names one', () => {
   const repo = dirtyRepo();
   const env = c.isolatedEnv();
   const ev = t.stopEvent(repo, { harness: 'pi' });
@@ -122,7 +122,7 @@ test('telemetry AC-1: the harness comes from the hook input when the event names
   assert.equal(rec.harness, 'pi', 'the harness named in the event is not the one recorded');
 });
 
-test('telemetry AC-1: a blocked gate run is recorded with its outcome', () => {
+test('measurements AC-1: a blocked gate run is recorded with its outcome', () => {
   // A secret-looking file makes the hygiene gate block; the run is measured
   // like any other, with the outcome it ended with.
   const repo = c.makeRepo(c.SHELL_CONFIG, { 'README.md': '# repo\n' });

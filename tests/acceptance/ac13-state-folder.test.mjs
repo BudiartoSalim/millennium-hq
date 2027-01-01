@@ -40,20 +40,20 @@ function newEntries(dir) {
   return fs.readdirSync(dir);
 }
 
-// The engine's telemetry store folder (docs/design.md, "Telemetry"): a run
-// that records anything — every gate run does — creates it in the fallback
-// place beside the state folder, under the same owner-only rules.
-const TELEMETRY = 'millennium-telemetry';
+// The engine's measurements store folder (docs/design.md, "Measurements"):
+// a run that records anything — every gate run does — creates it in the
+// fallback place beside the state folder, under the same owner-only rules.
+const MEASUREMENTS = 'millennium-measurements';
 
 // Learns the state folder's name from a run in an empty TMPDIR, which may
-// also hold the telemetry store folder.
+// also hold the measurements store folder.
 let learned;
 function fallbackName() {
   if (learned) return learned;
   const tmp = c.mkTemp('acc-tmp-');
   const r = stop(failingRepo(), fallbackEnv(tmp));
   const entries = newEntries(tmp);
-  const state = entries.filter((e) => e !== TELEMETRY);
+  const state = entries.filter((e) => e !== MEASUREMENTS);
   assert.equal(state.length, 1, `expected the engine to create one state folder in TMPDIR, found ${JSON.stringify(entries)}; hook said: ${r.stdout}${r.stderr}`);
   learned = state[0];
   return learned;
@@ -64,7 +64,7 @@ test('AC-13 SR-27: the fallback state folder is created owner-only (0700) and ho
   const r = stop(failingRepo(), fallbackEnv(tmp));
   assert.match(r.stdout + r.stderr, /hygiene\/secret/, 'the Stop hook did not report the failing gate');
   const entries = newEntries(tmp);
-  const state = entries.filter((e) => e !== TELEMETRY);
+  const state = entries.filter((e) => e !== MEASUREMENTS);
   assert.equal(state.length, 1, JSON.stringify(entries));
   const dir = path.join(tmp, state[0]);
   const st = fs.lstatSync(dir);
@@ -142,7 +142,7 @@ test('AC-13: with MILLENNIUM_STATE_DIR set, the shared temporary directory is no
   env.MILLENNIUM_STATE_DIR = state;
   const r = stop(failingRepo(), env);
   assert.match(r.stdout + r.stderr, /hygiene\/secret/);
-  // No state folder in TMPDIR; the telemetry store folder may be — it
+  // No state folder in TMPDIR; the measurements store folder may be — it
   // follows the plugin data directory, not MILLENNIUM_STATE_DIR.
-  assert.deepEqual(fs.readdirSync(tmp).filter((e) => e !== TELEMETRY), [], 'the engine wrote a state folder into TMPDIR');
+  assert.deepEqual(fs.readdirSync(tmp).filter((e) => e !== MEASUREMENTS), [], 'the engine wrote a state folder into TMPDIR');
 });
