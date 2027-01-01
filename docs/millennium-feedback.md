@@ -118,3 +118,38 @@
   user-visible output — so the rule is executable everywhere.
 - Backlog: 2026-12-30, the user deferred this entry (U-2 of
   docs/specs/agent-output-accumulation.decisions.md) to focus on the first entry.
+
+## Read-only commands naming protected paths are blocked
+
+- Seen: 3 times, last on 2026-12-31, millennium 0.8.0
+- Part: the PreToolUse guard (the Bash command check)
+- What happened: Three exploratory, read-only shell commands across two QA
+  sessions were blocked because their text named `.millennium` — commands
+  that only read, or only built scratch fixtures. The sanctioned way out
+  (the test helpers' fixture builders, the node-script pattern) existed and
+  was used, but each block cost a detour.
+- Cost: time; three detours across two QA sessions.
+- Likely cause (a guess): the guard refuses command values naming a
+  protected path even when the command cannot write to it; the text scan
+  cannot tell a read from a write.
+- Suggestion: let commands that only read a protected path through, or give
+  agents a sanctioned read route that never trips the scan, so exploratory
+  work does not pay for the write protection.
+
+## No sanctioned route to test the pi extension against a real pi
+
+- Seen: 1 time, last on 2026-12-31, millennium 0.8.0
+- Part: the PreToolUse guard (the harness settings) and the pi docs
+- What happened: A QA session could not load the change's pi extension into
+  a real pi: `pi install <worktree>` writes `.pi/settings.json`, a protected
+  harness setting the guard denies, and no documented route replaces it. The
+  pi-side end-to-end verification stayed at contract level; the extension's
+  events were exercised only through the engine's hook protocol.
+- Cost: one verification deferred to after the release.
+- Likely cause (a guess): installing a plugin into a local pi necessarily
+  writes harness settings, which agents are denied; the docs describe
+  manual end-to-end runs from earlier changes without a route an agent
+  session can use.
+- Suggestion: document a testing route for the extension — an env or config
+  way to load it into a pi run without installing, or an explicit user-run
+  install step in docs/pi.md — so QA can verify the pi half end to end.
