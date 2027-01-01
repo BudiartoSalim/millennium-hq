@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -61,18 +62,40 @@ func TestStatsCommandJSON(t *testing.T) {
 	}
 }
 
+// statsProjectPath resolves name the way the stats command resolves its
+// --project argument — filepath.Abs and Clean against the working
+// directory — so a test's records, argument and expected report line
+// agree on every platform.
+func statsProjectPath(t *testing.T, name string) string {
+	t.Helper()
+	abs, err := filepath.Abs(name)
+	if err != nil {
+		t.Fatalf("resolve %q: %v", name, err)
+	}
+	return filepath.Clean(abs)
+}
+
 // The project filter and the days reach the store: only the records of
-// the project and of folders under it, over the days asked.
+// the project and of folders under it, over the days asked. The records,
+// the argument and the expected scope line come from one base resolved
+// the way the command resolves --project, so they agree on every platform.
 func TestStatsCommandProjectAndDays(t *testing.T) {
-	store := &memoryMeasurements{records: statsRecords()}
+	repo, other := statsProjectPath(t, "repo-under-test"), statsProjectPath(t, "other-under-test")
+	records := []domain.Measurement{
+		{Kind: domain.KindGateRun, Project: repo, DurationMs: 100, Gates: []domain.GateTiming{{Gate: "structure", DurationMs: 100}}},
+		{Kind: domain.KindToolCall, Project: repo, DurationMs: 7, Tool: "Bash"},
+		{Kind: domain.KindToolCall, Project: other, DurationMs: 5, Tool: "Edit"},
+		{Kind: domain.KindLlmUsage, Project: repo, Model: "m", Tokens: &domain.Tokens{Total: 12, Input: 7, Output: 5}},
+	}
+	store := &memoryMeasurements{records: records}
 	h := &harness{measurements: store}
-	if code := h.run(t, "stats", "--project", "/repo", "--days", "7"); code != 0 {
+	if code := h.run(t, "stats", "--project", repo, "--days", "7"); code != 0 {
 		t.Fatalf("exit %d; stderr %q", code, h.stderr.String())
 	}
 	if store.days != 7 {
 		t.Errorf("the store was asked for %d days, want 7", store.days)
 	}
-	if !strings.Contains(h.stderr.String(), "project /repo") || !strings.Contains(h.stderr.String(), "3 records") {
+	if !strings.Contains(h.stderr.String(), "project "+repo) || !strings.Contains(h.stderr.String(), "3 records") {
 		t.Errorf("the report lacks the filter or the count:\n%s", h.stderr.String())
 	}
 }
