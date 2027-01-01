@@ -1,7 +1,8 @@
-# Feedback telemetry: measuring the development loop
+# Loop measurements: measuring the development loop
 
-Status: draft, awaiting user confirmation (Risk tier, Size, U-3..U-6 in
-feedback-telemetry.decisions.md).
+Status: implemented on branch feat/loop-measurements (2026-12-31); the full
+history — decisions, evidence and every finding — is in
+loop-measurements.decisions.md.
 
 ## Goal
 
@@ -12,7 +13,7 @@ measured` and nothing measures. The working hypothesis to test: the quality
 gates dominate the loop.
 
 The measurement is **local only**: records are appended to files in the
-engine's plugin data directory. No telemetry is sent anywhere; the engine
+engine's plugin data directory. No measurement leaves the machine; the engine
 performs no network I/O for anything in this change (U-1).
 
 ## Acceptance criteria
@@ -36,7 +37,7 @@ performs no network I/O for anything in this change (U-1).
   interrupts or noises the session.
 - **AC-4**: Subagent runs are recorded as `agent_run` with duration and token
   counts: from Claude Code's `Task`/`Agent` `PostToolUse` `tool_response`
-  telemetry ([E-1](feedback-telemetry.decisions.md)) and from pi's nested
+  counters ([E-1](loop-measurements.decisions.md)) and from pi's nested
   usage on the agent tool's `tool_execution_end` [E-2].
 - **AC-5**: `millennium-code-qc stats [--project PATH] [--days N]
   [--format text|json]` aggregates the store: counts and totals by kind
@@ -45,7 +46,7 @@ performs no network I/O for anything in this change (U-1).
 - **AC-6**: `docs/millennium-feedback.md`'s skill (`/feedback`) instructs the
   writer to cite `stats` output in `Cost` when data covers the friction, and
   the docs describe the command and the store.
-- **AC-7**: No network I/O exists in the telemetry code path: the telemetry
+- **AC-7**: No network I/O exists in the measurement code path: the measurements
   and stats packages import no network packages, and no code in the change
   opens a connection (SR-1).
 - **AC-8**: No record contains conversation content: the record types have no
@@ -59,9 +60,9 @@ performs no network I/O for anything in this change (U-1).
   covers tokens natively; Claude users keep `/cost` and `/status`. Revisit as
   a follow-up if Claude-side data proves needed (R-3).
 - Sending, syncing or exporting data anywhere. Local files, read locally.
-- A config knob to disable telemetry. The store holds no content (SR-5) and
+- A config knob to disable the measurements. The store holds no content (SR-5) and
   lives where agents cannot write on sandboxes; a knob is a possible follow-up.
-- Changing any gate's verdict, budget or output. Telemetry never gates work.
+- Changing any gate's verdict, budget or output. The measurements never gate work.
 - Measuring the user's non-millennium tools.
 
 ## Constraints
@@ -86,7 +87,7 @@ performs no network I/O for anything in this change (U-1).
 - Linux and macOS (where the engine builds and verify.sh runs); Windows via
   WSL. Shells: POSIX sh (launcher), bash (acceptance tests).
 - Claude Code: `PostToolUse` `duration_ms` and the `Agent`/`Task`
-  `tool_response` telemetry fields are documented but version-gated; the
+  `tool_response` counters are documented but version-gated; the
   minimum version is **not verified** and the engine treats every one of
   these fields as optional. `transcript_path` exists on all events.
 - pi: extension API as documented in pi 1.11.0's `docs/extensions.md`
@@ -107,14 +108,14 @@ user can delete at any time). The user confirms the tier.
 
 ## Size
 
-Planned: roughly 650 production lines — engine ~450 (telemetry store, domain
+Planned: roughly 650 production lines — engine ~450 (measurements store, domain
 record types, gate self-timing, observe events, `stats`), pi ~120 (two
 listeners and their translation), skill and docs ~80 — as one change with two
 sequential packages (engine first, pi second, each merged and gated before
 the next starts).
 
 Actuals: P1 (engine) landed at **1,081 production lines** (plus 1,083 test
-lines, [U-7](feedback-telemetry.decisions.md)): the estimate missed the
+lines, [U-7](loop-measurements.decisions.md)): the estimate missed the
 lenient observe parsing, the stats aggregation, the statestore trust-rule
 extraction and the retention scheme. The user confirmed continuing with the
 planned packages. Final actuals after the fix rounds and the review:
@@ -137,7 +138,7 @@ and to show the user where the loop is slow.
   event carries `transcript_path`; `PostToolUse` carries `duration_ms`;
   `Agent`/`Task` `tool_response` carries `totalTokens`, `totalDurationMs`,
   `totalToolUseCount`, `usage`, `modelsUsed`. Needed: the first two plus the
-  Agent telemetry. Not needed: transcript parsing (non-goal).
+  Agent counters. Not needed: transcript parsing (non-goal).
 - pi extension API ([E-2]): `message_end` on assistant messages carries
   `usage` (input/output/cache tokens, cost); `tool_execution_end` carries
   `durationMs` and `usage` summed over nested calls. Needed: both.
@@ -149,7 +150,7 @@ and to show the user where the loop is slow.
 
 ### Options surveyed
 
-A. Engine-side local telemetry, phased (chosen). The engine self-times gate
+A. Engine-side local measurements, phased (chosen). The engine self-times gate
 runs, accepts observe events (`PostToolUse`, `MessageEnd`) through its
 existing `hook` command, stores records in the plugin data directory, and
 reports via `stats`. Harnesses stay thin adapters.
@@ -160,7 +161,7 @@ question.
 
 ### Chosen approach
 
-1. **Engine: store and records.** A `telemetry` infrastructure package
+1. **Engine: store and records.** A `measurements` infrastructure package
    appends one JSON line per record to per-day files in the engine's private
    locations (the same trusted-directory rules as `statestore`). Domain
    defines the record kinds: `gate_run`, `tool_call`, `agent_run`,
@@ -176,7 +177,7 @@ question.
    and `MessageEnd` cases: parse the bounded input, append one record,
    answer 0 with no output. They run no gates and load no config. The input
    gains the optional fields `duration_ms`, `tool_use_id`, `tool_response`
-   (telemetry counters only, from `Task`/`Agent` results) and the `MessageEnd`
+   (the named counters only, from `Task`/`Agent` results) and the `MessageEnd`
    payload (`model`, `usage`).
 4. **Engine: `stats` command.** Bounded reads (SR-3) over the store, filtered
    by project and days, aggregating counts, totals and per-gate times; text
@@ -194,7 +195,7 @@ question.
    tool's `tool_execution_end` carries the subagent's nested usage, becoming
    an `agent_run` record.
 7. **Feedback skill and docs.** The feedback skill's Cost step cites `stats`;
-   `docs/cli.md` documents `stats`; `docs/design.md` gains a short telemetry
+   `docs/cli.md` documents `stats`; `docs/design.md` gains a short Measurements
    section (local-only, fail-open as an explicit exception to fail-closed,
    protocol superset); `docs/pi.md` lists the new events.
 
@@ -206,12 +207,12 @@ the tier, size handling and U-3..U-6 await confirmation with this spec.
 
 ## Security requirements
 
-- **SR-1**: No network I/O in the telemetry path. The telemetry and stats
+- **SR-1**: No network I/O in the measurement path. The measurements and stats
   packages and everything they call perform no network operation; verified by
   review and the zero-third-party-dependency rule. Test: none possible
   offline beyond review; the package import list is asserted in a test where
   the analyzer allows it, otherwise a reviewer checks it.
-- **SR-2**: Fail-open. A telemetry write failure (unwritable directory, full
+- **SR-2**: Fail-open. A store write failure (unwritable directory, full
   disk, corrupt or missing files) never changes a gate verdict, never exits
   2, and never prints on a Stop hook's stderr. Test that fails when the
   protection is removed: a fake store that fails every write must still yield
