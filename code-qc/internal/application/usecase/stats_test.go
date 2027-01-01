@@ -3,6 +3,7 @@ package usecase
 import (
 	"go/parser"
 	"go/token"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"testing"
@@ -86,18 +87,22 @@ func TestStatsTokenTotals(t *testing.T) {
 
 // The project filter keeps the records of the project and of folders
 // under it, and nothing else: a record without a project matches no
-// filter, and a longer name with the same prefix is not under it.
+// filter, and a longer name with the same prefix is not under it. The
+// paths are joined from the root, so filter and records share the
+// platform's separator, which matchesProject compares with.
 func TestStatsProjectFilter(t *testing.T) {
+	root := string(filepath.Separator)
+	a := filepath.Join(root, "a")
 	store := &memoryMeasurements{records: []domain.Measurement{
-		{Kind: domain.KindToolCall, Project: "/a"},
-		{Kind: domain.KindToolCall, Project: "/a/b"},
-		{Kind: domain.KindToolCall, Project: "/ab"},
-		{Kind: domain.KindToolCall, Project: "/b"},
+		{Kind: domain.KindToolCall, Project: a},
+		{Kind: domain.KindToolCall, Project: filepath.Join(a, "b")},
+		{Kind: domain.KindToolCall, Project: filepath.Join(root, "ab")},
+		{Kind: domain.KindToolCall, Project: filepath.Join(root, "b")},
 		{Kind: domain.KindToolCall},
 	}}
-	result := NewStats(store).Execute(StatsInput{Days: 30, Project: "/a"})
+	result := NewStats(store).Execute(StatsInput{Days: 30, Project: a})
 	if result.Records != 2 {
-		t.Fatalf("records = %d, want 2 (/a and /a/b)", result.Records)
+		t.Fatalf("records = %d, want 2 (%s and its folder %s)", result.Records, a, filepath.Join(a, "b"))
 	}
 	all := NewStats(store).Execute(StatsInput{Days: 30})
 	if all.Records != 5 {

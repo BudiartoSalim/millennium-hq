@@ -54,13 +54,13 @@ func TestPrivateLocations(t *testing.T) {
 	}{
 		{"every place", "/state", "/data", true,
 			func(string, string) string { return "/state" }, domain.StateFolderChosen,
-			func(string, string) string { return "/data/measurements" }, domain.StateFolderChosen,
+			func(string, string) string { return filepath.Join("/data", "measurements") }, domain.StateFolderChosen,
 			func(cache, tmp string) []string {
 				return []string{filepath.Join("/data", "runs"), filepath.Join(cache, "millennium", "runs"), tmp}
 			}},
 		{"the plugin's data directory", "", "/data", true,
 			func(string, string) string { return filepath.Join("/data", "state") }, domain.StateFolderChosen,
-			func(string, string) string { return "/data/measurements" }, domain.StateFolderChosen,
+			func(string, string) string { return filepath.Join("/data", "measurements") }, domain.StateFolderChosen,
 			func(cache, tmp string) []string {
 				return []string{filepath.Join("/data", "runs"), filepath.Join(cache, "millennium", "runs"), tmp}
 			}},
@@ -70,7 +70,7 @@ func TestPrivateLocations(t *testing.T) {
 			func(cache, tmp string) []string { return []string{filepath.Join(cache, "millennium", "runs"), tmp} }},
 		{"the plugin's data directory, no user cache directory", "", "/data", false,
 			func(string, string) string { return filepath.Join("/data", "state") }, domain.StateFolderChosen,
-			func(string, string) string { return "/data/measurements" }, domain.StateFolderChosen,
+			func(string, string) string { return filepath.Join("/data", "measurements") }, domain.StateFolderChosen,
 			func(_, tmp string) []string { return []string{filepath.Join("/data", "runs"), tmp} }},
 		{"MILLENNIUM_STATE_DIR alone", "/state", "", false,
 			func(string, string) string { return "/state" }, domain.StateFolderChosen,
