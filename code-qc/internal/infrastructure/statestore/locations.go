@@ -8,7 +8,7 @@ import (
 )
 
 // Locations are where the engine keeps the files agents must not write:
-// the hooks' state folder, the telemetry records and the bases of each
+// the hooks' state folder, the measurement records and the bases of each
 // test run's reports. All take the most private place available, in one
 // order: the plugin's data directory (CLAUDE_PLUGIN_DATA), which Claude
 // Code gives its hooks and sandboxed agents cannot write, then the user
@@ -23,15 +23,15 @@ type Locations struct {
 	// Place says whether State is the fallback, which the store checks
 	// before it trusts it (domain.StateFolderSharedTemp).
 	Place domain.StateFolderPlace
-	// Telemetry is where the engine appends its measurement records:
-	// "telemetry" in the first private base, else the fallback in the
+	// Measurements is where the engine appends its measurement records:
+	// "measurements" in the first private base, else the fallback in the
 	// temporary directory, which the store checks before it trusts it.
 	// MILLENNIUM_STATE_DIR does not move it: it names the state folder
 	// alone.
-	Telemetry string
-	// TelemetryPlace says whether Telemetry is the fallback, which is
+	Measurements string
+	// MeasurementsPlace says whether Measurements is the fallback, which is
 	// checked before it is used (domain.StateFolderSharedTemp).
-	TelemetryPlace domain.StateFolderPlace
+	MeasurementsPlace domain.StateFolderPlace
 	// ReportBases are where test reports go, most private first, the
 	// temporary directory last; the runner takes the first it can create a
 	// directory in.
@@ -42,8 +42,8 @@ type Locations struct {
 func PrivateLocations() Locations {
 	bases := privateBases()
 	state, place := stateFolder(bases)
-	telemetry, telemetryPlace := telemetryFolder(bases)
-	return Locations{State: state, Place: place, Telemetry: telemetry, TelemetryPlace: telemetryPlace, ReportBases: reportBases(bases)}
+	measurements, measurementsPlace := measurementsFolder(bases)
+	return Locations{State: state, Place: place, Measurements: measurements, MeasurementsPlace: measurementsPlace, ReportBases: reportBases(bases)}
 }
 
 // stateFolder is MILLENNIUM_STATE_DIR when set, else "state" in the first
@@ -58,13 +58,13 @@ func stateFolder(bases []string) (string, domain.StateFolderPlace) {
 	return filepath.Join(os.TempDir(), "millennium-state"), domain.StateFolderSharedTemp
 }
 
-// telemetryFolder is "telemetry" in the first of bases, chosen; else the
+// measurementsFolder is "measurements" in the first of bases, chosen; else the
 // fallback in the temporary directory.
-func telemetryFolder(bases []string) (string, domain.StateFolderPlace) {
+func measurementsFolder(bases []string) (string, domain.StateFolderPlace) {
 	if len(bases) > 0 {
-		return filepath.Join(bases[0], "telemetry"), domain.StateFolderChosen
+		return filepath.Join(bases[0], "measurements"), domain.StateFolderChosen
 	}
-	return filepath.Join(os.TempDir(), "millennium-telemetry"), domain.StateFolderSharedTemp
+	return filepath.Join(os.TempDir(), "millennium-measurements"), domain.StateFolderSharedTemp
 }
 
 // reportBases is "runs" in each of bases, then the temporary directory.

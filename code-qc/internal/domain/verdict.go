@@ -14,7 +14,7 @@ type GateResult struct {
 	Gate     string
 	Findings []Finding
 	// DurationMs is how long the gate took, in whole milliseconds. It
-	// feeds the telemetry record of the run; no report renders it.
+	// feeds the measurement record of the run; no report renders it.
 	DurationMs int64
 }
 
@@ -37,7 +37,7 @@ type Report struct {
 	// pass is never read as theirs.
 	NotRun []ToolNotRun
 	// DurationMs is how long the whole run took, in whole milliseconds.
-	// It feeds the telemetry record of the run; no report renders it.
+	// It feeds the measurement record of the run; no report renders it.
 	DurationMs int64
 }
 

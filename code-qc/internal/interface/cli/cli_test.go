@@ -93,7 +93,7 @@ type harness struct {
 	applier        *fakeApplier
 	discover       *fakeDiscover
 	conventions    *fakeConventions
-	telemetry      *memoryTelemetry
+	measurements   *memoryMeasurements
 	root           string
 	localDir       string
 	worktrees      []string
@@ -155,8 +155,8 @@ func (h *harness) run(t *testing.T, args ...string) int {
 	if !h.noAttempts {
 		app.WithStopAttempts(usecase.NewStopAttempts(h.attempts))
 	}
-	if h.telemetry != nil {
-		app.WithTelemetry(h.telemetry).WithStats(usecase.NewStats(h.telemetry))
+	if h.measurements != nil {
+		app.WithMeasurements(h.measurements).WithStats(usecase.NewStats(h.measurements))
 	}
 	app.terminal = func() bool { return h.terminal }
 	return app.Run(t.Context(), args)
@@ -316,14 +316,14 @@ func TestGatePassesFlagsToUseCase(t *testing.T) {
 // nothing.
 func TestGateCommandRecordsGateRun(t *testing.T) {
 	report := domain.Report{Enabled: true, DurationMs: 45, Results: []domain.GateResult{{Gate: "structure", DurationMs: 30}}}
-	h := &harness{gates: &fakeGates{report: report}, root: "/repo", telemetry: &memoryTelemetry{}}
+	h := &harness{gates: &fakeGates{report: report}, root: "/repo", measurements: &memoryMeasurements{}}
 	if code := h.run(t, "gate"); code != 0 {
 		t.Fatalf("exit %d; stderr %q", code, h.stderr.String())
 	}
-	if len(h.telemetry.records) != 1 {
-		t.Fatalf("records = %+v, want one", h.telemetry.records)
+	if len(h.measurements.records) != 1 {
+		t.Fatalf("records = %+v, want one", h.measurements.records)
 	}
-	rec := h.telemetry.records[0]
+	rec := h.measurements.records[0]
 	if rec.Kind != domain.KindGateRun || rec.Harness != "cli" || rec.Session != "" || rec.Project != "/repo" {
 		t.Fatalf("record = %+v, want the direct run of /repo", rec)
 	}
@@ -334,12 +334,12 @@ func TestGateCommandRecordsGateRun(t *testing.T) {
 		t.Errorf("record's gates = %+v, want structure at 30 ms", rec.Gates)
 	}
 
-	notEnabled := &harness{gates: &fakeGates{report: domain.Report{}}, telemetry: &memoryTelemetry{}}
+	notEnabled := &harness{gates: &fakeGates{report: domain.Report{}}, measurements: &memoryMeasurements{}}
 	if code := notEnabled.run(t, "gate"); code != 0 {
 		t.Fatalf("exit %d", code)
 	}
-	if len(notEnabled.telemetry.records) != 0 {
-		t.Fatalf("records = %+v, want none for a run that executed no gates", notEnabled.telemetry.records)
+	if len(notEnabled.measurements.records) != 0 {
+		t.Fatalf("records = %+v, want none for a run that executed no gates", notEnabled.measurements.records)
 	}
 }
 
@@ -347,22 +347,22 @@ func TestGateCommandRecordsGateRun(t *testing.T) {
 // field: a project path past maxPathBytes records "", never a fragment.
 func TestGateRunProjectIsBounded(t *testing.T) {
 	report := domain.Report{Enabled: true, DurationMs: 1, Results: []domain.GateResult{{Gate: "structure", DurationMs: 1}}}
-	h := &harness{gates: &fakeGates{report: report}, root: "/" + strings.Repeat("p", maxPathBytes), telemetry: &memoryTelemetry{}}
+	h := &harness{gates: &fakeGates{report: report}, root: "/" + strings.Repeat("p", maxPathBytes), measurements: &memoryMeasurements{}}
 	if code := h.run(t, "gate"); code != 0 {
 		t.Fatalf("exit %d; stderr %q", code, h.stderr.String())
 	}
-	if len(h.telemetry.records) != 1 || h.telemetry.records[0].Project != "" {
-		t.Fatalf("record = %+v, want the over-long project dropped", h.telemetry.records)
+	if len(h.measurements.records) != 1 || h.measurements.records[0].Project != "" {
+		t.Fatalf("record = %+v, want the over-long project dropped", h.measurements.records)
 	}
 }
 
 // SR-2: a store that fails every write leaves the gate's report and exit
-// status unchanged. This fails the moment a telemetry error reaches the
+// status unchanged. This fails the moment a measurements error reaches the
 // command's answer.
 func TestGateCommandUnchangedWhenStoreFails(t *testing.T) {
 	blocked := domain.Report{Enabled: true, Results: []domain.GateResult{{Gate: "toolchain", Findings: []domain.Finding{{Gate: "toolchain", Rule: "tool-missing", Message: "go is required", File: "main.go", Line: 3}}}}}
-	for _, store := range []*memoryTelemetry{{err: errors.New("disk full")}, {panics: true}} {
-		h := &harness{gates: &fakeGates{report: blocked}, telemetry: store}
+	for _, store := range []*memoryMeasurements{{err: errors.New("disk full")}, {panics: true}} {
+		h := &harness{gates: &fakeGates{report: blocked}, measurements: store}
 		if code := h.run(t, "gate"); code != 2 || !strings.Contains(h.stderr.String(), "[toolchain/tool-missing]") {
 			t.Fatalf("exit %d, stderr %q", code, h.stderr.String())
 		}

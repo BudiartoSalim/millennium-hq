@@ -15,7 +15,7 @@ import (
 // no output. The observe path builds no dependencies: it runs no gates and
 // loads no config.
 func TestPostToolUseHook(t *testing.T) {
-	h := &harness{telemetry: &memoryTelemetry{}}
+	h := &harness{measurements: &memoryMeasurements{}}
 	code, out := runHook(t, h, map[string]any{
 		"hook_event_name": "PostToolUse", "cwd": "/repo", "session_id": "s",
 		"tool_name": "Bash", "duration_ms": 12, "tool_use_id": "toolu_1",
@@ -26,10 +26,10 @@ func TestPostToolUseHook(t *testing.T) {
 	if h.gotDir != "" {
 		t.Fatalf("the observe path built dependencies in %q", h.gotDir)
 	}
-	if len(h.telemetry.records) != 1 {
-		t.Fatalf("records = %+v, want one", h.telemetry.records)
+	if len(h.measurements.records) != 1 {
+		t.Fatalf("records = %+v, want one", h.measurements.records)
 	}
-	rec := h.telemetry.records[0]
+	rec := h.measurements.records[0]
 	if rec.Kind != domain.KindToolCall || rec.Tool != "Bash" || rec.DurationMs != 12 || rec.ToolUseID != "toolu_1" {
 		t.Errorf("record = %+v, want the tool call with its duration and id", rec)
 	}
@@ -41,7 +41,7 @@ func TestPostToolUseHook(t *testing.T) {
 // A MessageEnd event appends one llm_usage record: the model and the token
 // counts, with the total summed from the counters.
 func TestMessageEndHook(t *testing.T) {
-	h := &harness{telemetry: &memoryTelemetry{}}
+	h := &harness{measurements: &memoryMeasurements{}}
 	code, out := runHook(t, h, map[string]any{
 		"hook_event_name": "MessageEnd", "cwd": "/repo", "session_id": "s", "harness": "pi",
 		"model": "claude-x",
@@ -50,10 +50,10 @@ func TestMessageEndHook(t *testing.T) {
 	if code != 0 || out != nil || h.stdout.Len() != 0 || h.stderr.Len() != 0 {
 		t.Fatalf("exit %d, output %v", code, out)
 	}
-	if len(h.telemetry.records) != 1 {
-		t.Fatalf("records = %+v, want one", h.telemetry.records)
+	if len(h.measurements.records) != 1 {
+		t.Fatalf("records = %+v, want one", h.measurements.records)
 	}
-	rec := h.telemetry.records[0]
+	rec := h.measurements.records[0]
 	tokens := rec.Tokens
 	if rec.Kind != domain.KindLlmUsage || rec.Model != "claude-x" || rec.Harness != "pi" || tokens == nil {
 		t.Fatalf("record = %+v, want the message's usage", rec)
@@ -63,11 +63,11 @@ func TestMessageEndHook(t *testing.T) {
 	}
 }
 
-// A PostToolUse carrying subagent telemetry is an agent_run: the run's own
+// A PostToolUse carrying subagent counters is an agent_run: the run's own
 // wall clock wins over the event's duration, and totalTokens, the final
 // API request only, wins over the usage breakdown's sum.
-func TestPostToolUseAgentTelemetry(t *testing.T) {
-	h := &harness{telemetry: &memoryTelemetry{}}
+func TestPostToolUseAgentCounters(t *testing.T) {
+	h := &harness{measurements: &memoryMeasurements{}}
 	code, _ := runHook(t, h, map[string]any{
 		"hook_event_name": "PostToolUse", "cwd": "/repo", "session_id": "s", "tool_name": "Task", "duration_ms": 100,
 		"tool_response": map[string]any{
@@ -76,10 +76,10 @@ func TestPostToolUseAgentTelemetry(t *testing.T) {
 			"modelsUsed": []any{"m1", "m2"},
 		},
 	})
-	if code != 0 || len(h.telemetry.records) != 1 {
-		t.Fatalf("exit %d, records = %+v", code, h.telemetry.records)
+	if code != 0 || len(h.measurements.records) != 1 {
+		t.Fatalf("exit %d, records = %+v", code, h.measurements.records)
 	}
-	rec := h.telemetry.records[0]
+	rec := h.measurements.records[0]
 	if rec.Kind != domain.KindAgentRun || rec.Tool != "Task" || rec.DurationMs != 9000 || rec.ToolUseCount != 3 {
 		t.Fatalf("record = %+v, want the subagent run", rec)
 	}
@@ -92,21 +92,21 @@ func TestPostToolUseAgentTelemetry(t *testing.T) {
 	}
 }
 
-// malformedCase is one event with malformed telemetry fields, and what it
+// malformedCase is one event with malformed measurement fields, and what it
 // records: nothing when it had nothing to record, and one record keeping
 // the fields that parsed.
 type malformedCase struct {
 	name         string
 	event        map[string]any
 	wantRecorded bool
-	wantKind     domain.TelemetryKind
+	wantKind     domain.MeasurementKind
 	wantDuration int64
 	wantHarness  string
 	wantID       string
 	wantModels   int
 }
 
-// Malformed telemetry values drop the field, never answer an error: every
+// Malformed measurement values drop the field, never answer an error: every
 // case exits 0 with no output, and the record keeps what parsed. An event
 // with nothing to record records nothing.
 func TestObserveDropsMalformedFields(t *testing.T) {
@@ -123,12 +123,12 @@ func TestObserveDropsMalformedFields(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := &harness{telemetry: &memoryTelemetry{}}
+			h := &harness{measurements: &memoryMeasurements{}}
 			tt.event["hook_event_name"] = "PostToolUse"
 			tt.event["cwd"] = "/repo"
 			code, out := runHook(t, h, tt.event)
 			assertObserveAnswer(t, h, code, out)
-			assertDroppedFields(t, h.telemetry.records, tt)
+			assertDroppedFields(t, h.measurements.records, tt)
 		})
 	}
 }
@@ -136,7 +136,7 @@ func TestObserveDropsMalformedFields(t *testing.T) {
 // assertDroppedFields checks what an event with malformed fields records:
 // nothing when it had nothing to record, and one record keeping the fields
 // that parsed, in the kind the counters chose.
-func assertDroppedFields(t *testing.T, records []domain.TelemetryRecord, tt malformedCase) {
+func assertDroppedFields(t *testing.T, records []domain.Measurement, tt malformedCase) {
 	t.Helper()
 	if !tt.wantRecorded {
 		if len(records) != 0 {
@@ -171,19 +171,19 @@ func TestObserveToolNameBound(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := &harness{telemetry: &memoryTelemetry{}}
+			h := &harness{measurements: &memoryMeasurements{}}
 			code, out := runHook(t, h, map[string]any{
 				"hook_event_name": "PostToolUse", "cwd": "/repo", "tool_name": tt.tool,
 			})
 			assertObserveAnswer(t, h, code, out)
-			assertToolNameOutcome(t, h.telemetry.records, tt.wantRecorded, tt.tool)
+			assertToolNameOutcome(t, h.measurements.records, tt.wantRecorded, tt.tool)
 		})
 	}
 }
 
 // assertToolNameOutcome checks what a tool name's bound decides: one
 // record with the full name, or no record at all.
-func assertToolNameOutcome(t *testing.T, records []domain.TelemetryRecord, wantRecorded bool, tool string) {
+func assertToolNameOutcome(t *testing.T, records []domain.Measurement, wantRecorded bool, tool string) {
 	t.Helper()
 	if !wantRecorded {
 		if len(records) != 0 {
@@ -209,7 +209,7 @@ func assertObserveAnswer(t *testing.T, h *harness, code int, out map[string]any)
 // only the named fields, bounded.
 func TestObserveRecordsCarryNoEventContent(t *testing.T) {
 	secrets := []string{"SECRET_COMMAND", "SECRET_PROMPT", "SECRET_DESCRIPTION", "SECRET_CONTENT", "SECRET_AGENT_ID", "SECRET_RESOLVED", "SECRET_TRANSCRIPT", "SECRET_MESSAGE"}
-	h := &harness{telemetry: &memoryTelemetry{}}
+	h := &harness{measurements: &memoryMeasurements{}}
 	code, _ := runHook(t, h, map[string]any{
 		"hook_event_name": "PostToolUse", "cwd": "/repo", "session_id": "s",
 		"tool_name": "Task", "tool_use_id": "toolu_1", "duration_ms": 10,
@@ -223,26 +223,26 @@ func TestObserveRecordsCarryNoEventContent(t *testing.T) {
 			"modelsUsed": []any{"m"},
 		},
 	})
-	if code != 0 || len(h.telemetry.records) != 1 {
-		t.Fatalf("exit %d, records = %+v", code, h.telemetry.records)
+	if code != 0 || len(h.measurements.records) != 1 {
+		t.Fatalf("exit %d, records = %+v", code, h.measurements.records)
 	}
-	assertNoContent(t, h.telemetry.records[0], secrets)
+	assertNoContent(t, h.measurements.records[0], secrets)
 
-	end := &harness{telemetry: &memoryTelemetry{}}
+	end := &harness{measurements: &memoryMeasurements{}}
 	code, _ = runHook(t, end, map[string]any{
 		"hook_event_name": "MessageEnd", "cwd": "/repo", "session_id": "s",
 		"model": "claude-x", "usage": map[string]any{"input_tokens": 3, "output_tokens": 2},
 		"text": "SECRET_MESSAGE", "message": map[string]any{"content": "SECRET_CONTENT"},
 	})
-	if code != 0 || len(end.telemetry.records) != 1 {
-		t.Fatalf("exit %d, records = %+v", code, end.telemetry.records)
+	if code != 0 || len(end.measurements.records) != 1 {
+		t.Fatalf("exit %d, records = %+v", code, end.measurements.records)
 	}
-	assertNoContent(t, end.telemetry.records[0], append(secrets, "SECRET_MESSAGE"))
+	assertNoContent(t, end.measurements.records[0], append(secrets, "SECRET_MESSAGE"))
 }
 
 // assertNoContent fails unless the record's serialization holds none of
 // the secrets, and its fields are the allowed ones.
-func assertNoContent(t *testing.T, rec domain.TelemetryRecord, secrets []string) {
+func assertNoContent(t *testing.T, rec domain.Measurement, secrets []string) {
 	t.Helper()
 	data, err := json.Marshal(rec)
 	if err != nil {
@@ -268,11 +268,11 @@ func assertNoContent(t *testing.T, rec domain.TelemetryRecord, secrets []string)
 }
 
 // SR-2: a store that fails every write, or panics, still answers 0 with no
-// output: telemetry never changes an answer. These fail the moment an
+// output: measurements never change an answer. These fail the moment an
 // observe error is returned or a panic escapes.
 func TestObserveAlwaysZeroWhenStoreFails(t *testing.T) {
-	for _, store := range []*memoryTelemetry{{err: errors.New("disk full")}, {panics: true}} {
-		h := &harness{telemetry: store}
+	for _, store := range []*memoryMeasurements{{err: errors.New("disk full")}, {panics: true}} {
+		h := &harness{measurements: store}
 		code, out := runHook(t, h, map[string]any{
 			"hook_event_name": "PostToolUse", "cwd": "/repo", "tool_name": "Bash", "duration_ms": 1,
 		})
@@ -316,13 +316,13 @@ func TestRefusedObserveEventsAnswerZero(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := &harness{telemetry: &memoryTelemetry{}}
+			h := &harness{measurements: &memoryMeasurements{}}
 			h.stdin.WriteString(tt.input)
 			if code := h.run(t, "hook"); code != tt.want {
 				t.Fatalf("exit %d, want %d; stderr %q", code, tt.want, h.stderr.String())
 			}
-			if tt.want == exitPass && (h.stdout.Len() != 0 || h.stderr.Len() != 0 || len(h.telemetry.records) != 0) {
-				t.Fatalf("the refused event answered %q %q and recorded %+v", h.stdout.String(), h.stderr.String(), h.telemetry.records)
+			if tt.want == exitPass && (h.stdout.Len() != 0 || h.stderr.Len() != 0 || len(h.measurements.records) != 0) {
+				t.Fatalf("the refused event answered %q %q and recorded %+v", h.stdout.String(), h.stderr.String(), h.measurements.records)
 			}
 		})
 	}

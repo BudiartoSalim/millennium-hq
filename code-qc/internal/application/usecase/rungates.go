@@ -47,7 +47,7 @@ func NewRunGates(config *LoadConfig, repo port.Repository, gates []port.Gate) *R
 // Execute runs the gates. An error means the run could not decide and must
 // be treated as a block by the caller. The run times itself: the report
 // carries how long the whole run took and how long each gate took, which
-// the telemetry record of the run carries (AC-1).
+// the measurement record of the run carries (AC-1).
 func (u *RunGates) Execute(ctx context.Context, in RunGatesInput) (domain.Report, error) {
 	start := time.Now()
 	if in.Proposed != nil && in.Config == ConfigRequired {

@@ -25,7 +25,7 @@ import (
 // These tests run the engine as main wires it, on real git repositories in
 // temporary directories, isolated from the user's git config and the
 // engine's own state: the plugin data directory, where the engine keeps its
-// telemetry records and the test reports, is the test's own too, so no run
+// measurement records and the test reports, is the test's own too, so no run
 // writes into the user's real one (TEST-1).
 
 func isolate(t *testing.T) {

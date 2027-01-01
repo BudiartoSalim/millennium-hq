@@ -314,14 +314,14 @@ type AttemptStore interface {
 	Reset(key string) error
 }
 
-// TelemetryStore keeps the engine's measurement records: it appends them
-// where agents cannot write, and reads them back for `stats`. Telemetry
-// is advisory: no verdict, report or exit status depends on it.
-type TelemetryStore interface {
+// MeasurementStore keeps the engine's measurement records: it appends them
+// where agents cannot write, and reads them back for `stats`. Measurements
+// are advisory: no verdict, report or exit status depends on them.
+type MeasurementStore interface {
 	// Append writes one record. The error names what failed; no caller
-	// prints it or lets it change an answer: telemetry never blocks work
+	// prints it or lets it change an answer: measurements never block work
 	// (SR-2).
-	Append(rec domain.TelemetryRecord) error
+	Append(rec domain.Measurement) error
 	// Records visits the records of the last days days, oldest first,
 	// one at a time: the store streams, so months of records cannot
 	// grow the engine's memory. It cannot fail: malformed lines and
@@ -329,7 +329,7 @@ type TelemetryStore interface {
 	// corrupt store must degrade the report, never crash the command
 	// (SR-3). That degradation is the designed behaviour, not an error
 	// swallowed.
-	Records(days int, visit func(rec domain.TelemetryRecord))
+	Records(days int, visit func(rec domain.Measurement))
 }
 
 // ToolLocator finds executables. Locate returns an error describing why none

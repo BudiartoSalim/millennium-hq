@@ -404,21 +404,21 @@ func assertUncountedAnswer(t *testing.T, code int, stdout string, wants []string
 	}
 }
 
-// stuckTelemetry is a telemetry store whose writes never end by
+// stuckMeasurements is a measurements store whose writes never end by
 // themselves, as one on a file system that hangs: they wait for release
 // alone.
-type stuckTelemetry struct{ release chan struct{} }
+type stuckMeasurements struct{ release chan struct{} }
 
-func (s *stuckTelemetry) Append(domain.TelemetryRecord) error {
+func (s *stuckMeasurements) Append(domain.Measurement) error {
 	<-s.release
 	return nil
 }
 
-func (s *stuckTelemetry) Records(int, func(domain.TelemetryRecord)) {}
+func (s *stuckMeasurements) Records(int, func(domain.Measurement)) {}
 
 // SR-2: an observe hook stuck in the store — a file system that hangs — is
 // answered 0 with no output by the watchdog before its budget, and exits
-// 0: telemetry never blocks, and never noises a session. The observe path
+// 0: measurements never block, and never noise a session. The observe path
 // builds no dependencies: it runs no gates and loads no config.
 func TestWatchdogAnswersStuckObserveWithZero(t *testing.T) {
 	release := make(chan struct{})
@@ -435,7 +435,7 @@ func TestWatchdogAnswersStuckObserveWithZero(t *testing.T) {
 	})), &stdout, &stderr, deps)
 	app.budgets = map[string]time.Duration{"PostToolUse": testBudget}
 	app.reserve = testReserve
-	app.WithTelemetry(&stuckTelemetry{release: release})
+	app.WithMeasurements(&stuckMeasurements{release: release})
 	app.WithWatchdog(func() []domain.ProgramTimeout { return nil }, func(code int) { exited <- code })
 	go func() { _ = app.Run(context.Background(), []string{"hook"}) }()
 	if code := receive(t, exited, testBudget+2*time.Second, "answer from the watchdog"); code != exitPass {

@@ -1,7 +1,7 @@
 // The observe handlers: pi's tool completions and assistant messages become
 // the engine's observe events (PostToolUse, MessageEnd) and are sent
 // best-effort through Engine.hook. A failing engine call is dropped
-// silently, so telemetry never interrupts or noises the session (SR-2), and
+// silently, so measurements never interrupt or noise the session (SR-2), and
 // the events carry only the named counters — no tool arguments, no message
 // content (SR-5).
 import { isRecord, usageOf, type Engine } from "./engine.ts";
@@ -44,8 +44,8 @@ function observeBase(name: "PostToolUse" | "MessageEnd", ctx: Context): Pick<Hoo
 
 // toolResponse is the tool_response of a tool whose result carries usage —
 // pi sums the nested model calls into it, so the millennium agent tool's
-// subagent usage arrives here: the engine reads these counters as subagent
-// telemetry and records an agent_run. It sums the breakdown into a total
+// subagent usage arrives here: the engine reads them as subagent
+// counters and records an agent_run. It sums the breakdown into a total
 // when no total is given, so the breakdown and the duration are all it needs.
 function toolResponse(event: ToolExecutionEndEvent): Record<string, unknown> | undefined {
   const usage = usageOf(isRecord(event.result) ? event.result["usage"] : undefined);
@@ -66,7 +66,7 @@ function messageUsage(usage: Usage): Record<string, number> {
   return { input_tokens: usage.input, output_tokens: usage.output, cache_read_tokens: usage.cacheRead, cache_write_tokens: usage.cacheWrite };
 }
 
-// send drops the event on any engine failure (SR-2): telemetry is
+// send drops the event on any engine failure (SR-2): measurements are
 // best-effort, so a failing engine call never interrupts or noises the
 // session, and nothing is retried.
 async function send(engine: Engine, event: HookEvent): Promise<void> {

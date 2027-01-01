@@ -10,8 +10,8 @@ import (
 
 // fullRecord is a record with every field of every kind set, for the
 // serialization tests.
-func fullRecord(kind TelemetryKind) TelemetryRecord {
-	return TelemetryRecord{
+func fullRecord(kind MeasurementKind) Measurement {
+	return Measurement{
 		Kind: kind, Ts: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), Harness: "pi", Session: "s", Project: "/p",
 		Tier: TierFull, Outcome: OutcomePass, DurationMs: 5, Gates: []GateTiming{{Gate: "g", DurationMs: 5}},
 		Tool: "Bash", ToolUseID: "t", ToolUseCount: 2, Models: []string{"m"}, Model: "m",
@@ -19,10 +19,10 @@ func fullRecord(kind TelemetryKind) TelemetryRecord {
 	}
 }
 
-// The kinds are an enumeration: TelemetryKinds lists them.
-func TestTelemetryEnumerations(t *testing.T) {
-	if !slices.Equal(TelemetryKinds(), []TelemetryKind{KindGateRun, KindToolCall, KindAgentRun, KindLlmUsage}) {
-		t.Errorf("TelemetryKinds = %v", TelemetryKinds())
+// The kinds are an enumeration: MeasurementKinds lists them.
+func TestMeasurementEnumerations(t *testing.T) {
+	if !slices.Equal(MeasurementKinds(), []MeasurementKind{KindGateRun, KindToolCall, KindAgentRun, KindLlmUsage}) {
+		t.Errorf("MeasurementKinds = %v", MeasurementKinds())
 	}
 }
 
@@ -43,7 +43,7 @@ func TestTokensSumAndAdd(t *testing.T) {
 // field outside the list can hold prompts, tool arguments, tool results,
 // command text or file contents.
 func TestRecordSerializationIsContentFree(t *testing.T) {
-	for _, kind := range TelemetryKinds() {
+	for _, kind := range MeasurementKinds() {
 		t.Run(string(kind), func(t *testing.T) {
 			assertSerializedRecordIsContentFree(t, kind)
 		})
@@ -53,7 +53,7 @@ func TestRecordSerializationIsContentFree(t *testing.T) {
 // assertSerializedRecordIsContentFree checks one kind's serialized record:
 // its fields, its gate entries and its token counters are the allowed
 // ones, and nothing else.
-func assertSerializedRecordIsContentFree(t *testing.T, kind TelemetryKind) {
+func assertSerializedRecordIsContentFree(t *testing.T, kind MeasurementKind) {
 	t.Helper()
 	allowed := map[string]bool{"kind": true, "ts": true, "harness": true, "session": true, "project": true,
 		"tier": true, "outcome": true, "duration_ms": true, "gates": true, "tool": true, "tool_use_id": true,
@@ -95,7 +95,7 @@ func TestRecordRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got TelemetryRecord
+	var got Measurement
 	if err := json.Unmarshal(data, &got); err != nil {
 		t.Fatal(err)
 	}
