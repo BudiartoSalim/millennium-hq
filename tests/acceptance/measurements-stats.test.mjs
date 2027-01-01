@@ -1,4 +1,4 @@
-// AC-5 of docs/specs/feedback-telemetry.md: `millennium-code-qc stats
+// AC-5 of docs/specs/loop-measurements.md: `millennium-code-qc stats
 // [--project PATH] [--days N] [--format text|json]` aggregates the store:
 // counts and totals by kind (gate, tool, agent, llm), a per-gate time table
 // and the token totals; the text report goes to stderr, JSON to stdout, exit
@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as c from './lib/common.mjs';
-import * as t from './lib/telemetry.mjs';
+import * as t from './lib/measurements.mjs';
 
 if (process.platform === 'win32') throw new Error('these tests cover Linux and macOS, as the engine does');
 
@@ -75,7 +75,7 @@ function expectedFromStore(env) {
   return { records: recs.length, counts, duration, gates, tokens };
 }
 
-test('telemetry AC-5: the JSON report is the exact sum of the recorded lines', () => {
+test('measurements AC-5: the JSON report is the exact sum of the recorded lines', () => {
   const { env } = populated();
   const exp = expectedFromStore(env);
   assert.equal(exp.records, 6, 'the fixture did not record what it should: ' + JSON.stringify(exp));
@@ -111,7 +111,7 @@ test('telemetry AC-5: the JSON report is the exact sum of the recorded lines', (
   assert.equal(s.report.tokens.total_tokens, 865, 'the total is not the sum of the records\' totals');
 });
 
-test('telemetry AC-5: the text report goes to stderr and carries the same numbers', () => {
+test('measurements AC-5: the text report goes to stderr and carries the same numbers', () => {
   const { env } = populated();
   const s = t.statsText(env);
   assert.equal(s.status, 0, s.stdout + s.stderr);
@@ -125,7 +125,7 @@ test('telemetry AC-5: the text report goes to stderr and carries the same number
   assert.match(s.stderr, /tokens: 865 total/, s.stderr);
 });
 
-test('telemetry AC-5: --project filters to that project and to paths under it', () => {
+test('measurements AC-5: --project filters to that project and to paths under it', () => {
   const { env, parent, repoA } = populated();
 
   const abs = t.statsJson(env, ['--project', repoA]);
@@ -149,7 +149,7 @@ test('telemetry AC-5: --project filters to that project and to paths under it', 
   assert.equal(none.report.records, 0);
 });
 
-test('telemetry AC-5: --days bounds the window', () => {
+test('measurements AC-5: --days bounds the window', () => {
   const { env } = populated();
   const dir = t.storeDir(env);
   const old = new Date(Date.now() - 45 * 86_400_000);
@@ -173,7 +173,7 @@ test('telemetry AC-5: --days bounds the window', () => {
   assert.equal(sixty.report.duration_ms.tool_call, 333 + 4242);
 });
 
-test('telemetry AC-5: usage errors exit 2', () => {
+test('measurements AC-5: usage errors exit 2', () => {
   const env = c.isolatedEnv();
   // Control: the command exists and a valid call succeeds. Without this, an
   // engine without the command at all — every call exits 2 — would pass.
@@ -200,7 +200,7 @@ test('telemetry AC-5: usage errors exit 2', () => {
   }
 });
 
-test('telemetry AC-5: with no store, the report says 0 records and exits 0', () => {
+test('measurements AC-5: with no store, the report says 0 records and exits 0', () => {
   const env = c.isolatedEnv();
   const txt = t.statsText(env);
   assert.equal(txt.status, 0, txt.stdout + txt.stderr);

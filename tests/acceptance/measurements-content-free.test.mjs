@@ -1,4 +1,4 @@
-// AC-8 and SR-5 of docs/specs/feedback-telemetry.md: no record contains
+// AC-8 and SR-5 of docs/specs/loop-measurements.md: no record contains
 // conversation content. A PostToolUse event carrying command text, a
 // tool_response with prompt/description/content fields and a secret-looking
 // value produces records that carry none of it — only the named counters.
@@ -7,11 +7,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as c from './lib/common.mjs';
-import * as t from './lib/telemetry.mjs';
+import * as t from './lib/measurements.mjs';
 
 if (process.platform === 'win32') throw new Error('these tests cover Linux and macOS, as the engine does');
 
-test('telemetry AC-8 SR-5: records of a full event carry none of the event\'s content', () => {
+test('measurements AC-8 SR-5: records of a full event carry none of the event\'s content', () => {
   const repo = c.makeRepo(c.SHELL_CONFIG, { 'README.md': '# repo\n' });
   const env = c.isolatedEnv();
 
@@ -31,7 +31,7 @@ test('telemetry AC-8 SR-5: records of a full event carry none of the event\'s co
     duration_ms: 321,
     tool_input: { command, description, env: { AWS_ACCESS_KEY_ID: awsKey, API_KEY: apiKey } },
   });
-  // A Task completion: the Agent tool_response telemetry next to content
+  // A Task completion: the Agent tool_response measurements next to content
   // fields it must not copy.
   const taskEv = t.observeEvent(repo, {
     tool_name: 'Task',
@@ -62,7 +62,7 @@ test('telemetry AC-8 SR-5: records of a full event carry none of the event\'s co
     for (const l of lines) t.assertContentFreeKeys(JSON.parse(l), file);
   }
 
-  // The agent_run keeps the telemetry counters, not the content.
+  // The agent_run keeps the measurements counters, not the content.
   const agent = recs.find((r) => r.kind === 'agent_run');
   assert.equal(agent.tool, 'Task');
   assert.equal(agent.duration_ms, 654);
@@ -73,7 +73,7 @@ test('telemetry AC-8 SR-5: records of a full event carry none of the event\'s co
   assert.equal(call.duration_ms, 321);
 });
 
-test('telemetry AC-8 SR-5: an agent_run from a Task carrying modelsUsed keeps the model names, content-free', () => {
+test('measurements AC-8 SR-5: an agent_run from a Task carrying modelsUsed keeps the model names, content-free', () => {
   const repo = c.makeRepo(c.SHELL_CONFIG, { 'README.md': '# repo\n' });
   const env = c.isolatedEnv();
   const prompt = t.secret('prompt');
@@ -116,7 +116,7 @@ test('telemetry AC-8 SR-5: an agent_run from a Task carrying modelsUsed keeps th
   }
 });
 
-test('telemetry AC-8 SR-5: a MessageEnd with unknown fields records only the model and the counts', () => {
+test('measurements AC-8 SR-5: a MessageEnd with unknown fields records only the model and the counts', () => {
   const repo = c.makeRepo(c.SHELL_CONFIG, { 'README.md': '# repo\n' });
   const env = c.isolatedEnv();
   const junk = t.secret('junk');
