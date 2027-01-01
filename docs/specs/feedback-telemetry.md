@@ -117,8 +117,10 @@ Actuals: P1 (engine) landed at **1,081 production lines** (plus 1,083 test
 lines, [U-7](feedback-telemetry.decisions.md)): the estimate missed the
 lenient observe parsing, the stats aggregation, the statestore trust-rule
 extraction and the retention scheme. The user confirmed continuing with the
-planned packages. Remaining: P2 (pi, ~120) and the QA acceptance package;
-total expected ~1,200 production lines.
+planned packages. Final actuals after the fix rounds and the review:
+**2,800 production lines**, 2,550 test lines, 520 doc lines — the fix
+rounds (streaming stats, the lenient-scan walker, the store bounds and
+their proofs) added more than the plan did.
 
 ## Approach
 
