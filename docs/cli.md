@@ -185,11 +185,14 @@ are Claude Code's own names (`totalTokens`, `totalDurationMs`,
 `totalToolUseCount`, `usage`, `modelsUsed`). An observe event's answer
 never depends on its parse: the engine reads the event's name leniently
 from the event's bytes, and one named `PostToolUse` or `MessageEnd`
-answers 0 with no output however broken its bytes are — too large for the
-read cap, malformed, or missing core fields included — with no record. An
-event the bytes do not name that way keeps the strict answer it always
-had: the core fields (`cwd`, `hook_event_name`, `tool_name`, …) of every
-event that decides something are strictly parsed, and a malformed or
+answers 0 with no output however broken the rest of its bytes are —
+malformed or missing core fields included — with no record, whenever its
+own name lies within the first 4 MiB the engine reads, as every real
+event's does: both harnesses serialize the name early. An event too large
+or malformed for the engine to read its name that way, and one the bytes
+do not name that way, keeps the strict answer it always had: the core
+fields (`cwd`, `hook_event_name`, `tool_name`, …) of every event that
+decides something are strictly parsed, and a malformed or
 oversized `Stop`, `PreToolUse` or other enforcing event exits 2. See
 [Telemetry](design.md#telemetry).
 
@@ -206,6 +209,23 @@ or file contents. Nothing is ever sent anywhere: the engine performs no
 network I/O for telemetry. Telemetry is best-effort: a store that cannot be
 written changes no verdict, no report and no exit status. See
 [Telemetry](design.md#telemetry).
+
+The fields a record copies from a hook event are bounded, and a value past
+its bound is dropped, never truncated, so no record holds a fragment of
+something longer:
+
+| Field | Bound (bytes) |
+|---|---|
+| tool name | 512 |
+| model name | 128 |
+| session id | 200 |
+| project path | 512 |
+| `tool_use_id` | 200 |
+| harness | 64 |
+
+A dropped tool name leaves the event with nothing to record, so the tool
+call is not recorded at all; the other dropped fields leave the record,
+empty of that field.
 
 | Flag | Default | Meaning |
 |---|---|---|
