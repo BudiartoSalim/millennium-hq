@@ -1180,9 +1180,9 @@ totals (`docs/cli.md`).
   leniently name it an observe event (with no record); every event that
   decides something keeps the strict parse, so a malformed core field of one
   exits 2, as it always has.
-- **Retention.** The first append of each UTC day removes the day files older
-  than 90 days, so the store cannot grow without bound; a day holds a few
-  hundred kilobytes at most.
+- **Retention.** The first append of each UTC day removes the day files whose
+  date is 90 or more days back — the store keeps the last 90 days — so it
+  cannot grow without bound; a day holds a few hundred kilobytes at most.
 
 Two Claude Code details are documented where the records are described: its
 `PostToolUse` fires on successful completions only (failures are
