@@ -12,14 +12,18 @@ import (
 // ids and names are short. A value past its bound is dropped, not
 // truncated, so no record holds a fragment of something longer; a
 // counter is a whole, non-negative number past which it is a malformed
-// value, dropped like the rest.
+// value, dropped like the rest. A tool name gets the wider bound: an
+// MCP tool (mcp__<server>__<tool>) is named by the server's and the
+// user's own configuration, and a tool name past its bound drops the
+// whole record, so the bound must leave room for realistic names.
 const (
-	maxHarnessBytes = 64
-	maxNameBytes    = 128
-	maxIDBytes      = 200
-	maxPathBytes    = 512
-	maxModels       = 16
-	maxCounterValue = int64(1) << 50
+	maxHarnessBytes  = 64
+	maxNameBytes     = 128
+	maxToolNameBytes = 512
+	maxIDBytes       = 200
+	maxPathBytes     = 512
+	maxModels        = 16
+	maxCounterValue  = int64(1) << 50
 )
 
 // harnessClaudeCode is the harness of an event that names none: the hook
@@ -60,7 +64,7 @@ func observeRecord(in hookInput) (domain.TelemetryRecord, bool) {
 // when it completed successfully: Claude Code reports the failures as
 // PostToolUseFailure, which the engine does not record.
 func postToolUseRecord(in hookInput) (domain.TelemetryRecord, bool) {
-	tool := boundedString(in.ToolName, maxNameBytes)
+	tool := boundedString(in.ToolName, maxToolNameBytes)
 	duration, _ := rawCount(in.DurationMs)
 	agent := agentTelemetryOf(objectFields(in.ToolResponse))
 	switch {

@@ -153,6 +153,49 @@ func assertDroppedFields(t *testing.T, records []domain.TelemetryRecord, tt malf
 	}
 }
 
+// QT-4: the tool name is bounded in bytes, not runes, and a name past
+// the bound drops the whole record: the record is content-free without
+// its tool name, and a fragment of a longer one is worse than nothing.
+// These fail with the old 128-byte bound, which dropped every name
+// past it and so lost the record of every long MCP tool name.
+func TestObserveToolNameBound(t *testing.T) {
+	tests := []struct {
+		name         string
+		tool         string
+		wantRecorded bool
+	}{
+		{"a 512-byte name records in full", strings.Repeat("a", 512), true},
+		{"a 513-byte name drops the record", strings.Repeat("a", 513), false},
+		{"a 512-byte name of 3-byte characters records", strings.Repeat("日", 170) + "ab", true},
+		{"one byte past the bound drops, measured in bytes not runes", strings.Repeat("日", 170) + "abc", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := &harness{telemetry: &memoryTelemetry{}}
+			code, out := runHook(t, h, map[string]any{
+				"hook_event_name": "PostToolUse", "cwd": "/repo", "tool_name": tt.tool,
+			})
+			assertObserveAnswer(t, h, code, out)
+			assertToolNameOutcome(t, h.telemetry.records, tt.wantRecorded, tt.tool)
+		})
+	}
+}
+
+// assertToolNameOutcome checks what a tool name's bound decides: one
+// record with the full name, or no record at all.
+func assertToolNameOutcome(t *testing.T, records []domain.TelemetryRecord, wantRecorded bool, tool string) {
+	t.Helper()
+	if !wantRecorded {
+		if len(records) != 0 {
+			t.Fatalf("records = %+v, want none", records)
+		}
+		return
+	}
+	if len(records) != 1 || records[0].Tool != tool {
+		t.Fatalf("records = %+v, want one with the full tool name", records)
+	}
+}
+
 // assertObserveAnswer checks an observe event's answer: exit 0, no output.
 func assertObserveAnswer(t *testing.T, h *harness, code int, out map[string]any) {
 	t.Helper()
