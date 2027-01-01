@@ -115,11 +115,13 @@ func TestGuardShellGitInReadOnlyText(t *testing.T) {
 // PERF-2): each command here, about 1 MiB in one simple command, took
 // 0.3 to 0.4 s on the machine that measured it (WSL2, coverage off),
 // where reading the words after each git again took 2.1 s for a tenth of
-// `git init` and would take minutes at this size. The 2 s bound leaves
-// room for slow CI runners and coverage instrumentation, and still fails
-// on quadratic work.
+// `git init` and would take minutes at this size — about 210 s at 1 MiB
+// by that figure, so the bound still fails on quadratic work by a wide
+// margin. The 6 s bound leaves room for slow CI runners and coverage
+// instrumentation: a GitHub Windows runner measured 2.3 s for the linear
+// case, which is why the old 2 s bound flaked there (2027-01-01).
 func TestGuardShellGitWordsAreReadOnce(t *testing.T) {
-	const bound = 2 * time.Second
+	const bound = 6 * time.Second
 	cfg := guardConfig(t)
 	for _, unit := range []string{
 		"git maintenance run ", "git init ", "git --namespace ", "git-config -f ", "git config get --all ",
