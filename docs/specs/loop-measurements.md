@@ -202,8 +202,8 @@ question.
 ### Recommendation and decision
 
 Option A, phased within one change (engine package first, pi package second),
-per U-1 and U-2. Decision: confirmed by the user on 2026-12-30 in outline;
-the tier, size handling and U-3..U-6 await confirmation with this spec.
+per U-1 and U-2. Decision: confirmed by the user — the option, the tier, the
+size handling and U-3..U-6 on 2026-12-30; see the decision log.
 
 ## Security requirements
 
@@ -232,6 +232,8 @@ the tier, size handling and U-3..U-6 await confirmation with this spec.
 - Kind of change: engine (Go) and pi (TypeScript) code, hook wiring, docs.
   Commands: `bash scripts/verify.sh` (gofmt, vet, tests, pi type check and
   tests, self-audit) and `bash tests/acceptance/run.sh` (black-box engine
-  checks; the change adds acceptance cases for AC-1, AC-2, AC-5).
+  checks; the change adds acceptance cases for AC-1, AC-2, AC-5 and the
+  content-free, fail-open, bounded-read and no-network guards — the map in
+  tests/acceptance/README.md is authoritative).
 - These are the project's standing checks for this kind of change; the user
   may name more.
