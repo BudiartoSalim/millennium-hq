@@ -4,8 +4,8 @@
 // temporary directory is checked before it is used, and every file is
 // reached through the directory opened, so the folder cannot be swapped
 // between the check and the use; Open does the same for the engine's other
-// private folders, the telemetry store among them. It also decides where
-// the engine's private files, the test reports and the telemetry records
+// private folders, the measurements store among them. It also decides where
+// the engine's private files, the test reports and the measurement records
 // (PrivateLocations), go, in the same order of places.
 package statestore
 

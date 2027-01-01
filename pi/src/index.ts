@@ -3,8 +3,8 @@
 //   tool_call            -> the guard; a call it cannot check is blocked
 //   agent_before_settle  -> the fast gates; failing work goes back to the agent
 //   session_start        -> the engine's briefing, added to every system prompt
-//   tool_execution_end   -> local telemetry, main session: a tool call, a subagent run
-//   message_end          -> local telemetry, main session: an assistant message's token usage
+//   tool_execution_end   -> local measurements, main session: a tool call, a subagent run
+//   message_end          -> local measurements, main session: an assistant message's token usage
 // and adds the millennium_agent tool, pi's stand-in for Claude Code subagents.
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
@@ -18,7 +18,7 @@ import type { Identity } from "./hook-event.ts";
 import type { Context, PiAPI } from "./pi-api.ts";
 import { runProcess } from "./process.ts";
 import { checkBeforeSettle } from "./settle.ts";
-import { observeMessageEnd, observeToolEnd } from "./telemetry.ts";
+import { observeMessageEnd, observeToolEnd } from "./measurements.ts";
 
 /** Setup is everything the wiring needs from the machine. */
 export interface Setup {

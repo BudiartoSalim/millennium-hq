@@ -86,7 +86,7 @@ func TestCheckSessionStopsInEveryRepository(t *testing.T) {
 	if !slices.Equal(names, want) {
 		t.Fatalf("runs named %q, want %q", names, want)
 	}
-	// The telemetry record of a run names its repository as its project.
+	// The measurement record of a run names its repository as its project.
 	wantRoots := []string{"/p/svc", "/p", "/p/svc/n"}
 	if !slices.Equal(roots, wantRoots) {
 		t.Fatalf("runs rooted at %q, want %q", roots, wantRoots)

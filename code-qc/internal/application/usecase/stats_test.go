@@ -10,18 +10,18 @@ import (
 	"millennium-code-qc/internal/domain"
 )
 
-// memoryTelemetry is a telemetry store in memory: Records visits what it
+// memoryMeasurements is a measurements store in memory: Records visits what it
 // was seeded with and notes the days it was asked for; Append fails as
 // told.
-type memoryTelemetry struct {
-	records []domain.TelemetryRecord
+type memoryMeasurements struct {
+	records []domain.Measurement
 	days    int
 	err     error
 }
 
-func (m *memoryTelemetry) Append(domain.TelemetryRecord) error { return m.err }
+func (m *memoryMeasurements) Append(domain.Measurement) error { return m.err }
 
-func (m *memoryTelemetry) Records(days int, visit func(domain.TelemetryRecord)) {
+func (m *memoryMeasurements) Records(days int, visit func(domain.Measurement)) {
 	m.days = days
 	for _, rec := range m.records {
 		visit(rec)
@@ -30,8 +30,8 @@ func (m *memoryTelemetry) Records(days int, visit func(domain.TelemetryRecord)) 
 
 // statsStore is a seeded store: two gate runs sharing a gate, a tool call,
 // an agent run with tokens and a message's usage.
-func statsStore() *memoryTelemetry {
-	return &memoryTelemetry{records: []domain.TelemetryRecord{
+func statsStore() *memoryMeasurements {
+	return &memoryMeasurements{records: []domain.Measurement{
 		{Kind: domain.KindGateRun, DurationMs: 100, Gates: []domain.GateTiming{{Gate: "structure", DurationMs: 60}, {Gate: "tests", DurationMs: 40}}},
 		{Kind: domain.KindGateRun, DurationMs: 50, Gates: []domain.GateTiming{{Gate: "structure", DurationMs: 50}, {Gate: "hygiene", DurationMs: 40}}},
 		{Kind: domain.KindToolCall, DurationMs: 7},
@@ -56,7 +56,7 @@ func TestStatsAggregatesCountsAndDurations(t *testing.T) {
 	if result.Counts[domain.KindToolCall] != 1 || result.Durations[domain.KindToolCall] != 7 {
 		t.Errorf("tool calls: %d over %d ms, want 1 over 7 ms", result.Counts[domain.KindToolCall], result.Durations[domain.KindToolCall])
 	}
-	for _, kind := range domain.TelemetryKinds() {
+	for _, kind := range domain.MeasurementKinds() {
 		if _, ok := result.Counts[kind]; !ok {
 			t.Errorf("counts hold no %q", kind)
 		}
@@ -88,7 +88,7 @@ func TestStatsTokenTotals(t *testing.T) {
 // under it, and nothing else: a record without a project matches no
 // filter, and a longer name with the same prefix is not under it.
 func TestStatsProjectFilter(t *testing.T) {
-	store := &memoryTelemetry{records: []domain.TelemetryRecord{
+	store := &memoryMeasurements{records: []domain.Measurement{
 		{Kind: domain.KindToolCall, Project: "/a"},
 		{Kind: domain.KindToolCall, Project: "/a/b"},
 		{Kind: domain.KindToolCall, Project: "/ab"},
@@ -107,11 +107,11 @@ func TestStatsProjectFilter(t *testing.T) {
 
 // An empty store aggregates to zeroes, every kind present.
 func TestStatsEmptyStore(t *testing.T) {
-	result := NewStats(&memoryTelemetry{}).Execute(StatsInput{Days: 30})
+	result := NewStats(&memoryMeasurements{}).Execute(StatsInput{Days: 30})
 	if result.Records != 0 || len(result.Gates) != 0 || result.Tokens != (domain.Tokens{}) {
 		t.Fatalf("result = %+v, want zeroes", result)
 	}
-	for _, kind := range domain.TelemetryKinds() {
+	for _, kind := range domain.MeasurementKinds() {
 		if result.Counts[kind] != 0 || result.Durations[kind] != 0 {
 			t.Errorf("%q: %d records over %d ms, want zeroes", kind, result.Counts[kind], result.Durations[kind])
 		}

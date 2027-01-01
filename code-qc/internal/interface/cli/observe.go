@@ -8,7 +8,7 @@ import (
 	"millennium-code-qc/internal/domain"
 )
 
-// The bounds of the telemetry fields copied from a hook event: labels,
+// The bounds of the measurement fields copied from a hook event: labels,
 // ids and names are short. A value past its bound is dropped, not
 // truncated, so no record holds a fragment of something longer; a
 // counter is a whole, non-negative number past which it is a malformed
@@ -48,25 +48,25 @@ func (a *App) observeEvent(in hookInput) error {
 // only bounded values of the named fields — nothing else of the event, no
 // tool input, no tool response beyond the counters named below, can reach
 // a record (SR-5).
-func observeRecord(in hookInput) (domain.TelemetryRecord, bool) {
+func observeRecord(in hookInput) (domain.Measurement, bool) {
 	switch in.Event {
 	case "PostToolUse":
 		return postToolUseRecord(in)
 	case "MessageEnd":
 		return messageEndRecord(in)
 	}
-	return domain.TelemetryRecord{}, false
+	return domain.Measurement{}, false
 }
 
 // postToolUseRecord is the record of a PostToolUse event: an agent_run
-// when the event carries subagent telemetry — any counter of an Agent or
+// when the event carries subagent counters — any counter of an Agent or
 // Task tool_response — and a tool_call otherwise. A tool call is recorded
 // when it completed successfully: Claude Code reports the failures as
 // PostToolUseFailure, which the engine does not record.
-func postToolUseRecord(in hookInput) (domain.TelemetryRecord, bool) {
+func postToolUseRecord(in hookInput) (domain.Measurement, bool) {
 	tool := boundedString(in.ToolName, maxToolNameBytes)
 	duration, _ := rawCount(in.DurationMs)
-	agent := agentTelemetryOf(objectFields(in.ToolResponse))
+	agent := agentCountersOf(objectFields(in.ToolResponse))
 	switch {
 	case agent.any():
 		return agentRunRecord(in, tool, duration, agent), true
@@ -77,7 +77,7 @@ func postToolUseRecord(in hookInput) (domain.TelemetryRecord, bool) {
 		rec.DurationMs = duration
 		return rec, true
 	}
-	return domain.TelemetryRecord{}, false
+	return domain.Measurement{}, false
 }
 
 // agentRunRecord is the record of a subagent run: the tool that ran it,
@@ -86,7 +86,7 @@ func postToolUseRecord(in hookInput) (domain.TelemetryRecord, bool) {
 // the event's duration_ms; totalTokens is the subagent's final API request
 // only, as Claude Code reports it, and wins over the sum of the usage
 // breakdown.
-func agentRunRecord(in hookInput, tool string, eventDuration int64, agent agentTelemetry) domain.TelemetryRecord {
+func agentRunRecord(in hookInput, tool string, eventDuration int64, agent agentCounters) domain.Measurement {
 	rec := eventRecord(in, domain.KindAgentRun)
 	rec.Tool = tool
 	rec.DurationMs = eventDuration
@@ -110,11 +110,11 @@ func agentRunRecord(in hookInput, tool string, eventDuration int64, agent agentT
 // event pi's extension emits, which Claude Code does not: the assistant
 // message that ended, its model and its token usage. pi's usage carries a
 // cost too; the record carries token counts only (AC-8).
-func messageEndRecord(in hookInput) (domain.TelemetryRecord, bool) {
+func messageEndRecord(in hookInput) (domain.Measurement, bool) {
 	model := rawString(in.Model, maxNameBytes)
 	tokens := usageOf(objectFields(in.Usage), "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
 	if model == "" && tokens == (domain.Tokens{}) {
-		return domain.TelemetryRecord{}, false
+		return domain.Measurement{}, false
 	}
 	tokens.Total = tokens.Sum()
 	rec := eventRecord(in, domain.KindLlmUsage)
@@ -125,18 +125,18 @@ func messageEndRecord(in hookInput) (domain.TelemetryRecord, bool) {
 
 // eventRecord is a record of an observe event, with the event's harness,
 // session and project, bounded as the fields above say.
-func eventRecord(in hookInput, kind domain.TelemetryKind) domain.TelemetryRecord {
-	return domain.TelemetryRecord{
+func eventRecord(in hookInput, kind domain.MeasurementKind) domain.Measurement {
+	return domain.Measurement{
 		Kind: kind, Ts: time.Now().UTC(),
 		Harness: harnessOf(in.Harness), Session: boundedString(in.SessionID, maxIDBytes), Project: boundedString(in.Cwd, maxPathBytes),
 	}
 }
 
-// agentTelemetry is the subagent counters of a tool_response, the
-// telemetry Claude Code's Agent and Task results carry. Only the counters
+// agentCounters is the subagent counters of a tool_response, the
+// counters Claude Code's Agent and Task results carry. Only the counters
 // named here are read: a tool_response also carries the subagent's prompt,
 // description and report, which no record may hold (SR-5).
-type agentTelemetry struct {
+type agentCounters struct {
 	totalTokens, totalDurationMs, toolUseCount int64
 	hasTokens, hasDuration                     bool
 	tokens                                     domain.Tokens
@@ -144,14 +144,14 @@ type agentTelemetry struct {
 }
 
 // any reports whether the event carries any subagent counter.
-func (a agentTelemetry) any() bool {
+func (a agentCounters) any() bool {
 	return a.hasTokens || a.hasDuration || a.toolUseCount > 0 || a.tokens != (domain.Tokens{}) || len(a.models) > 0
 }
 
-// agentTelemetryOf reads the subagent counters out of a tool_response's
+// agentCountersOf reads the subagent counters out of a tool_response's
 // fields: the named counters only, each dropped when malformed.
-func agentTelemetryOf(fields map[string]json.RawMessage) agentTelemetry {
-	var agent agentTelemetry
+func agentCountersOf(fields map[string]json.RawMessage) agentCounters {
+	var agent agentCounters
 	if fields == nil {
 		return agent
 	}

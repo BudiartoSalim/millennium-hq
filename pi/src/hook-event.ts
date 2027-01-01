@@ -16,7 +16,7 @@ export interface HookEvent {
   agent_type?: string;
   // The harness the event came from; every event pi sends names it.
   harness?: string;
-  // The observe events' fields (PostToolUse, MessageEnd), which telemetry.ts
+  // The observe events' fields (PostToolUse, MessageEnd), which measurements.ts
   // sets; the engine decodes each leniently and copies only the named ones.
   duration_ms?: number;
   tool_use_id?: string;

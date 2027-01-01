@@ -226,7 +226,7 @@ func (a *App) overBudget(run *hookRun, cause error) int {
 		err = a.stopOverBudget(run, problem)
 	case "PostToolUse", "MessageEnd":
 		// An observe event answers 0 with no output whatever happened to
-		// it: telemetry never blocks, and never noises a session (SR-2).
+		// it: measurements never block, and never noise a session (SR-2).
 		err = nil
 	}
 	if err != nil {

@@ -11,17 +11,17 @@ import (
 // between the engine and the terminal that ran it.
 const harnessCLI = "cli"
 
-// record appends one telemetry record, best effort: a failure never
+// record appends one measurement record, best effort: a failure never
 // changes an answer or a verdict (SR-2), and a panic — an engine bug — is
-// recovered and dropped too, so telemetry can never turn a Stop into a
+// recovered and dropped too, so measurements can never turn a Stop into a
 // block or a gate run into a failure. A nil store, as in a test that does
 // not need one, records nothing.
-func (a *App) record(rec domain.TelemetryRecord) {
-	if a.telemetry == nil {
+func (a *App) record(rec domain.Measurement) {
+	if a.measurements == nil {
 		return
 	}
 	defer func() { _ = recover() }()
-	_ = a.telemetry.Append(rec)
+	_ = a.measurements.Append(rec)
 }
 
 // recordStopRuns appends a gate_run record for every run of the Stop's
@@ -50,7 +50,7 @@ func (a *App) recordGateRun(report domain.Report, harness, session, project stri
 	for _, result := range report.Results {
 		gates = append(gates, domain.GateTiming{Gate: result.Gate, DurationMs: result.DurationMs})
 	}
-	a.record(domain.TelemetryRecord{
+	a.record(domain.Measurement{
 		Kind: domain.KindGateRun, Ts: time.Now().UTC(), Harness: harness, Session: session, Project: project,
 		Tier: tier, Outcome: outcome, DurationMs: report.DurationMs, Gates: gates,
 	})

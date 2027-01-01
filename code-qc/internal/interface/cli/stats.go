@@ -18,12 +18,12 @@ const defaultStatsDays = 30
 // maxStatsDays is the most days back `stats` aggregates: a year.
 const maxStatsDays = 366
 
-// StatsRunner aggregates the telemetry store; usecase.Stats implements it.
+// StatsRunner aggregates the measurements store; usecase.Stats implements it.
 type StatsRunner interface {
 	Execute(in usecase.StatsInput) usecase.StatsResult
 }
 
-// stats reports what the engine measured: the telemetry store's records,
+// stats reports what the engine measured: the measurements store's records,
 // aggregated by kind, per gate and in token totals (AC-5). It reads the
 // store bounded and cannot fail on a corrupt store: the report degrades,
 // the command exits 0. Usage errors exit 2 like every other command.
@@ -86,7 +86,7 @@ func writeStatsText(w io.Writer, result usecase.StatsResult) {
 		scope = "project " + result.Project
 	}
 	fmt.Fprintf(w, "millennium-code-qc stats: %d records, last %d days (%s)\n", result.Records, result.Days, scope)
-	for _, kind := range domain.TelemetryKinds() {
+	for _, kind := range domain.MeasurementKinds() {
 		if count := result.Counts[kind]; count > 0 {
 			fmt.Fprintf(w, "  %s: %d", kind, count)
 			if ms := result.Durations[kind]; ms > 0 {
@@ -110,13 +110,13 @@ func writeStatsText(w io.Writer, result usecase.StatsResult) {
 // statsJSON is the machine-readable report. Its numbers are the exact
 // integer sums of the recorded lines (AC-5).
 type statsJSON struct {
-	Records   int                            `json:"records"`
-	Days      int                            `json:"days"`
-	Project   string                         `json:"project,omitempty"`
-	Counts    map[domain.TelemetryKind]int   `json:"counts"`
-	Durations map[domain.TelemetryKind]int64 `json:"duration_ms"`
-	Gates     []statsGateJSON                `json:"gates"`
-	Tokens    domain.Tokens                  `json:"tokens"`
+	Records   int                              `json:"records"`
+	Days      int                              `json:"days"`
+	Project   string                           `json:"project,omitempty"`
+	Counts    map[domain.MeasurementKind]int   `json:"counts"`
+	Durations map[domain.MeasurementKind]int64 `json:"duration_ms"`
+	Gates     []statsGateJSON                  `json:"gates"`
+	Tokens    domain.Tokens                    `json:"tokens"`
 }
 
 type statsGateJSON struct {

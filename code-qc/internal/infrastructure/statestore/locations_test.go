@@ -36,49 +36,49 @@ func withUserCacheDir(t *testing.T, available bool) (cache, tmp string) {
 	return cache, tmp
 }
 
-// The state folder, the telemetry records and the report bases take the
+// The state folder, the measurement records and the report bases take the
 // most private place there is, in one order: MILLENNIUM_STATE_DIR for the
 // state alone, then the plugin's data directory, then the user cache
-// directory, then the temporary directory, whose state and telemetry
+// directory, then the temporary directory, whose state and measurements
 // folders are the fallbacks the stores check before they trust them.
 func TestPrivateLocations(t *testing.T) {
 	tests := []struct {
-		name           string
-		stateDir, data string
-		cacheAvailable bool
-		state          func(cache, tmp string) string
-		place          domain.StateFolderPlace
-		telemetry      func(cache, tmp string) string
-		telemetryPlace domain.StateFolderPlace
-		reportBases    func(cache, tmp string) []string
+		name              string
+		stateDir, data    string
+		cacheAvailable    bool
+		state             func(cache, tmp string) string
+		place             domain.StateFolderPlace
+		measurements      func(cache, tmp string) string
+		measurementsPlace domain.StateFolderPlace
+		reportBases       func(cache, tmp string) []string
 	}{
 		{"every place", "/state", "/data", true,
 			func(string, string) string { return "/state" }, domain.StateFolderChosen,
-			func(string, string) string { return "/data/telemetry" }, domain.StateFolderChosen,
+			func(string, string) string { return "/data/measurements" }, domain.StateFolderChosen,
 			func(cache, tmp string) []string {
 				return []string{filepath.Join("/data", "runs"), filepath.Join(cache, "millennium", "runs"), tmp}
 			}},
 		{"the plugin's data directory", "", "/data", true,
 			func(string, string) string { return filepath.Join("/data", "state") }, domain.StateFolderChosen,
-			func(string, string) string { return "/data/telemetry" }, domain.StateFolderChosen,
+			func(string, string) string { return "/data/measurements" }, domain.StateFolderChosen,
 			func(cache, tmp string) []string {
 				return []string{filepath.Join("/data", "runs"), filepath.Join(cache, "millennium", "runs"), tmp}
 			}},
 		{"the user cache directory", "", "", true,
 			func(cache, _ string) string { return filepath.Join(cache, "millennium", "state") }, domain.StateFolderChosen,
-			func(cache, _ string) string { return filepath.Join(cache, "millennium", "telemetry") }, domain.StateFolderChosen,
+			func(cache, _ string) string { return filepath.Join(cache, "millennium", "measurements") }, domain.StateFolderChosen,
 			func(cache, tmp string) []string { return []string{filepath.Join(cache, "millennium", "runs"), tmp} }},
 		{"the plugin's data directory, no user cache directory", "", "/data", false,
 			func(string, string) string { return filepath.Join("/data", "state") }, domain.StateFolderChosen,
-			func(string, string) string { return "/data/telemetry" }, domain.StateFolderChosen,
+			func(string, string) string { return "/data/measurements" }, domain.StateFolderChosen,
 			func(_, tmp string) []string { return []string{filepath.Join("/data", "runs"), tmp} }},
 		{"MILLENNIUM_STATE_DIR alone", "/state", "", false,
 			func(string, string) string { return "/state" }, domain.StateFolderChosen,
-			func(_, tmp string) string { return filepath.Join(tmp, "millennium-telemetry") }, domain.StateFolderSharedTemp,
+			func(_, tmp string) string { return filepath.Join(tmp, "millennium-measurements") }, domain.StateFolderSharedTemp,
 			func(_, tmp string) []string { return []string{tmp} }},
 		{"none", "", "", false,
 			func(_, tmp string) string { return filepath.Join(tmp, "millennium-state") }, domain.StateFolderSharedTemp,
-			func(_, tmp string) string { return filepath.Join(tmp, "millennium-telemetry") }, domain.StateFolderSharedTemp,
+			func(_, tmp string) string { return filepath.Join(tmp, "millennium-measurements") }, domain.StateFolderSharedTemp,
 			func(_, tmp string) []string { return []string{tmp} }},
 	}
 	for _, tt := range tests {
@@ -90,8 +90,8 @@ func TestPrivateLocations(t *testing.T) {
 			if want := tt.state(cache, tmp); got.State != want || got.Place != tt.place {
 				t.Errorf("state folder = %q, %s; want %q, %s", got.State, got.Place, want, tt.place)
 			}
-			if want := tt.telemetry(cache, tmp); got.Telemetry != want || got.TelemetryPlace != tt.telemetryPlace {
-				t.Errorf("telemetry folder = %q, %s; want %q, %s", got.Telemetry, got.TelemetryPlace, want, tt.telemetryPlace)
+			if want := tt.measurements(cache, tmp); got.Measurements != want || got.MeasurementsPlace != tt.measurementsPlace {
+				t.Errorf("measurements folder = %q, %s; want %q, %s", got.Measurements, got.MeasurementsPlace, want, tt.measurementsPlace)
 			}
 			if want := tt.reportBases(cache, tmp); !slices.Equal(got.ReportBases, want) {
 				t.Errorf("report bases = %q, want %q", got.ReportBases, want)

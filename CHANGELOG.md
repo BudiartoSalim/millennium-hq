@@ -5,9 +5,9 @@ Releases of the engine are tagged `code-qc/vX.Y.Z` (see docs/releasing.md).
 
 ## 0.9.0
 
-Local telemetry: the engine measures where the development loop spends time
+Loop measurements: the engine measures where the development loop spends time
 and tokens, and reports it with a new `stats` command. The spec is
-`docs/specs/feedback-telemetry.md`. The measurement is local only: records
+`docs/specs/loop-measurements.md`. The measurement is local only: records
 live in the engine's plugin data directory, hold no content — no prompts, no
 tool arguments, no tool results — and nothing is ever sent anywhere. Every
 write is best-effort: a store that cannot be written changes no verdict, no
@@ -19,7 +19,7 @@ report and no exit status.
   Stop hook records one.
 - **Tool calls**: a new `PostToolUse` hook records every successful tool
   completion in every opted-in repository, with its duration.
-- **Subagent runs**: Claude Code's `Agent`/`Task` result telemetry, and in
+- **Subagent runs**: Claude Code's `Agent`/`Task` result counters, and in
   pi the `millennium_agent` tool's agents' summed token usage, with
   duration and token counts.
 - **Token usage in pi**: the extension records each assistant message's

@@ -1,12 +1,12 @@
-// Package telemetry appends the engine's measurement records — gate runs,
+// Package measurements appends the engine's measurement records — gate runs,
 // tool calls, subagent runs and token usage — to per-day files in the
-// engine's private telemetry folder, and reads them back for `stats`. The
+// engine's private measurements folder, and reads them back for `stats`. The
 // store is local only: it performs no network I/O (SR-1). Writes are
 // best-effort — every failure is an error callers drop, and no verdict
 // depends on one (SR-2) — and reads are bounded, skipping what they
 // cannot parse, so a corrupt store degrades a report instead of crashing
 // it (SR-3).
-package telemetry
+package measurements
 
 import (
 	"bytes"
@@ -51,7 +51,7 @@ var (
 )
 
 // Store appends records to per-day JSONL files in the engine's private
-// telemetry folder, reached through the same trusted-directory rules as
+// measurements folder, reached through the same trusted-directory rules as
 // the state folder (SR-4).
 type Store struct {
 	dir   string
@@ -69,12 +69,12 @@ func New(dir string, place domain.StateFolderPlace) *Store {
 // folder and the file, and removes the day files older than maxKeepDays
 // the first time it writes a day. Every failure — a folder that cannot be
 // opened or trusted, a full disk — is returned as an error naming what
-// failed. Callers drop it (SR-2): telemetry never changes a verdict, and
+// failed. Callers drop it (SR-2): measurements never change a verdict, and
 // nothing it does can make one fail.
-func (s *Store) Append(rec domain.TelemetryRecord) error {
+func (s *Store) Append(rec domain.Measurement) error {
 	root, err := statestore.Open(s.dir, s.place, statestore.CreateFolder)
 	if err != nil {
-		return fmt.Errorf("open telemetry folder: %w", err)
+		return fmt.Errorf("open the measurements folder: %w", err)
 	}
 	defer root.Close()
 	now := time.Now().UTC()
@@ -84,7 +84,7 @@ func (s *Store) Append(rec domain.TelemetryRecord) error {
 	}
 	line, err := json.Marshal(rec)
 	if err != nil {
-		return fmt.Errorf("encode the telemetry record: %w", err)
+		return fmt.Errorf("encode the measurement record: %w", err)
 	}
 	f, err := openAppend(root, name)
 	if err != nil {
@@ -92,10 +92,10 @@ func (s *Store) Append(rec domain.TelemetryRecord) error {
 	}
 	if _, err := f.Write(append(line, '\n')); err != nil {
 		f.Close()
-		return fmt.Errorf("append to the telemetry file %s: %w", name, err)
+		return fmt.Errorf("append to the measurements file %s: %w", name, err)
 	}
 	if err := f.Close(); err != nil {
-		return fmt.Errorf("close the telemetry file %s: %w", name, err)
+		return fmt.Errorf("close the measurements file %s: %w", name, err)
 	}
 	return nil
 }
@@ -110,11 +110,11 @@ func (s *Store) Append(rec domain.TelemetryRecord) error {
 // (SR-2): the record is lost, and nothing else changes.
 func openAppend(root *os.Root, name string) (*os.File, error) {
 	if info, err := root.Lstat(name); err == nil && !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("open the telemetry file %s: it is not a regular file", name)
+		return nil, fmt.Errorf("open the measurements file %s: it is not a regular file", name)
 	}
 	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_APPEND|nonBlock, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("open the telemetry file %s: %w", name, err)
+		return nil, fmt.Errorf("open the measurements file %s: %w", name, err)
 	}
 	return f, nil
 }
@@ -127,7 +127,7 @@ func openAppend(root *os.Root, name string) (*os.File, error) {
 // That degradation is the designed behaviour for a corrupt store (SR-3),
 // not an error swallowed: a report degrades to the records it could
 // read, and the command never crashes on the store.
-func (s *Store) Records(days int, visit func(domain.TelemetryRecord)) {
+func (s *Store) Records(days int, visit func(domain.Measurement)) {
 	root, err := statestore.Open(s.dir, s.place, statestore.ExistingFolder)
 	if err != nil {
 		return
@@ -180,15 +180,15 @@ func removeOldDays(root *os.Root, now time.Time) {
 func listDayEntries(root *os.Root) ([]fs.DirEntry, error) {
 	f, err := root.Open(".")
 	if err != nil {
-		return nil, fmt.Errorf("open the telemetry folder: %w", err)
+		return nil, fmt.Errorf("open the measurements folder: %w", err)
 	}
 	defer f.Close()
 	entries, err := f.ReadDir(maxListEntries + 1)
 	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("list the telemetry folder: %w", err)
+		return nil, fmt.Errorf("list the measurements folder: %w", err)
 	}
 	if len(entries) > maxListEntries {
-		return nil, fmt.Errorf("the telemetry folder holds more than %d entries", maxListEntries)
+		return nil, fmt.Errorf("the measurements folder holds more than %d entries", maxListEntries)
 	}
 	return entries, nil
 }
@@ -236,16 +236,16 @@ func dayFileDate(name string) (time.Time, bool) {
 // skipping the lines that are not records of a kind the engine writes
 // (SR-3). Records are visited as they decode, never held: a huge file
 // cannot grow the engine's memory.
-func visitLines(data []byte, visit func(domain.TelemetryRecord)) {
+func visitLines(data []byte, visit func(domain.Measurement)) {
 	for _, line := range bytes.Split(data, []byte{'\n'}) {
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
-		var rec domain.TelemetryRecord
+		var rec domain.Measurement
 		if err := json.Unmarshal(line, &rec); err != nil {
 			continue
 		}
-		if !slices.Contains(domain.TelemetryKinds(), rec.Kind) {
+		if !slices.Contains(domain.MeasurementKinds(), rec.Kind) {
 			continue
 		}
 		visit(rec)

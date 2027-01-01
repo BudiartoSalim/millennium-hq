@@ -31,7 +31,7 @@ type hookInput struct {
 	ToolInput map[string]any `json:"tool_input"`
 	AgentID   string         `json:"agent_id"`
 	AgentType string         `json:"agent_type"`
-	// The telemetry fields of the observe events (PostToolUse and
+	// The measurement fields of the observe events (PostToolUse and
 	// MessageEnd), each decoded on its own and leniently: a malformed
 	// value drops the field, never answers an error, so an observe event
 	// answers 0 whatever it holds. They are raw because a typed field

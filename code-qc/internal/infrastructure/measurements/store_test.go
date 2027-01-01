@@ -1,4 +1,4 @@
-package telemetry
+package measurements
 
 import (
 	"bytes"
@@ -18,8 +18,8 @@ import (
 )
 
 // rec is a record of the tool-call kind, with the fields a test checks.
-func rec(tool string, durationMs int64) domain.TelemetryRecord {
-	return domain.TelemetryRecord{Kind: domain.KindToolCall, Ts: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), Tool: tool, DurationMs: durationMs}
+func rec(tool string, durationMs int64) domain.Measurement {
+	return domain.Measurement{Kind: domain.KindToolCall, Ts: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), Tool: tool, DurationMs: durationMs}
 }
 
 // A record is appended as one line to the per-day file, and read back.
@@ -40,8 +40,8 @@ func TestAppendAndRecords(t *testing.T) {
 	if len(entries) != 1 || entries[0].Name() != want {
 		t.Fatalf("the store holds %v, want one file named %s", entries, want)
 	}
-	var got []domain.TelemetryRecord
-	store.Records(30, func(rec domain.TelemetryRecord) { got = append(got, rec) })
+	var got []domain.Measurement
+	store.Records(30, func(rec domain.Measurement) { got = append(got, rec) })
 	if len(got) != 2 || got[0].Tool != "Bash" || got[0].DurationMs != 12 || got[1].Tool != "Edit" || !got[0].Ts.Equal(rec("", 0).Ts) {
 		t.Fatalf("Records = %+v, want the two records in order", got)
 	}
@@ -72,7 +72,7 @@ func TestRecordsWindowIsTheLastDaysCalendarDays(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var got []string
-			store.Records(tt.asked, func(rec domain.TelemetryRecord) { got = append(got, rec.Tool) })
+			store.Records(tt.asked, func(rec domain.Measurement) { got = append(got, rec.Tool) })
 			if !slices.Equal(got, tt.want) {
 				t.Fatalf("Records(%d) saw %v, want the days %v", tt.asked, got, tt.want)
 			}
@@ -111,8 +111,8 @@ func TestRecordsSkipsMalformedLinesAndFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "notadate.jsonl"), []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var got []domain.TelemetryRecord
-	store.Records(30, func(rec domain.TelemetryRecord) { got = append(got, rec) })
+	var got []domain.Measurement
+	store.Records(30, func(rec domain.Measurement) { got = append(got, rec) })
 	if len(got) != 1 || got[0].Tool != "Bash" {
 		t.Fatalf("Records = %+v, want the one good record", got)
 	}
@@ -136,8 +136,8 @@ func TestRecordsBoundsReads(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var got []domain.TelemetryRecord
-	store.Records(30, func(rec domain.TelemetryRecord) { got = append(got, rec) })
+	var got []domain.Measurement
+	store.Records(30, func(rec domain.Measurement) { got = append(got, rec) })
 	if len(got) != 1 || got[0].Tool != "first" {
 		t.Fatalf("Records = %+v, want only the first file's record", got)
 	}
@@ -159,7 +159,7 @@ func TestRecordsBoundsReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	visits := 0
-	store.Records(30, func(domain.TelemetryRecord) { visits++ })
+	store.Records(30, func(domain.Measurement) { visits++ })
 	if visits != 0 {
 		t.Fatalf("Records visited %d, want nothing from the huge file", visits)
 	}
@@ -193,7 +193,7 @@ func TestRecordsVisitsADenseStoreExactly(t *testing.T) {
 	}
 	var count int
 	var total int64
-	store.Records(30, func(rec domain.TelemetryRecord) {
+	store.Records(30, func(rec domain.Measurement) {
 		count++
 		total += rec.DurationMs
 	})
@@ -219,7 +219,7 @@ func TestRecordsDegradesOnAnUntrustedListing(t *testing.T) {
 		}
 	}
 	visits := 0
-	store.Records(30, func(domain.TelemetryRecord) { visits++ })
+	store.Records(30, func(domain.Measurement) { visits++ })
 	if visits != 0 {
 		t.Fatalf("Records visited %d, want none: the listing is past the cap", visits)
 	}
@@ -302,19 +302,19 @@ func TestAppendFailsWhenTheFolderCannotBeUsed(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := New(file, domain.StateFolderChosen)
-	if err := store.Append(rec("Bash", 1)); err == nil || !strings.Contains(err.Error(), "telemetry") {
-		t.Fatalf("Append = %v, want an error naming the telemetry folder", err)
+	if err := store.Append(rec("Bash", 1)); err == nil || !strings.Contains(err.Error(), "measurements") {
+		t.Fatalf("Append = %v, want an error naming the measurements folder", err)
 	}
 	visits := 0
-	store.Records(30, func(domain.TelemetryRecord) { visits++ })
+	store.Records(30, func(domain.Measurement) { visits++ })
 	if visits != 0 {
 		t.Fatalf("Records visited %d, want nothing", visits)
 	}
 }
 
-// SR-1: the telemetry package performs no network I/O: every import of
+// SR-1: the measurements package performs no network I/O: every import of
 // its source is on this allowlist, which holds no network package.
-func TestTelemetryImportsNothingNetwork(t *testing.T) {
+func TestMeasurementsImportsNothingNetwork(t *testing.T) {
 	allowed := map[string]bool{
 		"bytes": true, "encoding/json": true, "errors": true, "fmt": true, "io": true, "io/fs": true, "os": true,
 		"slices": true, "strings": true, "syscall": true, "time": true,

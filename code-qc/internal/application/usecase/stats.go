@@ -39,20 +39,20 @@ type StatsResult struct {
 	Records int
 	// Counts and DurationsMs are per kind, every kind present even at
 	// zero: how many records, and the milliseconds they add up to.
-	Counts     map[domain.TelemetryKind]int
-	Durations  map[domain.TelemetryKind]int64
+	Counts     map[domain.MeasurementKind]int
+	Durations  map[domain.MeasurementKind]int64
 	Gates      []GateStat
 	Tokens     domain.Tokens
 	gateTotals map[string]GateStat
 }
 
-// Stats aggregates the telemetry store for `stats`.
+// Stats aggregates the measurements store for `stats`.
 type Stats struct {
-	store port.TelemetryStore
+	store port.MeasurementStore
 }
 
 // NewStats returns the stats use-case over store.
-func NewStats(store port.TelemetryStore) *Stats {
+func NewStats(store port.MeasurementStore) *Stats {
 	return &Stats{store: store}
 }
 
@@ -61,12 +61,12 @@ func NewStats(store port.TelemetryStore) *Stats {
 // all. It cannot fail: the store's Records degrades instead of failing
 // (SR-3).
 func (u *Stats) Execute(in StatsInput) StatsResult {
-	result := StatsResult{Days: in.Days, Project: in.Project, Counts: map[domain.TelemetryKind]int{}, Durations: map[domain.TelemetryKind]int64{}, gateTotals: map[string]GateStat{}}
-	for _, kind := range domain.TelemetryKinds() {
+	result := StatsResult{Days: in.Days, Project: in.Project, Counts: map[domain.MeasurementKind]int{}, Durations: map[domain.MeasurementKind]int64{}, gateTotals: map[string]GateStat{}}
+	for _, kind := range domain.MeasurementKinds() {
 		result.Counts[kind] = 0
 		result.Durations[kind] = 0
 	}
-	u.store.Records(in.Days, func(rec domain.TelemetryRecord) {
+	u.store.Records(in.Days, func(rec domain.Measurement) {
 		if matchesProject(rec.Project, in.Project) {
 			result.add(rec)
 		}
@@ -76,7 +76,7 @@ func (u *Stats) Execute(in StatsInput) StatsResult {
 }
 
 // add counts one record, and its gates and tokens.
-func (r *StatsResult) add(rec domain.TelemetryRecord) {
+func (r *StatsResult) add(rec domain.Measurement) {
 	r.Records++
 	r.Counts[rec.Kind]++
 	r.Durations[rec.Kind] += rec.DurationMs

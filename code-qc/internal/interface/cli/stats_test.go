@@ -9,8 +9,8 @@ import (
 )
 
 // statsRecords are records of every kind, for the stats tests.
-func statsRecords() []domain.TelemetryRecord {
-	return []domain.TelemetryRecord{
+func statsRecords() []domain.Measurement {
+	return []domain.Measurement{
 		{Kind: domain.KindGateRun, Project: "/repo", DurationMs: 100, Gates: []domain.GateTiming{{Gate: "structure", DurationMs: 100}}},
 		{Kind: domain.KindToolCall, Project: "/repo", DurationMs: 7, Tool: "Bash"},
 		{Kind: domain.KindToolCall, Project: "/other", DurationMs: 5, Tool: "Edit"},
@@ -21,7 +21,7 @@ func statsRecords() []domain.TelemetryRecord {
 // AC-5: the text report goes to stderr, exit 0: the counts and durations
 // by kind, the per-gate table and the token totals.
 func TestStatsCommandText(t *testing.T) {
-	h := &harness{telemetry: &memoryTelemetry{records: statsRecords()}}
+	h := &harness{measurements: &memoryMeasurements{records: statsRecords()}}
 	if code := h.run(t, "stats"); code != 0 {
 		t.Fatalf("exit %d; stderr %q", code, h.stderr.String())
 	}
@@ -39,7 +39,7 @@ func TestStatsCommandText(t *testing.T) {
 // AC-5: the JSON report goes to stdout, and its numbers are the exact
 // sums of the recorded lines.
 func TestStatsCommandJSON(t *testing.T) {
-	h := &harness{telemetry: &memoryTelemetry{records: statsRecords()}}
+	h := &harness{measurements: &memoryMeasurements{records: statsRecords()}}
 	if code := h.run(t, "stats", "--format", "json"); code != 0 {
 		t.Fatalf("exit %d; stderr %q", code, h.stderr.String())
 	}
@@ -64,8 +64,8 @@ func TestStatsCommandJSON(t *testing.T) {
 // The project filter and the days reach the store: only the records of
 // the project and of folders under it, over the days asked.
 func TestStatsCommandProjectAndDays(t *testing.T) {
-	store := &memoryTelemetry{records: statsRecords()}
-	h := &harness{telemetry: store}
+	store := &memoryMeasurements{records: statsRecords()}
+	h := &harness{measurements: store}
 	if code := h.run(t, "stats", "--project", "/repo", "--days", "7"); code != 0 {
 		t.Fatalf("exit %d; stderr %q", code, h.stderr.String())
 	}
@@ -93,7 +93,7 @@ func TestStatsCommandUsage(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := &harness{telemetry: &memoryTelemetry{records: statsRecords()}}
+			h := &harness{measurements: &memoryMeasurements{records: statsRecords()}}
 			if code := h.run(t, append([]string{"stats"}, tt.args...)...); code != 2 {
 				t.Fatalf("exit %d, want 2; stderr %q", code, h.stderr.String())
 			}
@@ -101,8 +101,8 @@ func TestStatsCommandUsage(t *testing.T) {
 	}
 }
 
-// Without a store, stats reports an empty store and exits 0: telemetry is
-// advisory, and its absence changes no answer.
+// Without a store, stats reports an empty store and exits 0: measurements are
+// advisory, and their absence changes no answer.
 func TestStatsCommandNoStore(t *testing.T) {
 	h := &harness{}
 	if code := h.run(t, "stats"); code != 0 {

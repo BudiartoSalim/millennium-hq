@@ -56,18 +56,18 @@ type locatorFunc func(domain.ToolRequirement) error
 
 func (f locatorFunc) Locate(tool domain.ToolRequirement) error { return f(tool) }
 
-// The shape of TelemetryStore, as the telemetry store and the use cases'
+// The shape of MeasurementStore, as the measurements store and the use cases'
 // fakes implement it: append one record, best effort, since no verdict
 // depends on it (SR-2); and read the last days days, degrading instead of
 // failing, since a corrupt store must never crash `stats` (SR-3). The port
 // has no logic of its own to run; this fails to compile when its shape
 // changes.
-var _ TelemetryStore = telemetryStore{}
+var _ MeasurementStore = measurementStore{}
 
-type telemetryStore struct{}
+type measurementStore struct{}
 
-func (telemetryStore) Append(domain.TelemetryRecord) error       { return nil }
-func (telemetryStore) Records(int, func(domain.TelemetryRecord)) {}
+func (measurementStore) Append(domain.Measurement) error       { return nil }
+func (measurementStore) Records(int, func(domain.Measurement)) {}
 
 // The shape of GoEnvironment, as the gates' fakes and goenv.Environment
 // implement it: the GOFLAGS the go command would run with, where it keeps

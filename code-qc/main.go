@@ -30,6 +30,7 @@ import (
 	"millennium-code-qc/internal/infrastructure/goenv"
 	"millennium-code-qc/internal/infrastructure/helperanalyzer"
 	"millennium-code-qc/internal/infrastructure/manifests"
+	"millennium-code-qc/internal/infrastructure/measurements"
 	"millennium-code-qc/internal/infrastructure/packs"
 	"millennium-code-qc/internal/infrastructure/projectfiles"
 	"millennium-code-qc/internal/infrastructure/registry"
@@ -37,7 +38,6 @@ import (
 	"millennium-code-qc/internal/infrastructure/shelltools"
 	"millennium-code-qc/internal/infrastructure/starter"
 	"millennium-code-qc/internal/infrastructure/statestore"
-	"millennium-code-qc/internal/infrastructure/telemetry"
 	"millennium-code-qc/internal/infrastructure/testrunner"
 	"millennium-code-qc/internal/infrastructure/toolpath"
 	"millennium-code-qc/internal/infrastructure/tsrelease"
@@ -67,9 +67,9 @@ func main() {
 func newApp(stdin io.Reader, stdout, stderr io.Writer, exit func(code int)) *cli.App {
 	private := statestore.PrivateLocations()
 	attempts := usecase.NewStopAttempts(statestore.New(private.State, private.Place))
-	measurements := telemetry.New(private.Telemetry, private.TelemetryPlace)
+	measurementStore := measurements.New(private.Measurements, private.MeasurementsPlace)
 	return cli.New(version, stdin, stdout, stderr, buildDeps).WithSessions(buildSession).WithStopAttempts(attempts).
-		WithTelemetry(measurements).WithStats(usecase.NewStats(measurements)).
+		WithMeasurements(measurementStore).WithStats(usecase.NewStats(measurementStore)).
 		WithWatchdog(starter.KillAll, exit).WithEngineCommand(engineCommand())
 }
 

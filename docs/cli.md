@@ -175,7 +175,7 @@ The engine command named in the session briefing is the launcher under
 `PostToolUse` and `MessageEnd` are **observe events**: the engine records
 them — a tool call, a subagent run, or a message's token usage, see
 [`stats`](#millennium-code-qc-stats) — and exits 0 with no output. They run
-no gates and load no config. Their telemetry fields (`duration_ms`,
+no gates and load no config. Their measurement fields (`duration_ms`,
 `tool_use_id`, `harness`, the `tool_response` counters, `model`, `usage`)
 are all optional and decoded leniently: a malformed value drops the field,
 never an error answer, and unknown fields are ignored, as always. The
@@ -194,7 +194,7 @@ do not name that way, keeps the strict answer it always had: the core
 fields (`cwd`, `hook_event_name`, `tool_name`, …) of every event that
 decides something are strictly parsed, and a malformed or
 oversized `Stop`, `PreToolUse` or other enforcing event exits 2. See
-[Telemetry](design.md#telemetry).
+[Measurements](design.md#measurements).
 
 ## `millennium-code-qc stats`
 
@@ -206,9 +206,9 @@ folder. Records hold no content: timestamps, kind, harness, project path,
 session id, gate/tool/model names, durations, token counts and outcome, and
 nothing that could hold prompts, tool arguments, tool results, command text
 or file contents. Nothing is ever sent anywhere: the engine performs no
-network I/O for telemetry. Telemetry is best-effort: a store that cannot be
-written changes no verdict, no report and no exit status. See
-[Telemetry](design.md#telemetry).
+network I/O for measurements. Measurements are best-effort: a store that
+cannot be written changes no verdict, no report and no exit status. See
+[Measurements](design.md#measurements).
 
 The fields a record copies from a hook event are bounded, and a value past
 its bound is dropped, never truncated, so no record holds a fragment of
@@ -237,7 +237,7 @@ What is recorded: a `gate_run` for every `gate` and Stop/SubagentStop run
 that executed gates (one per repository a Stop checked); a `tool_call` for
 every `PostToolUse` hook — successful completions only, since Claude Code
 reports failures as `PostToolUseFailure`, which millennium does not wire;
-an `agent_run` from the `Task`/`Agent` `tool_response` telemetry; an
+an `agent_run` from the `Task`/`Agent` `tool_response` counters; an
 `llm_usage` from a `MessageEnd` event, which pi's extension emits and Claude
 Code does not. Claude Code's subagent `totalTokens` covers the final API
 request only, not the whole run; the record says so by carrying it as given.

@@ -37,7 +37,7 @@ type StopRun struct {
 	// which it is (see CheckSession.Stop), and is "" otherwise.
 	Repository string
 	// Root is the absolute path of the repository the run checked, which
-	// the telemetry record of the run names as its project.
+	// the measurement record of the run names as its project.
 	Root   string
 	Report domain.Report
 	// Problem is set when the gates could not run at all.

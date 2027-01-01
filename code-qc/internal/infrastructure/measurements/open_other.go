@@ -1,6 +1,6 @@
 //go:build !unix
 
-package telemetry
+package measurements
 
 // nonBlock is none where the OS has no such flag: on Windows a file
 // system holds no named pipe, and openAppend's regular-file check still

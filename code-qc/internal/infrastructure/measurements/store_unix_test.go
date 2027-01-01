@@ -1,6 +1,6 @@
 //go:build unix
 
-package telemetry
+package measurements
 
 import (
 	"io/fs"
@@ -60,14 +60,14 @@ func TestSharedFolderBlocksWhatItCannotTrust(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := filepath.Join(t.TempDir(), "millennium-telemetry")
+			dir := filepath.Join(t.TempDir(), "millennium-measurements")
 			tt.make(t, dir)
 			store := New(dir, domain.StateFolderSharedTemp)
-			if err := store.Append(rec("Bash", 1)); err == nil || !strings.Contains(err.Error(), "telemetry") {
+			if err := store.Append(rec("Bash", 1)); err == nil || !strings.Contains(err.Error(), "measurements") {
 				t.Fatalf("Append = %v, want the untrusted folder refused", err)
 			}
 			visits := 0
-			store.Records(30, func(domain.TelemetryRecord) { visits++ })
+			store.Records(30, func(domain.Measurement) { visits++ })
 			if visits != 0 {
 				t.Fatalf("Records visited %d, want nothing", visits)
 			}
@@ -79,7 +79,7 @@ func TestSharedFolderBlocksWhatItCannotTrust(t *testing.T) {
 // and holds the records (mirrors statestore's
 // TestSharedFolderOfTheUsersOwnCounts).
 func TestSharedFallbackFolderIsMadeOwnerOnly(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "millennium-telemetry")
+	dir := filepath.Join(t.TempDir(), "millennium-measurements")
 	store := New(dir, domain.StateFolderSharedTemp)
 	if err := store.Append(rec("Bash", 1)); err != nil {
 		t.Fatal(err)
@@ -89,7 +89,7 @@ func TestSharedFallbackFolderIsMadeOwnerOnly(t *testing.T) {
 		t.Fatalf("the fallback folder is %v, %v; want a 0700 directory", info.Mode(), err)
 	}
 	visits := 0
-	store.Records(30, func(domain.TelemetryRecord) { visits++ })
+	store.Records(30, func(domain.Measurement) { visits++ })
 	if visits != 1 {
 		t.Fatalf("Records visited %d, want 1", visits)
 	}

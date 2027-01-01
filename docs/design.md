@@ -1135,7 +1135,7 @@ points millennium needs, but no subagents and no sandbox.
   on pi's packages or `@types/node`; tests run against the real Node, and the
   extension was run end to end against pi 1.5.2 with its scripted test model.
 
-## Telemetry
+## Measurements
 
 The engine measures the development loop locally, so optimization targets are
 chosen from evidence: where the loop spends time (gates against tools and
@@ -1152,29 +1152,30 @@ totals (`docs/cli.md`).
   trusted-directory rules as the hooks' state folder (the directory is opened
   and owner-checked before use, and every file is reached through it), so the
   store cannot be swapped between check and use. The engine performs no
-  network I/O for anything telemetry does; the telemetry and stats packages'
-  imports are asserted, in a test, to be an allowlist that holds no network
-  package.
+  network I/O for anything measurements does; the measurements and stats
+  packages' imports are asserted, in a test, to be an allowlist that holds
+  no network package.
 - **Content-free records** (U-6): a record carries a timestamp, kind,
   harness, project path, session id, gate/tool/model names, durations, token
   counts and outcome — and no field that could hold prompts, tool arguments,
   tool results, command text or file contents. Handlers copy only bounded
   values of the named fields, and a test asserts the serialized records of
   full events contain none of the events' content.
-- **Fail-open** (U-5): telemetry is the one explicit exception to fail-closed.
-  A write failure — an unwritable folder, a full disk, a corrupt store —
-  never changes a gate verdict, never exits 2 and never prints on a hook's
-  stderr: the record is dropped silently, and a panic in the record path is
-  recovered and dropped too, since telemetry must never turn a Stop into a
-  block. `stats` degrades instead of failing: bounded reads, malformed lines
-  skipped, a corrupt store reported from what could be read.
+- **Fail-open** (U-5): measurements are the one explicit exception to
+  fail-closed. A write failure — an unwritable folder, a full disk, a
+  corrupt store — never changes a gate verdict, never exits 2 and never
+  prints on a hook's stderr: the record is dropped silently, and a panic in
+  the record path is recovered and dropped too, since measurements must
+  never turn a Stop into a block. `stats` degrades instead of failing:
+  bounded reads, malformed lines skipped, a corrupt store reported from
+  what could be read.
 - **The hook protocol is a superset.** `hookInput` ignores unknown fields, so
   an old engine release answers the new events 0 neutrally (its unknown-event
   default), and a new release accepts old events unchanged. The observe
   events are Claude Code's `PostToolUse` plus millennium's own `MessageEnd`,
   which pi's extension emits and Claude Code does not. Observe events run no
   gates and load no config: they append one line and answer 0 with no output,
-  whatever the store does. Their telemetry fields decode leniently — a
+  whatever the store does. Their measurement fields decode leniently — a
   malformed value drops the field, never an error answer — and even an event
   too large or malformed to parse answers 0 with no output when its bytes
   leniently name it an observe event (with no record); every event that

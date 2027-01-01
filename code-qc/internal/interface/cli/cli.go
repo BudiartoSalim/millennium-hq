@@ -260,10 +260,10 @@ type App struct {
 	// when a hook's budget runs out (see watch).
 	killAll func() []domain.ProgramTimeout
 	exit    func(code int)
-	// telemetry appends the engine's measurement records; nil records
+	// measurements appends the engine's measurement records; nil records
 	// nothing (see record).
-	telemetry port.TelemetryStore
-	// statsRun aggregates the telemetry store for `stats`; nil reports an
+	measurements port.MeasurementStore
+	// statsRun aggregates the measurements store for `stats`; nil reports an
 	// empty store.
 	statsRun StatsRunner
 }
@@ -312,11 +312,11 @@ func (a *App) WithStopAttempts(attempts StopCounter) *App {
 	return a
 }
 
-// WithTelemetry sets where the engine records its measurements: gate
+// WithMeasurements sets where the engine records its measurements: gate
 // runs, tool calls, subagent runs and token usage. Without it, nothing is
 // recorded.
-func (a *App) WithTelemetry(store port.TelemetryStore) *App {
-	a.telemetry = store
+func (a *App) WithMeasurements(store port.MeasurementStore) *App {
+	a.measurements = store
 	return a
 }
 
