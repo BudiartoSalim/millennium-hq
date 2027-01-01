@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"slices"
@@ -178,19 +177,7 @@ func removeOldDays(root *os.Root, now time.Time) {
 // planted mass of files cannot grow the engine's memory (SEC-2). The
 // entries come in directory order; the callers that need order sort them.
 func listDayEntries(root *os.Root) ([]fs.DirEntry, error) {
-	f, err := root.Open(".")
-	if err != nil {
-		return nil, fmt.Errorf("open the measurements folder: %w", err)
-	}
-	defer f.Close()
-	entries, err := f.ReadDir(maxListEntries + 1)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("list the measurements folder: %w", err)
-	}
-	if len(entries) > maxListEntries {
-		return nil, fmt.Errorf("the measurements folder holds more than %d entries", maxListEntries)
-	}
-	return entries, nil
+	return strictfile.ReadDirIn(root, maxListEntries)
 }
 
 // dayFiles are the day files at or after cutoff, oldest first: the day

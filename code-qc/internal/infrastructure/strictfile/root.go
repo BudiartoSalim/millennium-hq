@@ -1,7 +1,10 @@
 package strictfile
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -29,4 +32,26 @@ func ReadRegularIn(root *os.Root, name string, limit int64) ([]byte, error) {
 	}
 	defer f.Close()
 	return readOpened(path, f, inspected, limit)
+}
+
+// ReadDirIn is ReadDir of the folder root itself, which is reached
+// through the folder opened: the root holds it open, so "." stays that
+// folder whatever its path does after, and no inspection precedes the
+// listing. At most limit entries, in the order the OS gives them; more is
+// an error that wraps ErrTooManyEntries, found without reading them all.
+// Messages name the folder by root's name.
+func ReadDirIn(root *os.Root, limit int) ([]fs.DirEntry, error) {
+	f, err := root.Open(".")
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", root.Name(), err)
+	}
+	defer f.Close()
+	entries, err := f.ReadDir(limit + 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("list %s: %w", root.Name(), err)
+	}
+	if len(entries) > limit {
+		return nil, fmt.Errorf("%s holds more than %d entries: %w", root.Name(), limit, ErrTooManyEntries)
+	}
+	return entries, nil
 }
