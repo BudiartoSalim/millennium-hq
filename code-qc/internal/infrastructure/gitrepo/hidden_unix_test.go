@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -62,6 +63,28 @@ func TestUnreadableSparseSettingIsAnErrorWhenOnlyTheReadFails(t *testing.T) {
 	_, err := open(t, dir).Changes(t.Context(), "")
 	if err == nil || !strings.Contains(err.Error(), "core.sparseCheckout") {
 		t.Fatalf("Changes: err = %v; want it to name core.sparseCheckout", err)
+	}
+}
+
+// An unreadable core.sparseCheckout cannot block a repository whose only
+// marks carry both bits: the setting is read when an entry can take the
+// sparse exemption, and a doubly-marked entry never does (SEC-1), so the
+// entry is reported with its mark rather than the read failing.
+func TestUnreadableSparseSettingDoesNotBlockADoublyMarkedRepository(t *testing.T) {
+	dir := newRepo(t)
+	write(t, dir, "a.txt", "a")
+	commitAll(t, dir, "base")
+	gitT(t, dir, "update-index", "--assume-unchanged", "a.txt")
+	gitT(t, dir, "update-index", "--skip-worktree", "a.txt")
+	failingSparseGit(t)
+
+	set, err := open(t, dir).Changes(t.Context(), "")
+	if err != nil {
+		t.Fatalf("Changes: %v; want the doubly-marked entry reported, not the sparse read refused", err)
+	}
+	want := []domain.HiddenFile{{Path: "a.txt", Mark: domain.HiddenSkipWorktreeAssumeUnchanged}}
+	if !slices.Equal(set.Hidden, want) {
+		t.Fatalf("Hidden = %+v, want %+v", set.Hidden, want)
 	}
 }
 

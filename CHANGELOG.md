@@ -26,7 +26,8 @@ report. The engine now closes those ways
   path in the config (the gates then pass it; `scope`, which checks every
   changed path, refuses every marked file). An ordinary sparse checkout
   passes: with sparse checkout on, a marked file that is gone from disk is
-  not reported (D2).
+  not reported (D2), unless it carries both marks, which is always
+  reported.
 - **The `-diff` attribute hides nothing.** The changed-lines diff runs with
   `--text`, so a `.gitattributes` marking a file `-diff` can no longer skip
   its changed lines.

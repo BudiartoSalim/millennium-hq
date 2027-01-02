@@ -40,8 +40,10 @@ func (f *hiddenRepo) Supported() error { return nil }
 var hostileNames = []string{"$(x).sh", "back`tick.sh", "new\nline.sh"}
 
 // elevenHiddenNames are the names of the eleven marked files: the three
-// hostile names and eight ordinary ones. Both builders use it, so the tests
-// cannot check different names from the ones the files carry (MR-6).
+// hostile names and eight ordinary ones. elevenHidden builds from them and
+// TestHiddenMessageCommandsNameNoFile checks the message against them, so
+// the tests cannot check different names from the ones the files carry
+// (MR-6).
 func elevenHiddenNames() []string {
 	names := append([]string{}, hostileNames...)
 	for i := 0; i < 8; i++ {
