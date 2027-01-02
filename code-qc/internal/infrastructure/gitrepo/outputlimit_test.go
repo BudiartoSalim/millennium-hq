@@ -2,6 +2,8 @@ package gitrepo
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -23,33 +25,60 @@ func TestEveryParsedGitOutputIsBounded(t *testing.T) {
 		name    string
 		limit   *int
 		command string
-		call    func(*Repository) error
+		// setup marks a file before the call, where the call reaches the
+		// command only with a mark (MR-4).
+		setup func(t *testing.T, dir string)
+		call  func(*Repository) error
 	}{
-		{"Changes: the base", &maxLineOutput, "rev-parse --verify --quiet HEAD^{tree}", func(r *Repository) error {
+		{"Changes: the base", &maxLineOutput, "rev-parse --verify --quiet HEAD^{tree}", nil, func(r *Repository) error {
 			_, err := r.Changes(t.Context(), "HEAD")
 			return err
 		}},
-		{"Changes: the diff", &maxListing, "diff --raw -z", func(r *Repository) error {
+		{"Changes: the diff", &maxListing, "diff --raw -z", nil, func(r *Repository) error {
 			_, err := r.Changes(t.Context(), "")
 			return err
 		}},
-		{"Files: the index", &maxListing, "ls-files --stage -z", func(r *Repository) error {
+		// The mark hides the file's change from the diff, so the diff
+		// fits the lowered limit, and the marks listing is the first
+		// call whose output would overflow it.
+		{"Changes: the marks", &maxListing, "ls-files -v -z", markFile("--assume-unchanged"), func(r *Repository) error {
+			_, err := r.Changes(t.Context(), "")
+			return err
+		}},
+		// Changes' rev-parse would overflow the lowered limit first, so the
+		// row calls the marks listing directly. The read runs only when an
+		// entry carries the skip-worktree mark, and the key must hold a
+		// value, or git answers exit 1 with no output to bound; under sparse
+		// checkout git drops the mark of a file on disk, so a.go is taken off
+		// disk for the mark to survive the listing.
+		{"Changes: the sparse read", &maxLineOutput, "config --bool --get core.sparseCheckout", func(t *testing.T, dir string) {
+			t.Helper()
+			gitT(t, dir, "update-index", "--skip-worktree", "a.go")
+			gitT(t, dir, "config", "core.sparseCheckout", "true")
+			if err := os.Remove(filepath.Join(dir, "a.go")); err != nil {
+				t.Fatal(err)
+			}
+		}, func(r *Repository) error {
+			_, err := r.hiddenFiles(t.Context())
+			return err
+		}},
+		{"Files: the index", &maxListing, "ls-files --stage -z", nil, func(r *Repository) error {
 			_, err := r.Files(t.Context())
 			return err
 		}},
-		{"Tracked", &maxListing, "ls-tree --name-only -z HEAD -- a.go", func(r *Repository) error {
+		{"Tracked", &maxListing, "ls-tree --name-only -z HEAD -- a.go", nil, func(r *Repository) error {
 			_, err := r.Tracked(t.Context(), "HEAD", "a.go")
 			return err
 		}},
-		{"ReadAt: the tree", &maxListing, "ls-tree -z HEAD -- a.go", func(r *Repository) error {
+		{"ReadAt: the tree", &maxListing, "ls-tree -z HEAD -- a.go", nil, func(r *Repository) error {
 			_, _, err := r.ReadAt(t.Context(), "HEAD", "a.go")
 			return err
 		}},
-		{"ReadAt: the size", &maxLineOutput, "cat-file -s", func(r *Repository) error {
+		{"ReadAt: the size", &maxLineOutput, "cat-file -s", nil, func(r *Repository) error {
 			_, _, err := r.ReadAt(t.Context(), "HEAD", "a.go")
 			return err
 		}},
-		{"ChangedLines", &maxListing, "diff -U0", func(r *Repository) error {
+		{"ChangedLines", &maxListing, "diff -U0", nil, func(r *Repository) error {
 			_, err := r.ChangedLines(t.Context(), "HEAD", "a.go")
 			return err
 		}},
@@ -60,10 +89,22 @@ func TestEveryParsedGitOutputIsBounded(t *testing.T) {
 			write(t, dir, "a.go", "package a\n")
 			commitAll(t, dir, "one")
 			write(t, dir, "a.go", "package a\n\n// B is new.\nconst B = 1\n")
+			if tt.setup != nil {
+				tt.setup(t, dir)
+			}
 			repo := open(t, dir)
 			lower(t, tt.limit, 2)
 			assertRefusedOutput(t, tt.call(repo), tt.command, 2)
 		})
+	}
+}
+
+// markFile marks a.go with the given git update-index flag, so a call that
+// reaches its command only with a mark can run.
+func markFile(flag string) func(t *testing.T, dir string) {
+	return func(t *testing.T, dir string) {
+		t.Helper()
+		gitT(t, dir, "update-index", flag, "a.go")
 	}
 }
 

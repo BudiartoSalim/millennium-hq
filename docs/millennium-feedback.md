@@ -121,17 +121,23 @@
 
 ## Read-only commands naming protected paths are blocked
 
-- Seen: 3 times, last on 2026-12-31, millennium 0.8.0
+- Seen: 14 times, last on 2027-01-02, millennium 0.9.0
 - Part: the PreToolUse guard (the Bash command check)
 - What happened: Three exploratory, read-only shell commands across two QA
   sessions were blocked because their text named `.millennium` — commands
   that only read, or only built scratch fixtures. The sanctioned way out
   (the test helpers' fixture builders, the node-script pattern) existed and
-  was used, but each block cost a detour.
-- Cost: time; three detours across two QA sessions.
+  was used, but each block cost a detour. Eleven more on 2027-01-02 across
+  five sessions of one change: heredocs whose text named a protected folder,
+  fixture setups writing a throwaway repository's rules file, and compound
+  read-only commands. The sanctioned routes (the acceptance helpers' fixture
+  builders, `MILLENNIUM_LOCAL_DIR` and `GIT_CONFIG_KEY_0` injection) were
+  each found only after a block; two refusal messages named the workaround.
+- Cost: time; fourteen detours to date — three across two QA sessions, and
+  eleven across five sessions of one change.
 - Likely cause (a guess): the guard refuses command values naming a
   protected path even when the command cannot write to it; the text scan
-  cannot tell a read from a write.
+  cannot tell a read from a write, nor a throwaway folder from the project's.
 - Suggestion: let commands that only read a protected path through, or give
   agents a sanctioned read route that never trips the scan, so exploratory
   work does not pay for the write protection.
@@ -153,3 +159,26 @@
 - Suggestion: document a testing route for the extension — an env or config
   way to load it into a pi run without installing, or an explicit user-run
   install step in docs/pi.md — so QA can verify the pi half end to end.
+
+## A spec's Size bound can contradict its own per-SR test requirements
+
+- Seen: 1 time, last on 2027-01-02, millennium 0.9.0
+- Part: the tech-lead skill's spec convention (the Size section, with its
+  "over 500, propose several changes" bound and its stop rule)
+- What happened: A spec budgeted about 475 lines including tests and carried
+  the 500-line bound, while its security requirements demanded a test seen
+  to fail without each fix plus a large mark-by-state table. The built change
+  reached about 1550 lines, the excess almost entirely the required tests;
+  the engineer finished the work and flagged the contradiction, and the user
+  had to make the size decision mid-run instead of at spec time.
+- Cost: one user-decision round mid-run; the contradiction surfaced at
+  integration, not at spec time. The week's measured window, which covers
+  the whole change and not only the friction: 149 gate runs (1888750 ms),
+  8 agent runs (26593531 ms), 105849764 tokens.
+- Likely cause (a guess): the Size estimate was written before the per-SR
+  test requirements were enumerated, and the rule has no guidance for tests
+  the security requirements mandate.
+- Suggestion: when a spec's security requirements demand fail-without-fix
+  tests or a state table, derive the test budget from them — or state that
+  mandated tests do not count against the bound — so the contradiction is
+  resolved when the spec is written.

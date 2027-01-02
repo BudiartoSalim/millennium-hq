@@ -32,6 +32,39 @@ type ChangeSet struct {
 	// repository, sorted by path. The use cases decide whether each may be
 	// left out (see Config.OverlappingComponent).
 	LeftOut []LeftOut
+	// Hidden are the tracked files the index marks to hide from the diff,
+	// sorted by path. The gates check none of their changes, so they are an
+	// error, not a finding: no config switches the check off, and the use
+	// cases decide which of them block (see usecase.checkHidden).
+	Hidden []HiddenFile
+}
+
+// HiddenMark says how the index hides a tracked file from the diff.
+type HiddenMark string
+
+// The marks. All hide a file's changes from the diff and from `git add`.
+const (
+	// HiddenAssumeUnchanged is a file marked assume-unchanged.
+	HiddenAssumeUnchanged HiddenMark = "assume-unchanged"
+	// HiddenSkipWorktree is a file marked skip-worktree; sparse checkout
+	// marks the files it leaves out the same way.
+	HiddenSkipWorktree HiddenMark = "skip-worktree"
+	// HiddenSkipWorktreeAssumeUnchanged is a file carrying both marks, which
+	// git tags with the lower-case s. The assume-unchanged mark always
+	// hides, so the sparse exemption never applies to it.
+	HiddenSkipWorktreeAssumeUnchanged HiddenMark = "skip-worktree+assume-unchanged"
+)
+
+// HiddenMarks lists every mark.
+func HiddenMarks() []HiddenMark {
+	return []HiddenMark{HiddenAssumeUnchanged, HiddenSkipWorktree, HiddenSkipWorktreeAssumeUnchanged}
+}
+
+// HiddenFile is a tracked file the index hides from the diff. Path is
+// relative to the repository root and uses forward slashes.
+type HiddenFile struct {
+	Path string
+	Mark HiddenMark
 }
 
 // WorkingFiles is every file in the working tree that the gates can read,

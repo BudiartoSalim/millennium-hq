@@ -14,6 +14,16 @@ func TestLeftOutReasons(t *testing.T) {
 	}
 }
 
+// The marks the index can carry to hide a file from the diff are the two
+// git update-index sets, each once, and the pair a file carries when both
+// are set; the message names them by these words.
+func TestHiddenMarks(t *testing.T) {
+	want := []HiddenMark{"assume-unchanged", "skip-worktree", "skip-worktree+assume-unchanged"}
+	if got := HiddenMarks(); !slices.Equal(got, want) {
+		t.Fatalf("HiddenMarks() = %q, want %q", got, want)
+	}
+}
+
 func TestLanguageOf(t *testing.T) {
 	tests := []struct {
 		path string

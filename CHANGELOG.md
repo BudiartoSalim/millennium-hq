@@ -3,6 +3,40 @@
 User-facing changes to millennium and its engine, `millennium-code-qc`.
 Releases of the engine are tagged `code-qc/vX.Y.Z` (see docs/releasing.md).
 
+## 0.9.1
+
+### The gate sees the real change
+
+`gate`, the Stop hooks and `scope` judge the files and lines git reports,
+and ordinary git commands the guard allows could empty or falsify that
+report. The engine now closes those ways
+(`docs/specs/gate-sees-real-change.md`):
+
+- **Replacements are refused.** `git replace` rewrites what a base, tree or
+  blob resolves to; every git call now runs with `GIT_NO_REPLACE_OBJECTS=1`
+  and `-c core.useReplaceRefs=false`, so the gates read the real objects.
+  An inherited `GIT_REPLACE_REF_BASE`, or `core.useReplaceRefs=true` in the
+  repository's config, changes nothing.
+- **Hidden files block — a behaviour change (user decision D1).** A tracked
+  file marked `assume-unchanged` or `skip-worktree` (`git update-index`)
+  hides its changes from every diff; `gate`, the Stop hooks and `scope` now
+  exit 2 naming the file, with the fixed commands to clear the mark. The
+  check is an error, not a finding, so no config switches it off: a
+  developer who marks a file on purpose must clear the mark or exclude the
+  path in the config (the gates then pass it; `scope`, which checks every
+  changed path, refuses every marked file). An ordinary sparse checkout
+  passes: with sparse checkout on, a marked file that is gone from disk is
+  not reported (D2), unless it carries both marks, which is always
+  reported.
+- **The `-diff` attribute hides nothing.** The changed-lines diff runs with
+  `--text`, so a `.gitattributes` marking a file `-diff` can no longer skip
+  its changed lines.
+- **The worktree's own index is used.** An inherited `GIT_INDEX_FILE` — a
+  git hook sets one — no longer points the engine at an index an agent
+  prepared.
+- **A repository that is not opted in behaves as before:** its marks are
+  never read and no replacement can reach it.
+
 ## 0.9.0
 
 Loop measurements: the engine measures where the development loop spends time
