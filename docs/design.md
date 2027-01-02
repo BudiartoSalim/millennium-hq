@@ -427,18 +427,21 @@ Additional rules:
   git 2.31 reads `core.useReplaceRefs` after the variable, and a
   repository's config can set it true (E-12), so only the command line
   beats it there, and both are set for every git the engine runs. Every
-  call after `Open` names the worktree's own index, the environment's last
-  value of a variable winning, so an inherited `GIT_INDEX_FILE` is ignored
-  (SR-4). The changed-lines diff passes `--text` (SR-2). `Changes` lists
-  the index's marks in one `git ls-files -v -z` (E-9: 4 ms on 20,000
-  files) as `ChangeSet.Hidden`: a lower-case tag is assume-unchanged,
-  `S` or `s` skip-worktree — git tags a marked gitlink with the lower-case
-  `s` — and `M` (unmerged) hides nothing, git refusing to mark one, its
-  diff still listing the path and resolving the conflict clearing the
-  mark; any other tag is an error rather than a guess (SR-3). A
-  skip-worktree mark hides unless sparse checkout is on and nothing is on
-  disk at the path, `core.sparseCheckout` read with `--bool` so git parses
-  it and a value it cannot read blocks: an ordinary sparse checkout passes
+  call after `Open` names the worktree's own index; Go's os/exec removes
+  duplicate variables keeping the last value, so an inherited
+  `GIT_INDEX_FILE` is ignored (SR-4). The changed-lines diff passes
+  `--text` (SR-2). `Changes` lists the index's marks in one
+  `git ls-files -v -z` (E-9: 4 ms on 20,000 files) as `ChangeSet.Hidden`:
+  git's tag marks the bits an entry carries on the cached tag — `H`
+  cached, `h` assume-unchanged, `S` skip-worktree, `s` both bits (a
+  skip-worktree gitlink gets `S`, and one carrying both bits gets `s`),
+  and `M` (unmerged) hides nothing, git refusing to mark one, its diff
+  still listing the path and resolving the conflict clearing the mark; any
+  other tag is an error rather than a guess (SR-3). A skip-worktree mark
+  hides unless sparse checkout is on and nothing is on disk at the path;
+  a file carrying both marks always hides, since the assume-unchanged bit
+  does (SEC-1). `core.sparseCheckout` read with `--bool` so git parses it
+  and a value it cannot read blocks: an ordinary sparse checkout passes
   (E-7), and a marked file deleted under it stays in the index and a commit
   keeps it, the accepted cost (D2). `RunGates` and `CheckScope` refuse the
   marks as an error, not a finding, so no config switches the check off;
@@ -1024,7 +1027,7 @@ Every change (hooks and the lead's runs):
 | Check | How |
 |---|---|
 | Config validation | Strict JSON: unknown fields, duplicate keys, trailing data, symlinks and oversized files are errors |
-| Change detection | git, NUL-separated output, special files skipped, the sandbox's placeholders left out (below), any other listed path that is gone or cannot be inspected blocking, git's calls hardened (fsmonitor disabled, locations and the worktree's own index pinned, replacements refused, filter drivers neutralised, nested repositories not entered, no fetch, no bare discovery; see the enforcement model's git rule); the index's marks (`assume-unchanged`, `skip-worktree`, one `git ls-files -v -z`) are listed in `Hidden` and refused by `gate` and `scope` as an error, not a finding (the gate sees the real change above); changed gitlinks (new-side mode 160000 in `git diff --raw`, a directory by `Lstat`) and untracked nested repositories (listed by `git ls-files --others` with a trailing `/`, a directory by `Lstat` whose `.git` is a directory or a regular file, neither followed nor opened) are left out and named on every report, while a nested repository a component's root overlaps, and any other entry listed with a trailing `/`, blocks (R2-QT-3, R2-QT-4, U-7: no gate is loosened for code the gates build) |
+| Change detection | git, NUL-separated output, special files skipped, the sandbox's placeholders left out (below), any other listed path that is gone or cannot be inspected blocking, git's calls hardened (fsmonitor disabled, locations and the worktree's own index pinned, replacements refused, filter drivers neutralised, nested repositories not entered, no fetch, no bare discovery; see the enforcement model's git rule); the index's marks (`assume-unchanged`, `skip-worktree`, and a file carrying both, one `git ls-files -v -z`) are listed in `Hidden` and refused by `gate` and `scope` as an error, not a finding (the gate sees the real change above); changed gitlinks (new-side mode 160000 in `git diff --raw`, a directory by `Lstat`) and untracked nested repositories (listed by `git ls-files --others` with a trailing `/`, a directory by `Lstat` whose `.git` is a directory or a regular file, neither followed nor opened) are left out and named on every report, while a nested repository a component's root overlaps, and any other entry listed with a trailing `/`, blocks (R2-QT-3, R2-QT-4, U-7: no gate is loosened for code the gates build) |
 | Toolchain | Required tools present, trusted ones from no folder agents can write; a missing one blocks, mypy only in the full tier |
 | Format and types | `gofmt`, `go vet` (trusted tools), `tsc --noEmit` from the engine's copy of a genuine release, optional mypy in the full tier only (a project tool) |
 | Config integrity | tsconfig (comments and `extends` chains included) and lint thresholds not weakened |

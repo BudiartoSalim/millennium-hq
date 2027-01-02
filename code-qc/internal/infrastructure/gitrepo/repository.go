@@ -287,7 +287,10 @@ func (r *Repository) diffWorkingTree(ctx context.Context, args ...string) ([]byt
 // locations Open pinned, and the worktree's own index: a GIT_INDEX_FILE the
 // environment inherited (a git hook sets one, SR-4) must not name an index
 // the engine does not check. The engine's value comes last in the
-// environment, and git reads the last value of a variable (AC-6).
+// environment, and Go's os/exec removes duplicates from cmd.Env keeping the
+// last value of each variable (go/src/os/exec/exec.go), so the engine's
+// wins: git reads the first of true duplicates, so without that
+// deduplication an inherited variable would win (AC-6).
 func (r *Repository) pinned() gitCall {
 	return gitCall{tools: r.tools, dir: r.root, env: []string{"GIT_DIR=" + r.gitDir, "GIT_COMMON_DIR=" + r.commonDir, "GIT_WORK_TREE=" + r.root, "GIT_INDEX_FILE=" + filepath.Join(r.gitDir, "index")},
 		reads: gitReads{root: r.root, gitDir: r.gitDir, commonDir: r.commonDir}}
@@ -402,9 +405,10 @@ func failedGit(args []string, stderr string, err error) *gitError {
 // alias override are the only barrier. GIT_NO_REPLACE_OBJECTS=1 stops git
 // following replacements, which rewrite what a base, tree or blob resolves
 // to and `git replace`, which the guard allows, can plant (SR-1); see
-// protectingOptions for the -c that covers git 2.31. The environment's
-// last value of a variable wins, so env overrides what the engine
-// inherited.
+// protectingOptions for the -c that covers git 2.31. Go's os/exec removes
+// duplicates from cmd.Env keeping the last value of each variable, so env
+// overrides what the engine inherited; git reads the first of true
+// duplicates, so the deduplication is what makes the override hold.
 func (c gitCall) command(ctx context.Context, args []string) (*starter.Cmd, error) {
 	cmd, err := c.tools.Program(ctx, "", "git", append(append(slices.Clone(protectingOptions), "-C", c.dir), args...)...)
 	if err != nil {

@@ -39,15 +39,22 @@ func (f *hiddenRepo) Supported() error { return nil }
 // substitution, a backtick and a newline.
 var hostileNames = []string{"$(x).sh", "back`tick.sh", "new\nline.sh"}
 
-// elevenHidden is eleven marked files: the three hostile names and eight
-// ordinary ones, the marks alternating.
-func elevenHidden() []domain.HiddenFile {
+// elevenHiddenNames are the names of the eleven marked files: the three
+// hostile names and eight ordinary ones. Both builders use it, so the tests
+// cannot check different names from the ones the files carry (MR-6).
+func elevenHiddenNames() []string {
 	names := append([]string{}, hostileNames...)
 	for i := 0; i < 8; i++ {
 		names = append(names, fmt.Sprintf("f%d.go", i))
 	}
+	return names
+}
+
+// elevenHidden is eleven marked files: the three hostile names and eight
+// ordinary ones, the marks alternating.
+func elevenHidden() []domain.HiddenFile {
 	var hidden []domain.HiddenFile
-	for i, name := range names {
+	for i, name := range elevenHiddenNames() {
 		mark := domain.HiddenAssumeUnchanged
 		if i%2 == 1 {
 			mark = domain.HiddenSkipWorktree
@@ -124,12 +131,20 @@ func hiddenProblemMessage(t *testing.T, hidden []domain.HiddenFile) string {
 	return err.Error()
 }
 
-func elevenHiddenNames() []string {
-	names := append([]string{}, hostileNames...)
-	for i := 0; i < 8; i++ {
-		names = append(names, fmt.Sprintf("f%d.go", i))
+// SEC-1: a file carrying both marks is guided correctly: the message names
+// both clear commands and says a file carrying two needs both, since
+// clearing one may leave the other blocking.
+func TestHiddenMessageGuidesADoublyMarkedFile(t *testing.T) {
+	msg := hiddenProblemMessage(t, []domain.HiddenFile{{Path: "both.txt", Mark: domain.HiddenSkipWorktreeAssumeUnchanged}})
+	if !strings.Contains(msg, "git update-index --no-assume-unchanged <file>") || !strings.Contains(msg, "git update-index --no-skip-worktree <file>") {
+		t.Errorf("the message does not name both clear commands: %s", msg)
 	}
-	return names
+	if !strings.Contains(msg, "and both when a file carries two") {
+		t.Errorf("the message does not say a doubly-marked file needs both cleared: %s", msg)
+	}
+	if !strings.Contains(msg, "skip-worktree+assume-unchanged") {
+		t.Errorf("the message does not name the doubly-marked file's mark: %s", msg)
+	}
 }
 
 // AC-4: a marked file the config excludes does not block the gates; scope,
