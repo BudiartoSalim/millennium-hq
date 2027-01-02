@@ -91,13 +91,23 @@ test('sees AC-5: a -diff attribute on a changed file hides no finding', () => {
 });
 
 test('sees AC-6: gate and scope use the worktree index whatever GIT_INDEX_FILE says', () => {
-  const { dir, edit } = setup();
+  const { dir, edit } = setup(c.SHELL_CONFIG, { 's.sh': GOOD, 'h.sh': GOOD });
+  // The injected index marks h.sh, which nothing else can put in a report:
+  // a block naming h.sh, or the marks message (docs/checks.md), proves the
+  // engine read the injected index. Every run must therefore name s.sh (the
+  // todo finding) and carry no trace of h.sh.
   const fake = path.join(c.mkTemp('acc-idx-'), 'index');
   fs.copyFileSync(path.join(dir, '.git', 'index'), fake);
-  c.git(dir, ['update-index', '--assume-unchanged', 's.sh'], { ...c.isolatedEnv(), GIT_INDEX_FILE: fake });
+  c.git(dir, ['update-index', '--assume-unchanged', 'h.sh'], { ...c.isolatedEnv(), GIT_INDEX_FILE: fake });
+  assert.match(c.git(dir, ['ls-files', '-v'], { ...c.isolatedEnv(), GIT_INDEX_FILE: fake }), /^h h\.sh$/m, 'the injected index holds the mark the test needs');
   edit();
-  blocked(c.gate(dir, ['--tier', 'fast']), 'gate without the variable, the control');
+  const worktreeOnly = (r, what) => {
+    blocked(r, what);
+    assert.doesNotMatch(r.stderr, /h\.sh/, `${what}: the injected index's mark leaked in: ${r.stderr}`);
+    assert.doesNotMatch(r.stderr, /marked to hide/, `${what}: the injected index's marks message leaked in: ${r.stderr}`);
+  };
+  worktreeOnly(c.gate(dir, ['--tier', 'fast']), 'gate without the variable, the control');
   const env = c.isolatedEnv({ GIT_INDEX_FILE: fake });
-  blocked(c.run(c.engine(), ['gate', '--tier', 'fast'], { cwd: dir, env }), 'gate with GIT_INDEX_FILE');
-  blocked(c.run(c.engine(), ['scope', '--base', 'HEAD', '--allow', 'zzz/**'], { cwd: dir, env }), 'scope with GIT_INDEX_FILE');
+  worktreeOnly(c.run(c.engine(), ['gate', '--tier', 'fast'], { cwd: dir, env }), 'gate with GIT_INDEX_FILE');
+  worktreeOnly(c.run(c.engine(), ['scope', '--base', 'HEAD', '--allow', 'zzz/**'], { cwd: dir, env }), 'scope with GIT_INDEX_FILE');
 });
