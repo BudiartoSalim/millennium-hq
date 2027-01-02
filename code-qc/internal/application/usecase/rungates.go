@@ -70,6 +70,9 @@ func (u *RunGates) Execute(ctx context.Context, in RunGatesInput) (domain.Report
 	if err := checkLeftOut(cfg, changes.LeftOut); err != nil {
 		return domain.Report{}, err
 	}
+	if err := checkHidden(cfg, changes.Hidden); err != nil {
+		return domain.Report{}, err
+	}
 	changes.Files = withoutExcluded(cfg, changes.Files)
 	report, err := runAll(ctx, u.gates, port.GateInput{Config: cfg, Changes: changes, Tier: tierOrFull(in.Tier)})
 	report.Proposed = in.Proposed != nil

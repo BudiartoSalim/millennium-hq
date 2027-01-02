@@ -156,6 +156,34 @@ func TestChangedLines(t *testing.T) {
 	}
 }
 
+// SR-2 and AC-5: a -diff attribute leaves the file to the text diff as
+// binary, which prints no hunks; the diff runs with --text, so the attribute
+// hides no changed line: the lines are the same with and without it.
+func TestChangedLinesIgnoresTheDiffAttribute(t *testing.T) {
+	dir := newRepo(t)
+	write(t, dir, ".gitattributes", "*.sh -diff\n")
+	write(t, dir, "a.sh", "one\ntwo\nthree\nfour\nfive\n")
+	commitAll(t, dir, "base")
+	write(t, dir, "a.sh", "one\nTWO\nthree\nfive\nsix\nseven\n")
+	repo := open(t, dir)
+	set, err := repo.Changes(t.Context(), "")
+	if err != nil {
+		t.Fatalf("Changes: %v", err)
+	}
+	if len(set.Files) != 1 || set.Files[0].Path != "a.sh" {
+		t.Fatalf("the changed file is not listed: %+v", set.Files)
+	}
+	lines, err := repo.ChangedLines(t.Context(), set.Base, "a.sh")
+	if err != nil {
+		t.Fatalf("ChangedLines: %v", err)
+	}
+	for line, want := range map[int]bool{1: false, 2: true, 3: false, 4: false, 5: true, 6: true, 7: false} {
+		if got := lines.Contains(line); got != want {
+			t.Errorf("line %d changed = %v, want %v (set %+v): the -diff attribute hid the line", line, got, want, lines)
+		}
+	}
+}
+
 func TestParseHunks(t *testing.T) {
 	set, err := parseHunks([]byte("diff --git a/x b/x\n@@ -3 +3 @@\n-a\n+b\n@@ -10,2 +9,0 @@\n-c\n-d\n@@ -20,0 +18,3 @@\n+e\n"))
 	if err != nil {

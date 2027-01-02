@@ -3,11 +3,12 @@
 // the boundary: a repository's config can name programs git runs for
 // whoever calls it, and a gitfile or nested repository can point git at
 // config the agent wrote. Every call runs without a shell, refuses
-// revisions that look like options, disables core.fsmonitor, refuses to
-// discover a bare repository, and can use no transport, so it never
-// fetches; every call after Open names the git directory, common directory
-// and working tree Open found. Git itself is a trusted tool, so it is never
-// one an agent could have planted (see toolpath). Only the two diffs
+// revisions that look like options, disables core.fsmonitor, ignores
+// replacements, refuses to discover a bare repository, and can use no
+// transport, so it never fetches; every call after Open names the git
+// directory, common directory, working tree and index Open found. Git
+// itself is a trusted tool, so it is never one an agent could have
+// planted (see toolpath). Only the two diffs
 // against the working tree read files through filters, so only they list
 // the config's filter drivers and neutralise them (see filters.go): every
 // other call reads objects alone, and runs whatever the config's filters
@@ -21,6 +22,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -142,7 +144,9 @@ func (r *Repository) Tools() *toolpath.Tools { return r.tools }
 // unstaged and untracked alike, sorted by path, with the tree they were
 // compared against. An empty base means HEAD, or the empty tree in a
 // repository without commits. Changed gitlinks and untracked nested
-// repositories are not files: they are listed apart, in LeftOut.
+// repositories are not files: they are listed apart, in LeftOut. The tracked
+// files the index marks to hide from the diff are listed apart too, in
+// Hidden (see hidden.go).
 func (r *Repository) Changes(ctx context.Context, base string) (domain.ChangeSet, error) {
 	tree, err := r.baseTree(ctx, base)
 	if err != nil {
@@ -156,9 +160,13 @@ func (r *Repository) Changes(ctx context.Context, base string) (domain.ChangeSet
 	if err != nil {
 		return domain.ChangeSet{}, err
 	}
+	hidden, err := r.hiddenFiles(ctx)
+	if err != nil {
+		return domain.ChangeSet{}, err
+	}
 	files = append(files, added...)
 	slices.SortFunc(files, func(a, b domain.ChangedFile) int { return strings.Compare(a.Path, b.Path) })
-	return domain.ChangeSet{Base: tree, Files: files, LeftOut: sortedLeftOut(gitlinks, nested)}, nil
+	return domain.ChangeSet{Base: tree, Files: files, LeftOut: sortedLeftOut(gitlinks, nested), Hidden: hidden}, nil
 }
 
 // changedFiles lists what the diff against tree reports, settled, with the
@@ -276,9 +284,12 @@ func (r *Repository) diffWorkingTree(ctx context.Context, args ...string) ([]byt
 }
 
 // pinned is how every git call after Open runs: in root, naming the
-// locations Open pinned.
+// locations Open pinned, and the worktree's own index: a GIT_INDEX_FILE the
+// environment inherited (a git hook sets one, SR-4) must not name an index
+// the engine does not check. The engine's value comes last in the
+// environment, and git reads the last value of a variable (AC-6).
 func (r *Repository) pinned() gitCall {
-	return gitCall{tools: r.tools, dir: r.root, env: []string{"GIT_DIR=" + r.gitDir, "GIT_COMMON_DIR=" + r.commonDir, "GIT_WORK_TREE=" + r.root},
+	return gitCall{tools: r.tools, dir: r.root, env: []string{"GIT_DIR=" + r.gitDir, "GIT_COMMON_DIR=" + r.commonDir, "GIT_WORK_TREE=" + r.root, "GIT_INDEX_FILE=" + filepath.Join(r.gitDir, "index")},
 		reads: gitReads{root: r.root, gitDir: r.gitDir, commonDir: r.commonDir}}
 }
 
@@ -388,20 +399,30 @@ func failedGit(args []string, stderr string, err error) *gitError {
 // remote-%`) through GIT_CONFIG_PARAMETERS, and git refuses to run an
 // empty alias. Older gits ignore the setting. GIT_NO_LAZY_FETCH, from git
 // 2.45, stops the fetch before it starts; below, the allowlist and the
-// alias override are the only barrier. The environment's last value of a
-// variable wins, so env overrides what the engine inherited.
+// alias override are the only barrier. GIT_NO_REPLACE_OBJECTS=1 stops git
+// following replacements, which rewrite what a base, tree or blob resolves
+// to and `git replace`, which the guard allows, can plant (SR-1); see
+// protectingOptions for the -c that covers git 2.31. The environment's
+// last value of a variable wins, so env overrides what the engine
+// inherited.
 func (c gitCall) command(ctx context.Context, args []string) (*starter.Cmd, error) {
 	cmd, err := c.tools.Program(ctx, "", "git", append(append(slices.Clone(protectingOptions), "-C", c.dir), args...)...)
 	if err != nil {
 		return nil, err
 	}
-	cmd.Env = append(append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_ALLOW_PROTOCOL=%", "GIT_NO_LAZY_FETCH=1"), c.env...)
+	cmd.Env = append(append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_ALLOW_PROTOCOL=%", "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1"), c.env...)
 	cmd.Inputs = c.reads.inputs(c.dir, args)
 	return cmd, nil
 }
 
 // protectingOptions go before every call's subcommand (see command).
-var protectingOptions = []string{"-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit", "-c", "alias.remote-%.command="}
+// core.useReplaceRefs=false is there as well as GIT_NO_REPLACE_OBJECTS=1 in
+// the environment: git 2.31 reads the config setting after the variable,
+// and a repository's config can set it true (E-12), so only the command
+// line beats it; on later gits either alone is enough, and both are set so
+// a replacement, which rewrites what base, tree or blob a read returns
+// (SR-1), is never followed on any git the engine runs.
+var protectingOptions = []string{"-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit", "-c", "alias.remote-%.command=", "-c", "core.useReplaceRefs=false"}
 
 // checkRevision refuses values git would parse as options, so a base passed
 // on the command line cannot smuggle in flags such as --output.

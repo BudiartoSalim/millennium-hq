@@ -47,6 +47,12 @@ func (u *CheckScope) Execute(ctx context.Context, in ScopeInput) (domain.Report,
 	if err != nil {
 		return domain.Report{}, fmt.Errorf("detect changes: %w", err)
 	}
+	// Scope checks every changed path, so a marked file blocks it even
+	// when the config excludes it (AC-4): the diff hides the file from the
+	// gate, and scope must not miss it.
+	if err := hiddenProblem(changes.Hidden); err != nil {
+		return domain.Report{}, err
+	}
 	result := domain.GateResult{Gate: "scope"}
 	for _, p := range changedPaths(changes) {
 		if finding, ok := scopeFinding(cfg, allowed, p); ok {

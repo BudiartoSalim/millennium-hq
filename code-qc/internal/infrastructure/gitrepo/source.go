@@ -235,7 +235,9 @@ func insideRoot(root, target, arg string) (string, error) {
 
 // ChangedLines lists the working-tree lines of p that differ from rev, from
 // the hunk headers of a zero-context diff: "@@ -a,b +c,d @@" adds lines c to
-// c+d-1, and a missing ",d" means one line.
+// c+d-1, and a missing ",d" means one line. The diff runs with --text, so a
+// -diff attribute cannot leave the file binary and hide its changed lines
+// (SR-2).
 func (r *Repository) ChangedLines(ctx context.Context, rev, p string) (domain.LineSet, error) {
 	if err := checkRevision(rev); err != nil {
 		return domain.LineSet{}, err
@@ -243,7 +245,7 @@ func (r *Repository) ChangedLines(ctx context.Context, rev, p string) (domain.Li
 	if _, err := checkedPath(p); err != nil {
 		return domain.LineSet{}, err
 	}
-	out, err := r.diffWorkingTree(ctx, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", rev, "--", p)
+	out, err := r.diffWorkingTree(ctx, "diff", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", rev, "--", p)
 	if err != nil {
 		return domain.LineSet{}, fmt.Errorf("diff %s against %s: %w", p, rev, err)
 	}

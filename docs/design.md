@@ -339,8 +339,9 @@ Additional rules:
   revisions that look like options, and passes `-c core.fsmonitor=false`,
   `-c safe.bareRepository=explicit` (a directory laid out as a bare
   repository is not discovered; git 2.38 and later),
-  `-c alias.remote-%.command=`, `GIT_ALLOW_PROTOCOL=%` and
-  `GIT_NO_LAZY_FETCH=1`. A partial clone fetches missing objects,
+  `-c alias.remote-%.command=`, `-c core.useReplaceRefs=false`,
+  `GIT_ALLOW_PROTOCOL=%`, `GIT_NO_LAZY_FETCH=1` and
+  `GIT_NO_REPLACE_OBJECTS=1`. A partial clone fetches missing objects,
   running the remote's programs, and the repository's config decides what
   makes a remote a promisor (`remote.<r>.partialclonefilter` alone does), so
   the engine does not try to recognise one: git's documentation makes a set
@@ -366,9 +367,11 @@ Additional rules:
   directory, common directory and top level (`--path-format=absolute`,
   2.31; an older git is asked for the top level, then, there, for the two
   directories, each joined to it when relative), and every later call sets
-  `GIT_DIR`, `GIT_COMMON_DIR` and `GIT_WORK_TREE` to them, so a gitfile or
-  `commondir` file rewritten mid-run cannot point git at another git
-  directory and its config. Only the two working-tree diffs read files
+  `GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE`, the
+  worktree's own index, to them, so a gitfile or `commondir` file rewritten
+  mid-run cannot point git at another git directory and its config, and an
+  inherited `GIT_INDEX_FILE` — a git hook sets one — points git at no
+  other index. Only the two working-tree diffs read files
   through filters; every other call (`rev-parse`, `ls-tree`, `cat-file`,
   `ls-files`, `worktree list` (only for a common directory not named
   `.git`), `hash-object --stdin`) reads objects, the
@@ -412,6 +415,44 @@ Additional rules:
   sandbox, that holds for any config file git reads. The planned follow-up
   closes the filter class by construction: the engine reads working-tree
   files itself, and git reads only committed objects.
+- **The gate sees the real change** (`docs/specs/gate-sees-real-change.md`,
+  closing the mark and replacement half of TM2-11). Ordinary git commands
+  the guard allows can empty or falsify what the gates read:
+  `git replace` rewrites what a base, tree or blob resolves to;
+  `git update-index --assume-unchanged` and `--skip-worktree` mark a
+  tracked file so git ignores its changes and `git add` skips it; an
+  inherited `GIT_INDEX_FILE` points the engine at an index the agent
+  prepared; a `-diff` attribute leaves the changed-lines diff no lines.
+  Every git call refuses replacements, by the variable and the `-c` alike:
+  git 2.31 reads `core.useReplaceRefs` after the variable, and a
+  repository's config can set it true (E-12), so only the command line
+  beats it there, and both are set for every git the engine runs. Every
+  call after `Open` names the worktree's own index, the environment's last
+  value of a variable winning, so an inherited `GIT_INDEX_FILE` is ignored
+  (SR-4). The changed-lines diff passes `--text` (SR-2). `Changes` lists
+  the index's marks in one `git ls-files -v -z` (E-9: 4 ms on 20,000
+  files) as `ChangeSet.Hidden`: a lower-case tag is assume-unchanged,
+  `S` or `s` skip-worktree — git tags a marked gitlink with the lower-case
+  `s` — and `M` (unmerged) hides nothing, git refusing to mark one, its
+  diff still listing the path and resolving the conflict clearing the
+  mark; any other tag is an error rather than a guess (SR-3). A
+  skip-worktree mark hides unless sparse checkout is on and nothing is on
+  disk at the path, `core.sparseCheckout` read with `--bool` so git parses
+  it and a value it cannot read blocks: an ordinary sparse checkout passes
+  (E-7), and a marked file deleted under it stays in the index and a commit
+  keeps it, the accepted cost (D2). `RunGates` and `CheckScope` refuse the
+  marks as an error, not a finding, so no config switches the check off;
+  the gates let the config's excludes through and `scope` refuses every
+  mark (AC-4), and a repository that is not opted in is never refused,
+  `Changes` never running for one (SR-7). The message names at most ten
+  files and counts the rest, quotes every name, and shows fixed commands
+  naming `<file>` rather than any real name, so a name holding a command
+  substitution cannot run from it (T7), and says the mark may be the
+  user's own: ask before clearing it, and do not commit that file (T8).
+  The limits — a base given by name, a marked file deleted under sparse
+  checkout, and `core.ignoreStat`, which makes git itself set the
+  assume-unchanged mark and set it again — are documented in
+  `docs/checks.md`.
 - **Hooks run only trusted tools** (`docs/specs/hook-runs-only-trusted-code.md`,
   closing PATH-1 and PATH-2). Hooks run the engine outside the sandbox with
   the user's rights, and an active virtualenv, `npm run` and `npx` put the
@@ -983,7 +1024,7 @@ Every change (hooks and the lead's runs):
 | Check | How |
 |---|---|
 | Config validation | Strict JSON: unknown fields, duplicate keys, trailing data, symlinks and oversized files are errors |
-| Change detection | git, NUL-separated output, special files skipped, the sandbox's placeholders left out (below), any other listed path that is gone or cannot be inspected blocking, git's calls hardened (fsmonitor disabled, locations pinned, filter drivers neutralised, nested repositories not entered, no fetch, no bare discovery; see the enforcement model's git rule); changed gitlinks (new-side mode 160000 in `git diff --raw`, a directory by `Lstat`) and untracked nested repositories (listed by `git ls-files --others` with a trailing `/`, a directory by `Lstat` whose `.git` is a directory or a regular file, neither followed nor opened) are left out and named on every report, while a nested repository a component's root overlaps, and any other entry listed with a trailing `/`, blocks (R2-QT-3, R2-QT-4, U-7: no gate is loosened for code the gates build) |
+| Change detection | git, NUL-separated output, special files skipped, the sandbox's placeholders left out (below), any other listed path that is gone or cannot be inspected blocking, git's calls hardened (fsmonitor disabled, locations and the worktree's own index pinned, replacements refused, filter drivers neutralised, nested repositories not entered, no fetch, no bare discovery; see the enforcement model's git rule); the index's marks (`assume-unchanged`, `skip-worktree`, one `git ls-files -v -z`) are listed in `Hidden` and refused by `gate` and `scope` as an error, not a finding (the gate sees the real change above); changed gitlinks (new-side mode 160000 in `git diff --raw`, a directory by `Lstat`) and untracked nested repositories (listed by `git ls-files --others` with a trailing `/`, a directory by `Lstat` whose `.git` is a directory or a regular file, neither followed nor opened) are left out and named on every report, while a nested repository a component's root overlaps, and any other entry listed with a trailing `/`, blocks (R2-QT-3, R2-QT-4, U-7: no gate is loosened for code the gates build) |
 | Toolchain | Required tools present, trusted ones from no folder agents can write; a missing one blocks, mypy only in the full tier |
 | Format and types | `gofmt`, `go vet` (trusted tools), `tsc --noEmit` from the engine's copy of a genuine release, optional mypy in the full tier only (a project tool) |
 | Config integrity | tsconfig (comments and `extends` chains included) and lint thresholds not weakened |
