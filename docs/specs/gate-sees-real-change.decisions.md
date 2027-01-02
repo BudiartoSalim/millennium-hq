@@ -72,5 +72,33 @@ excluded no longer blocks inside a component.
 
 ## Decision log
 
+Round 1 review (185ec4f..baf52a8), five reviewers. Fix round 2: one engineer
+(SEC-1, MR-1..MR-6, PERF-1), one qa-tester (CR-1).
+
 | id | from | severity | finding | disposition | reason | test |
 |---|---|---|---|---|---|---|
+| QA-1 | acceptance suite (step 6 smoke) | high | sees AC-2 asserted exit 2 on the Stop hook; the hook protocol answers a block as exit 0 + {"decision":"block"} on stdout | fix (round 1, merged baf52a8) | engine right, test wrong: matches docs/hooks.md, hook.go and every existing hook test | fixed AC-2; fails on a pre-fix engine, passes on the fixed one |
+| SEC-1 | security-reviewer | medium | `s` (skip-worktree + assume-unchanged, the only time git prints it) mapped to skip-worktree only: a doubly-marked file absent from disk under sparse checkout passes the gate - fail-open at the enforcement point | fix | AC-2 (assume-unchanged always blocks) wins over AC-3's sparse exemption for doubly-marked files; fail closed resolves the spec's AC conflict; git tag semantics verified by three reviewers | new mark-table rows (doubly-marked x present/absent x sparse on/off) + an end-to-end deletion test, each seen to fail without the fix |
+| MR-3 | maintainability-reviewer | low | same root cause as SEC-1: the message's "run one of" under-guides a doubly-marked file | fix, folded into SEC-1's | one defect, one owner | covered by SEC-1's tests |
+| MR-1 | maintainability-reviewer | medium | the pinned() comment and design.md credit git with reading the last duplicate env value; git reads the first - the real mechanism is os/exec's dedupEnv keeping the last | fix | a false mechanism note risks a maintainer silently breaking SR-4/AC-6 | comment fix; behaviour already pinned by tests |
+| MR-2 | maintainability-reviewer | medium | design.md's "git tags a marked gitlink with the lower-case s" is false (a skip-worktree gitlink gets S; s = both marks); hidden.go's tag comment repeats the misreading | fix, folded into SEC-1's | factual error in doc and comments | tag-table tests pin the real semantics |
+| MR-4 | maintainability-reviewer | medium | TestEveryParsedGitOutputIsBounded misses the change's two new parsed git calls (ls-files -v -z; config --bool) | fix | the repo's own exhaustiveness property would regress silently | two new table rows, each seen to fail when its bound is removed |
+| MR-5 | maintainability-reviewer | low | five hand-written slice-equality helpers where the package's tests use slices.Equal | fix | stdlib, trivial | existing tests pass unchanged |
+| MR-6 | maintainability-reviewer | low | elevenHiddenNames re-derives the names elevenHidden builds | fix | SR-5's test could check the wrong names | SR-5's test passes unchanged |
+| CR-1 | correctness-reviewer | low | the AC-6 acceptance test cannot fail on the bug it names: the correct path (todo finding) and the broken path (marks error from the injected index) both satisfy blocked() | fix | acceptance coverage that cannot fail is a defect this change introduced; the unit test does distinguish | strengthened AC-6 test, seen to fail when the GIT_INDEX_FILE pin is removed |
+| PERF-1 | performance-reviewer | medium | with sparse checkout on, every Stop serially Lstats every skip-worktree path: +40 s per Stop at 19,900 excluded files on a WSL drive; ~270k excluded files would exceed the 540 s Stop budget | fix | introduced by this change; the spec names WSL drives as a runtime; bounded concurrency keeps behaviour identical | behaviour-identical unit table; before/after measurement on a sparse fixture |
+
+Notes (no code change):
+
+- The spec's AC-2 says "exit 2" for the Stop hooks; they answer through the
+  hook protocol (exit 0 + {"decision":"block"}, the reason naming the file).
+  The behaviour AC-2 asks for - block and name the file - is met and tested;
+  the wording reads the hook's exit status as the block, which the protocol
+  does not use. Recorded here; the ACs stay as written.
+- The spec's Approach sentence "S or s skip-worktree - git tags a marked
+  gitlink with the lower-case s" misstates git's get_tag (MR-2, SEC-1).
+  SEC-1's fix makes the assume-unchanged bit win for `s`; the spec's sentence
+  is corrected with the fix lands, this record is the decision.
+- The branch history carries duplicated commits from merged parallel lines
+  (identical trees); cosmetic, noted by the correctness reviewer.
+
