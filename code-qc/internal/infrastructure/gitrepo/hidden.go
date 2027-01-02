@@ -7,9 +7,9 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
-	"sync"
 
 	"millennium-code-qc/internal/domain"
+	"millennium-code-qc/internal/infrastructure/toolpath"
 )
 
 // hiddenFiles lists the tracked files the index marks to hide from the
@@ -120,11 +120,12 @@ func (r *Repository) keepHidden(ctx context.Context, entries []markedEntry) ([]d
 // decideHidden reports, per entry, whether its mark hides the file from
 // the diff: an assume-unchanged mark always does, and a skip-worktree mark
 // does too, unless sparse checkout is on and nothing is on disk at the
-// path. The disk checks of the skip-worktree marks run at once, bounded by
-// hiddenChecks: a sparse checkout can mark every file it leaves out, and
-// one check costs milliseconds on a slow file system (PERF-1), so they do
-// not run one after another. The first error in entry order is returned,
-// so any check that fails blocks whatever order the checks finish in.
+// path. The disk checks of the skip-worktree marks run several at a time,
+// bounded alike to the other file system walks (see toolpath.EachInParallel):
+// a sparse checkout can mark every file it leaves out, and one check costs
+// milliseconds on a slow file system (PERF-1), so they do not run one after
+// another. The first error in entry order is returned, so any check that
+// fails blocks whatever order the checks finish in.
 func (r *Repository) decideHidden(entries []markedEntry, sparse bool) ([]bool, error) {
 	keep := make([]bool, len(entries))
 	var need []int
@@ -141,33 +142,15 @@ func (r *Repository) decideHidden(entries []markedEntry, sparse bool) ([]bool, e
 	return keep, r.checkOnDisk(entries, keep, need)
 }
 
-// hiddenChecks bounds how many disk checks run at once: enough to keep a
-// sparse checkout's marks from costing seconds per Stop, few enough that
-// the file system sees a bounded load.
-const hiddenChecks = 8
-
 // checkOnDisk runs the disk check of the entries at the indices in need,
-// at most hiddenChecks at a time, and returns the first error in entry
-// order, so any check that fails blocks (fail closed) whatever order the
-// checks finish in.
+// bounded like the other file system walks (see toolpath.EachInParallel),
+// and returns the first error in entry order, so any check that fails
+// blocks (fail closed) whatever order the checks finish in.
 func (r *Repository) checkOnDisk(entries []markedEntry, keep []bool, need []int) error {
 	errs := make([]error, len(entries))
-	idx := make(chan int)
-	var wg sync.WaitGroup
-	for w := 0; w < min(hiddenChecks, len(need)); w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := range idx {
-				keep[i], errs[i] = r.onDisk(entries[i].path)
-			}
-		}()
-	}
-	for _, i := range need {
-		idx <- i
-	}
-	close(idx)
-	wg.Wait()
+	toolpath.EachInParallel(len(need), func(k int) {
+		keep[need[k]], errs[need[k]] = r.onDisk(entries[need[k]].path)
+	})
 	for _, err := range errs {
 		if err != nil {
 			return err
@@ -176,12 +159,14 @@ func (r *Repository) checkOnDisk(entries []markedEntry, keep []bool, need []int)
 	return nil
 }
 
-// sparseIfMarked reads core.sparseCheckout when an entry carries a
-// skip-worktree bit, and false when none does: an assume-unchanged mark
-// alone is never sparse checkout's, and the read costs a git call.
+// sparseIfMarked reads core.sparseCheckout when an entry carries a plain
+// skip-worktree mark, and false when none does: only that mark can take
+// the sparse exemption — an assume-unchanged mark alone is never sparse
+// checkout's, and one carrying both marks never is (SEC-1) — and the read
+// costs a git call.
 func (r *Repository) sparseIfMarked(ctx context.Context, entries []markedEntry) (bool, error) {
 	for _, e := range entries {
-		if e.mark == domain.HiddenSkipWorktree || e.mark == domain.HiddenSkipWorktreeAssumeUnchanged {
+		if e.mark == domain.HiddenSkipWorktree {
 			return r.sparseCheckout(ctx)
 		}
 	}

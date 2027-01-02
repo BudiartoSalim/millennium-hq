@@ -38,8 +38,9 @@ func TestEveryParsedGitOutputIsBounded(t *testing.T) {
 			_, err := r.Changes(t.Context(), "")
 			return err
 		}},
-		// The mark hides the file's change from the diff, so the marks
-		// listing is the first call whose output passes the lowered limit.
+		// The mark hides the file's change from the diff, so the diff
+		// fits the lowered limit, and the marks listing is the first
+		// call whose output would overflow it.
 		{"Changes: the marks", &maxListing, "ls-files -v -z", markFile("--assume-unchanged"), func(r *Repository) error {
 			_, err := r.Changes(t.Context(), "")
 			return err
