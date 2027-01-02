@@ -74,6 +74,10 @@ excluded no longer blocks inside a component.
 
 Round 1 review (185ec4f..baf52a8), five reviewers. Fix round 2: one engineer
 (SEC-1, MR-1..MR-6, PERF-1), one qa-tester (CR-1).
+Round 2 re-reviews (610b9ce..8b72daa): security APPROVED (SEC-1 fixed, mutation
+and black-box attack sim; no new findings); performance APPROVED (PERF-1
+resolved: -10.5 s on the 20k-file sparse fixture; the +50 ms budget holds at
+median +18.5 ms); maintainability CHANGES-REQUESTED (MR-7..MR-10 below).
 
 | id | from | severity | finding | disposition | reason | test |
 |---|---|---|---|---|---|---|
@@ -101,4 +105,19 @@ Notes (no code change):
   is corrected with the fix lands, this record is the decision.
 - The branch history carries duplicated commits from merged parallel lines
   (identical trees); cosmetic, noted by the correctness reviewer.
+- Round 2 (re-reviews of the fix):
+
+| id | from | severity | finding | disposition | reason | test |
+|---|---|---|---|---|---|---|
+| MR-7 | maintainability-reviewer, round 2 | medium | checkOnDisk copies toolpath.EachInParallel - the repo's only bounded-parallel helper, already used by the worktree-records walk - with a second unexplained bound (8 vs MaxInFlight 16) and none of the helper's boundedness coverage | fix, pending the user's decision (see the stop rule note below) | the helper's contract fits the closure; a later MaxInFlight tuning or helper fix would not reach the copy | delegating restores the helper's bound test; TestDiskCheckFailureBlocksAndNamesTheFirst pins the fail-closed error order |
+| MR-8 | maintainability-reviewer, round 2 (+ the security reviewer's observation) | low | sparseIfMarked reads core.sparseCheckout for entries that never take the sparse exemption ('s'-only): one extra git call per Stop, and an unparseable value fails with the sparse-read error instead of the actionable mark error | fix | read the setting exactly when an entry can take the exemption | existing unreadable-setting tests cover the plain-S path; add an 's'-only row |
+| MR-9 | maintainability-reviewer, round 2 | low | "Both builders use it" names a second builder that does not exist | fix | comment accuracy | - |
+| MR-10 | maintainability-reviewer, round 2 | low | "the first call whose output passes the lowered limit" reads opposite to the row's point | fix | comment clarity | - |
+| PERF-2 | performance-reviewer, round 2 | low | the domain guard timing tests exceed their 6 s cap under -race on a loaded machine (guardshellgit_test.go, last touched 9ce50cf) | defer, with a follow-up | pre-existing: this change does not touch the file; it passes without -race | follow-up: a headroom multiplier or running them outside -race |
+| OBS-1 | security-reviewer observation, round 2 | low | the CHANGELOG 0.9.1 D2 sentence ("a marked file that is gone from disk is not reported") is incomplete for the doubly-marked exception; checks.md carries it | fix | user-facing doc consistency | docs |
+
+- Stop rule note: code-qc drew medium findings to fix in two consecutive
+  rounds (round 1: SEC-1, PERF-1; round 2: MR-7, against the fix's own new
+  code). The skill says to stop and go to the user with options and costs;
+  asked, with the recommendation to run one more small fix round.
 
