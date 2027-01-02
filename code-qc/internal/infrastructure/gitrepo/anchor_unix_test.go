@@ -21,8 +21,8 @@ const (
 )
 
 // recordingGit puts a git first on PATH that writes where it runs, its
-// arguments and GIT_WORK_TREE to a log, one call a line, then does as shim
-// says. It returns the log.
+// arguments, GIT_WORK_TREE and GIT_NO_REPLACE_OBJECTS to a log, one call a
+// line, then does as shim says. It returns the log.
 func recordingGit(t *testing.T, shim gitShim) string {
 	t.Helper()
 	real, err := exec.LookPath("git")
@@ -31,7 +31,7 @@ func recordingGit(t *testing.T, shim gitShim) string {
 	}
 	bin := resolvedTempDir(t)
 	log := filepath.Join(resolvedTempDir(t), "calls")
-	script := "#!/bin/sh\necho \"cwd=$PWD work=$GIT_WORK_TREE args=$*\" >> '" + log + "'\n" + string(shim) + "exec '" + real + "' \"$@\"\n"
+	script := "#!/bin/sh\necho \"cwd=$PWD work=$GIT_WORK_TREE args=$* repl=${GIT_NO_REPLACE_OBJECTS-unset}\" >> '" + log + "'\n" + string(shim) + "exec '" + real + "' \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

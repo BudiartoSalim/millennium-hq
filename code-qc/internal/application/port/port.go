@@ -94,7 +94,9 @@ type Repository interface {
 	// untracked files included, with the resolved base revision. An empty
 	// base means HEAD. A changed gitlink and an untracked nested repository
 	// are not files: they are listed in LeftOut, and an entry that only
-	// looks like one blocks.
+	// looks like one blocks. The tracked files the index marks to hide
+	// their changes from the diff (assume-unchanged, skip-worktree) are
+	// listed in Hidden.
 	Changes(ctx context.Context, base string) (domain.ChangeSet, error)
 	// Files lists every file in the working tree that is tracked or not
 	// ignored, with its gitlinks and untracked nested repositories in
