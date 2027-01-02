@@ -26,6 +26,15 @@ const blocked = (r, what) => {
   assert.equal(r.status, 2, `${what}: expected exit 2, got ${r.status}: ${r.stderr}`);
   assert.match(r.stderr, /s\.sh/, `${what}: the block names the file: ${r.stderr}`);
 };
+// Stop answers through the hook protocol (docs/hooks.md): a block is exit 0
+// with JSON on stdout carrying {"decision":"block","reason":...}; a pass has
+// no block decision.
+const hookBlocked = (r, what) => {
+  let j;
+  try { j = JSON.parse(r.stdout); } catch { j = null; }
+  assert.ok(j?.decision === 'block', `${what}: the Stop answers a block decision, got exit ${r.status}: ${r.stdout || r.stderr}`);
+  assert.match(String(j.reason ?? ''), /s\.sh/, `${what}: the reason names the file: ${r.stdout}`);
+};
 const scope = (dir, base) => c.run(c.engine(), ['scope', '--base', base, '--allow', 'zzz/**'], { cwd: dir, env: c.isolatedEnv() });
 const hook = (dir, event, extra = {}) => c.run(c.engine(), ['hook'], { cwd: dir, env: c.isolatedEnv(), input: JSON.stringify({ hook_event_name: event, session_id: 's', transcript_path: '/dev/null', cwd: dir, ...extra }) });
 
@@ -48,7 +57,7 @@ test('sees AC-2: assume-unchanged blocks gate, the Stop hooks and scope', () => 
   edit();
   c.git(dir, ['update-index', '--assume-unchanged', 's.sh']);
   blocked(c.gate(dir, ['--tier', 'fast']), 'gate');
-  blocked(hook(dir, 'Stop'), 'Stop');
+  hookBlocked(hook(dir, 'Stop'), 'Stop');
   blocked(scope(dir, 'HEAD'), 'scope');
 });
 
