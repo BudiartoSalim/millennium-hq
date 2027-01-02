@@ -92,11 +92,14 @@ lines do not count. At 500, stop and ask the user.
   `-c core.useReplaceRefs=false`. Calls after Open also get
   `GIT_INDEX_FILE=<gitDir>/index`.
 - `gitrepo/source.go`: `--text` on the `ChangedLines` diff.
-- New `gitrepo/hidden.go`: one `git ls-files -v -z`. A lower-case tag means
-  `assume-unchanged`; `S` or `s` means `skip-worktree`. Only marked paths are
-  validated. If any `S` exists, read `core.sparseCheckout`: when it is off,
-  every `S` is hidden; when on, only those with something on disk, where a
-  directory counts as present and a sandbox device as absent.
+- New `gitrepo/hidden.go`: one `git ls-files -v -z`. Git's tags mark the bits
+  an entry carries on the cached tag: `h` assume-unchanged, `S`
+  skip-worktree, `s` both (a skip-worktree gitlink gets `S`). Only marked
+  paths are validated. A file carrying both marks is always hidden, since the
+  assume-unchanged bit hides whatever sparse checkout says. If any plain `S`
+  exists, read `core.sparseCheckout`: when it is off, every `S` is hidden;
+  when on, only those with something on disk, where a directory counts as
+  present and a sandbox device as absent.
 - `domain.ChangeSet.Hidden`, filled by `Repository.Changes` and refused by a
   new use-case check beside `checkLeftOut`, which `RunGates` and `CheckScope`
   call. It is an error, not a finding, so no config can switch it off.

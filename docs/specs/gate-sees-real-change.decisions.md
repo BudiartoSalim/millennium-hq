@@ -120,4 +120,11 @@ Notes (no code change):
   rounds (round 1: SEC-1, PERF-1; round 2: MR-7, against the fix's own new
   code). The skill says to stop and go to the user with options and costs;
   asked, with the recommendation to run one more small fix round.
+- Round 3 (the user chose the fix round): MR-7 fixed by delegating to
+  `toolpath.EachInParallel` (the helper's bound, MaxInFlight 16, and its
+  boundedness coverage now reach the path), MR-8/9/10 and OBS-1 fixed; a
+  fresh maintainability reviewer APPROVED the fix with no new findings. The
+  spec's Approach sentence carried the tag misreading ("`S` or `s` means
+  skip-worktree"); corrected with the fix, this record is the decision.
+  All reviewers have now approved; no findings are open.
 
