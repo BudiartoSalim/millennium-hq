@@ -42,18 +42,22 @@ type ChangeSet struct {
 // HiddenMark says how the index hides a tracked file from the diff.
 type HiddenMark string
 
-// The marks. Both hide a file's changes from the diff and from `git add`.
+// The marks. All hide a file's changes from the diff and from `git add`.
 const (
 	// HiddenAssumeUnchanged is a file marked assume-unchanged.
 	HiddenAssumeUnchanged HiddenMark = "assume-unchanged"
 	// HiddenSkipWorktree is a file marked skip-worktree; sparse checkout
 	// marks the files it leaves out the same way.
 	HiddenSkipWorktree HiddenMark = "skip-worktree"
+	// HiddenSkipWorktreeAssumeUnchanged is a file carrying both marks, which
+	// git tags with the lower-case s. The assume-unchanged mark always
+	// hides, so the sparse exemption never applies to it.
+	HiddenSkipWorktreeAssumeUnchanged HiddenMark = "skip-worktree+assume-unchanged"
 )
 
 // HiddenMarks lists every mark.
 func HiddenMarks() []HiddenMark {
-	return []HiddenMark{HiddenAssumeUnchanged, HiddenSkipWorktree}
+	return []HiddenMark{HiddenAssumeUnchanged, HiddenSkipWorktree, HiddenSkipWorktreeAssumeUnchanged}
 }
 
 // HiddenFile is a tracked file the index hides from the diff. Path is

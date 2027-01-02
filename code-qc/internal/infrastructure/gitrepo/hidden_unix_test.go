@@ -108,6 +108,29 @@ func sparseGit(t *testing.T, what string) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
+// PERF-1: the disk checks of the skip-worktree marks run at once, bounded,
+// and any check that fails blocks the run: the first error in entry order
+// is returned, whatever order the checks finish in (fail closed).
+func TestDiskCheckFailureBlocksAndNamesTheFirst(t *testing.T) {
+	dir := newRepo(t)
+	write(t, dir, "a.txt", "a")
+	commitAll(t, dir, "base")
+	repo := open(t, dir)
+	setSparseCheckout(t, "true")
+
+	// a.txt/b.txt cannot be looked at: a.txt is a file, so the path is not
+	// a directory on the way (ENOTDIR), and the check fails.
+	entries := []markedEntry{
+		{path: "a.txt/b.txt", mark: domain.HiddenSkipWorktree},
+		{path: "a.txt", mark: domain.HiddenSkipWorktree},
+		{path: "a.txt/c.txt", mark: domain.HiddenSkipWorktree},
+	}
+	_, err := repo.keepHidden(t.Context(), entries)
+	if err == nil || !strings.Contains(err.Error(), "a.txt/b.txt") {
+		t.Fatalf("keepHidden: err = %v; want it to name the first path that cannot be looked at", err)
+	}
+}
+
 // SR-6: an unmarked tracked file whose name holds a backslash does not
 // block: the marks listing looks at marked paths alone. A changed or
 // untracked name with a backslash still blocks, as it always has (QT-6).

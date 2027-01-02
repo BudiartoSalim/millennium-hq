@@ -32,12 +32,13 @@ func checkHidden(cfg domain.Config, hidden []domain.HiddenFile) error {
 
 // hiddenProblem refuses every marked file it is given, excluded or not:
 // scope checks every changed path, and a marked file is one the diff hides,
-// so scope must not miss it (AC-4).
+// so scope must not miss it (AC-4). A file carrying both marks needs both
+// commands cleared: clearing one may leave the other blocking (SEC-1).
 func hiddenProblem(hidden []domain.HiddenFile) error {
 	if len(hidden) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%w:%s\nThe mark may be yours: ask before clearing it, and do not commit that file.\nTo clear a mark, put the file's name where <file> is and run one of:\n  git update-index --no-assume-unchanged <file>\n  git update-index --no-skip-worktree <file>",
+	return fmt.Errorf("%w:%s\nThe mark may be yours: ask before clearing it, and do not commit that file.\nTo clear a mark, put the file's name where <file> is and run the command for the mark it carries, and both when a file carries two, since clearing one may leave the other blocking:\n  git update-index --no-assume-unchanged <file>\n  git update-index --no-skip-worktree <file>",
 		ErrHiddenFile, describeHidden(hidden))
 }
 

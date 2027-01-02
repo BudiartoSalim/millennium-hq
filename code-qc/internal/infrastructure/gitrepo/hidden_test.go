@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -91,35 +92,11 @@ func TestReplacementsChangeNothing(t *testing.T) {
 			}
 			tt.replace(t, dir, base, fake)
 			after := readProbe(t, open(t, dir))
-			if !sameFiles(after.files, before.files) || after.readAt != before.readAt || !sameLines(after.changed, before.changed) || after.baseTree != before.baseTree {
+			if !slices.Equal(after.files, before.files) || after.readAt != before.readAt || !slices.Equal(after.changed.Ranges, before.changed.Ranges) || after.baseTree != before.baseTree {
 				t.Fatalf("a replaced %s changed the report: before %+v, after %+v", tt.name, before, after)
 			}
 		})
 	}
-}
-
-func sameFiles(a, b []domain.ChangedFile) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
-func sameLines(a, b domain.LineSet) bool {
-	if len(a.Ranges) != len(b.Ranges) {
-		return false
-	}
-	for i := range a.Ranges {
-		if a.Ranges[i] != b.Ranges[i] {
-			return false
-		}
-	}
-	return true
 }
 
 // AC-1 and E-2: a replacement made in a linked worktree lives in the common
@@ -213,21 +190,9 @@ func TestHiddenListsTheMarks(t *testing.T) {
 		{Path: "a.txt", Mark: domain.HiddenAssumeUnchanged},
 		{Path: "b.txt", Mark: domain.HiddenSkipWorktree},
 	}
-	if !sameHidden(set.Hidden, want) {
+	if !slices.Equal(set.Hidden, want) {
 		t.Fatalf("Hidden = %+v, want %+v", set.Hidden, want)
 	}
-}
-
-func sameHidden(a, b []domain.HiddenFile) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 // setSparseCheckout sets core.sparseCheckout in the environment of the git
@@ -243,8 +208,10 @@ func setSparseCheckout(t *testing.T, value string) {
 // checkout: an assume-unchanged mark always hides, whatever sparse checkout
 // says, since git never sets it for one; a skip-worktree mark hides unless
 // sparse checkout is on and nothing is on disk at the path, where a
-// directory counts as present. Older gits keep the mark of a file on disk
-// even in a sparse checkout, so the engine looks at the disk itself.
+// directory counts as present; a file carrying both marks always hides,
+// since the assume-unchanged bit does (SEC-1). Older gits keep the mark of
+// a file on disk even in a sparse checkout, so the engine looks at the disk
+// itself.
 func TestHiddenMarkTable(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -266,6 +233,10 @@ func TestHiddenMarkTable(t *testing.T) {
 		{"skip-worktree, nothing, sparse on", domain.HiddenSkipWorktree, "absent", "true", false},
 		{"skip-worktree, nothing, sparse off", domain.HiddenSkipWorktree, "absent", "", true},
 		{"skip-worktree, a file, sparse explicitly false", domain.HiddenSkipWorktree, "file", "false", true},
+		{"skip-worktree+assume-unchanged, a file, sparse off", domain.HiddenSkipWorktreeAssumeUnchanged, "file", "", true},
+		{"skip-worktree+assume-unchanged, a file, sparse on", domain.HiddenSkipWorktreeAssumeUnchanged, "file", "true", true},
+		{"skip-worktree+assume-unchanged, nothing, sparse off", domain.HiddenSkipWorktreeAssumeUnchanged, "absent", "", true},
+		{"skip-worktree+assume-unchanged, nothing, sparse on", domain.HiddenSkipWorktreeAssumeUnchanged, "absent", "true", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -356,6 +327,29 @@ func TestSparseCheckoutMarkedFilesOnACurrentGit(t *testing.T) {
 	})
 }
 
+// SEC-1: a file carrying both marks is never exempted by sparse checkout:
+// git tags it with the lower-case s, and the assume-unchanged bit hides
+// whatever stands at the path, so a doubly-marked file gone from disk is
+// still reported, although the index holds it and a commit keeps it.
+func TestDoublyMarkedFileGoneUnderSparseCheckoutIsReported(t *testing.T) {
+	dir := newRepo(t)
+	write(t, dir, "a.txt", "a")
+	commitAll(t, dir, "base")
+	gitT(t, dir, "update-index", "--assume-unchanged", "a.txt")
+	gitT(t, dir, "update-index", "--skip-worktree", "a.txt")
+	removeFile(t, dir)
+	setSparseCheckout(t, "true")
+
+	set, err := open(t, dir).Changes(t.Context(), "")
+	if err != nil {
+		t.Fatalf("Changes: %v", err)
+	}
+	want := []domain.HiddenFile{{Path: "a.txt", Mark: domain.HiddenSkipWorktreeAssumeUnchanged}}
+	if !slices.Equal(set.Hidden, want) {
+		t.Fatalf("Hidden = %+v, want %+v: a doubly-marked file gone under sparse checkout was exempted", set.Hidden, want)
+	}
+}
+
 // AC-3 and E-7: an ordinary sparse checkout passes: git marks the files it
 // leaves out skip-worktree and takes them off disk, and reads sparse
 // checkout as on, so none of them is hidden.
@@ -429,7 +423,7 @@ func TestInheritedGitIndexFileIsIgnored(t *testing.T) {
 		if at == linked {
 			want = []string{"c.txt"}
 		}
-		if !sameStrings(paths, want) {
+		if !slices.Equal(paths, want) {
 			t.Fatalf("Hidden in %s = %q, want %q: the inherited index was read", at, paths, want)
 		}
 	}
@@ -446,21 +440,10 @@ func gitWithEnv(t *testing.T, index, dir string, args ...string) {
 	}
 }
 
-func sameStrings(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
 // SR-3: a marked submodule entry hides like any marked path: the gates
-// would check none of its changes while the index keeps it. Git tags the
-// skip-worktree mark of a gitlink with the lower-case s.
+// would check none of its changes while the index keeps it. A gitlink
+// carries the same tags as a file: a skip-worktree gitlink gets S, an
+// assume-unchanged one h.
 func TestHiddenListsMarkedSubmoduleEntries(t *testing.T) {
 	dir := newRepo(t)
 	write(t, dir, "main.txt", "m")
@@ -485,7 +468,7 @@ func TestHiddenListsMarkedSubmoduleEntries(t *testing.T) {
 		{Path: "sub", Mark: domain.HiddenAssumeUnchanged},
 		{Path: "sub2", Mark: domain.HiddenSkipWorktree},
 	}
-	if !sameHidden(set.Hidden, want) {
+	if !slices.Equal(set.Hidden, want) {
 		t.Fatalf("Hidden = %+v, want %+v", set.Hidden, want)
 	}
 }
@@ -499,7 +482,7 @@ func TestParseMarks(t *testing.T) {
 		{"nothing", "", nil, ""},
 		{"cached", "H a.txt\x00", nil, ""},
 		{"assume-unchanged", "h a.txt\x00", []markedEntry{{path: "a.txt", mark: domain.HiddenAssumeUnchanged}}, ""},
-		{"skip-worktree, both tags", "S a.txt\x00s b.txt\x00", []markedEntry{{path: "a.txt", mark: domain.HiddenSkipWorktree}, {path: "b.txt", mark: domain.HiddenSkipWorktree}}, ""},
+		{"skip-worktree and both marks", "S a.txt\x00s b.txt\x00", []markedEntry{{path: "a.txt", mark: domain.HiddenSkipWorktree}, {path: "b.txt", mark: domain.HiddenSkipWorktreeAssumeUnchanged}}, ""},
 		{"unmerged, one per stage", "M a.txt\x00M a.txt\x00", nil, ""},
 		{"a marked path with a backslash", "h dir\\sub.go\x00", nil, "backslash"},
 		{"an unmarked path with a backslash", "H dir\\sub.go\x00", nil, ""},
@@ -537,21 +520,9 @@ func checkParseMarks(t *testing.T, tt markTable) {
 	if err != nil {
 		t.Fatalf("parseMarks(%q): %v", tt.out, err)
 	}
-	if !sameMarks(got, tt.want) {
+	if !slices.Equal(got, tt.want) {
 		t.Fatalf("parseMarks(%q) = %+v, want %+v", tt.out, got, tt.want)
 	}
-}
-
-func sameMarks(a, b []markedEntry) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 // An unmerged path carries no mark: git refuses to mark one, its diff still

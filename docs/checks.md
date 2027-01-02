@@ -1079,16 +1079,18 @@ What blocks, and what to do:
 | `git does not take this repository from where the engine found it: git's git directory "X" and common directory "Y" are not ...` | `GIT_COMMON_DIR` in the environment, or a `.git` file or `commondir` changed while the engine read it. Only an opted-in repository is refused. | Unset `GIT_COMMON_DIR`; otherwise run the hook again. |
 | `git reported "a\\b", whose name holds a backslash` | A changed, untracked or listed file's name holds a backslash. A backslash separates paths on Windows, where the same name leads elsewhere, so the engine accepts none in a name. | Rename the file. |
 | `git reported a path outside the repository` | Git listed a path the engine cannot place inside the repository (absolute, or with an empty, `.` or `..` part), so it blocks rather than guess where the file is. | Check for a symbolic link on the way to the file, or a path git was given from outside the repository. |
-| `tracked files marked to hide their changes from the diff` | A tracked file is marked `assume-unchanged` or `skip-worktree`: git ignores its changes in every diff, so the gates would check none of them while the index keeps the file and every commit keeps it. The mark may be yours. `gate` and the Stop hooks let the config's excludes through; `scope` refuses every marked file. With sparse checkout on, a marked file that is gone from disk is not reported (see the limits below). | If the mark is not yours, ask before clearing it, and do not commit that file; put the file's name where `<file>` is and run `git update-index --no-assume-unchanged <file>` or `git update-index --no-skip-worktree <file>`. If it is yours, exclude the path in the config for the gates; `scope` refuses every marked file, so clear it for `scope`. |
+| `tracked files marked to hide their changes from the diff` | A tracked file is marked `assume-unchanged`, `skip-worktree`, or both: git ignores its changes in every diff, so the gates would check none of them while the index keeps the file and every commit keeps it. The mark may be yours. `gate` and the Stop hooks let the config's excludes through; `scope` refuses every marked file. With sparse checkout on, a marked file that is gone from disk is not reported, unless it carries both marks: the assume-unchanged mark hides whatever stands at the path (see the limits below). | If the mark is not yours, ask before clearing it, and do not commit that file; put the file's name where `<file>` is and run the command for the mark it carries, and both when a file carries two, since clearing one may leave the other blocking. If it is yours, exclude the path in the config for the gates; `scope` refuses every marked file, so clear it for `scope`. |
 
 **Known limits.** A base given by name (`gate --base main`) is resolved by
 git at run time, and a tag or branch moved to another commit redirects it;
 a full commit id cannot be. With sparse checkout on, a marked file that was
 deleted is not reported: the index still holds it, so a commit keeps it
-(user decision D2). `core.ignoreStat` makes git itself set the
-assume-unchanged mark on files it has updated identically, and set it again
-later, so a repository with that setting blocks until the setting is
-cleared or the marked paths are excluded.
+(user decision D2) — except a file marked both `skip-worktree` and
+`assume-unchanged`, which is always reported, since the assume-unchanged
+mark hides whatever stands at the path. `core.ignoreStat` makes git itself
+set the assume-unchanged mark on files it has updated identically, and set
+it again later, so a repository with that setting blocks until the setting
+is cleared or the marked paths are excluded.
 
 ### Nested repositories and gitlinks
 
