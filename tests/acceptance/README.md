@@ -12,6 +12,7 @@ implementation:
 | `docs/specs/small-model-phase-2.md` | `lean-*.test.mjs` | start with `lean AC-n` |
 | `docs/specs/agent-output-accumulation.md` | `output-*.test.mjs` | start with `output AC-n` or `output SR-n` |
 | `docs/specs/loop-measurements.md` | `measurements-*.test.mjs` | start with `measurements AC-n` or `measurements SR-n` |
+| `docs/specs/gate-sees-real-change.md` | `sees-real-change.test.mjs` | start with `sees AC-n` |
 
 Each spec numbers its criteria from AC-1, so always say which one you mean:
 `AC-12` is the GOFLAGS allowlist, `trusted AC-12` the GOENV file, `lean AC-12`
@@ -41,6 +42,7 @@ bash tests/acceptance/run.sh --test-name-pattern '^AC-12'
 bash tests/acceptance/run.sh --test-name-pattern '^trusted AC-12'
 bash tests/acceptance/run.sh --test-name-pattern '^output AC-1'     # agent-output-accumulation.md
 bash tests/acceptance/run.sh --test-name-pattern '^measurements'    # loop-measurements.md
+bash tests/acceptance/run.sh --test-name-pattern '^sees'            # gate-sees-real-change.md
 ```
 
 `run.sh` builds `millennium-code-qc` from this checkout's `code-qc/` into a
@@ -347,6 +349,27 @@ Not covered from outside, and why:
   `cache_write_tokens`); the spec's "a malformed value drops the field, never
   an error answer" covers the rest, and `measurements AC-2: the measurements fields
   are optional` shows a bare `MessageEnd` still records.
+
+## Files and criteria: gate-sees-real-change
+
+The tests drive `gate`, `scope` and the Stop hook in throwaway opted-in
+repositories. The blocker everywhere is `hygiene/todo-without-link` on a
+changed line of a shell script: a change the gate sees blocks, so a report
+that loses the change (exit 0, `changed files: 0`) cannot pass.
+
+| File | Criteria |
+|---|---|
+| `sees-real-change.test.mjs` | AC-1 (the base commit replaced with `git replace`, also with `core.useReplaceRefs=true`), AC-2 (`assume-unchanged` blocks `gate`, Stop and `scope`), AC-3 (`skip-worktree` blocks; an ordinary sparse checkout with nothing on disk at the path passes), AC-4 (a marked file the config excludes does not block `gate` but blocks `scope`), AC-5 (a `-diff` attribute hides no finding), AC-6 (`gate` and `scope` ignore an inherited `GIT_INDEX_FILE`, with the unmarked-index control run first) |
+
+Not covered from outside, and why:
+
+- SR-1 to SR-7 (both replacement guards on every git call, the message's
+  bounds and escaping, a repository that is not opted in): unit tests in the
+  change. An inherited `GIT_REPLACE_REF_BASE` follows the same replacement
+  mechanism AC-1 shows with `git replace`.
+- AC-7: documentation, not a command.
+- Older gits (the 2.31 `core.useReplaceRefs` case, `GIT_NO_REPLACE_OBJECTS`
+  precedence): no outside observation of which flags a git call carries.
 
 ## Helpers
 
